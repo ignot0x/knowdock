@@ -4,9 +4,8 @@
  */
 import type { FrameStats, GraphData, ImageHandle, Page, Renderer, User } from '../contracts';
 import type { Api } from '../core/api';
-import { invalidate, sched, type Animator } from '../core/scheduler';
+import { invalidate, sched } from '../core/scheduler';
 import { Store, type SaveState } from '../core/store';
-import { DUR, Tween, ease } from './anim';
 import { announce } from './aria';
 import { Dialog, Toasts, type DialogOpts } from './dialog';
 import { baseline, fit, icon, iconButton, label, labelWidth, panel, textButton, textButtonWidth, type IconName } from './draw';
@@ -74,21 +73,11 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
   h = 0;
   private dpr = 1;
   private sidebarVisible: boolean;
-  private sidebarT: Tween;
-  private drawer = new Tween(0);
+  /** Mobile: Drawer-Position 0..1 (folgt beim Ziehen dem Finger) */
+  private drawer = 0;
   private drawerDrag = false;
-  /** Seitenwechsel: Fade + Slide */
-  private pageT = new Tween(1);
-  private pageShown: string | null = null;
-  /** Inhaltsbreite (animiert), -1 = noch nicht initialisiert */
-  private contentW = new Tween(-1);
-  private widthMode = -1;
   private wide: boolean;
   private readOnly = false;
-  /** Speichern-Badge: kurzer Slide/Fade bei Statuswechsel */
-  private badgeT = new Tween(1);
-  private lastSave: SaveState = 'saved';
-  private pulse: Animator = { step: () => this.store.saveState === 'saving' };
   private kbH = 0;
   private debug = false;
   private frameTimes = new Float32Array(120);
@@ -114,7 +103,6 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     this.themeSel = tp === 'dark' || tp === 'light' ? tp : null;
     this.th = this.resolveTheme();
     this.sidebarVisible = localStorage.getItem('kd-sidebar') !== '0';
-    this.sidebarT = new Tween(this.sidebarVisible ? 1 : 0);
     this.wide = localStorage.getItem('kd-width') === 'full';
     this.toasts = new Toasts(r);
     this.fx = new OverlayFx(r, this.ui);
@@ -134,7 +122,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       if (this.menu && !this.menu.contains(x, y)) this.closeMenu(this.menu);
     };
     r.onInvalidate = invalidate;
-    sched.onFrame = (now) => this.frame(now);
+    sched.onFrame = () => this.frame();
 
     this.store.on((e) => {
       switch (e.type) {
@@ -142,7 +130,6 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
         case 'conflict': this.showConflict(); break;
         case 'error': this.toast(e.message, 'error'); break;
         case 'current-deleted': this.openFallback(); break;
-        case 'status': this.onStatus(); break;
         case 'tree': {
           this.updateDocTitle();
           // Titel von außen geändert (Sidebar, anderes Gerät) → Editor-Titel nachziehen
@@ -245,7 +232,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 
   openPage(id: string, push = true): void {
     if (this.view === 'graph') this.view = 'page';
-    if (this.mobile()) this.drawer.to(0, 160);
+    if (this.mobile()) this.drawer = 0;
     if (id === this.store.currentId && this.editor.pageId === id) { invalidate(); return; }
     this.editor.blur();
     this.input.blur();
@@ -325,7 +312,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       this.restoreFocus();
     };
     this.dialog = d;
-    this.fx.open(d, (r, ui) => d.draw(ui, this.th, this.w, this.h, r));
+    this.fx.open(d, (_r, ui) => d.draw(ui, this.th, this.w, this.h));
     d.open();
   }
 
@@ -358,13 +345,13 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       if (this.view === 'page') this.restoreFocus();
     };
     this.palette = p;
-    this.fx.open(p, (r, ui) => p.draw(ui, this.th, this.w, this.h - this.kbH, this.mobile(), r));
+    this.fx.open(p, (_r, ui) => p.draw(ui, this.th, this.w, this.h - this.kbH, this.mobile()));
     p.open();
   }
 
   openGraph(): void {
     this.view = 'graph';
-    if (this.mobile()) this.drawer.to(0, 160);
+    if (this.mobile()) this.drawer = 0;
     this.editor.blur();
     this.input.blur();
     if (location.hash !== '#/graph') history.pushState(null, '', '#/graph');
@@ -373,7 +360,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
   }
 
   openTrash(): void {
-    if (this.mobile()) this.drawer.to(0, 160);
+    if (this.mobile()) this.drawer = 0;
     if (this.trash) return;
     const t = new TrashView(this);
     t.onClose = () => {
@@ -383,7 +370,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       }
     };
     this.trash = t;
-    this.fx.open(t, (r, ui) => t.draw(ui, this.th, this.w, this.h, r));
+    this.fx.open(t, (_r, ui) => t.draw(ui, this.th, this.w, this.h));
     void t.load();
   }
 
@@ -392,7 +379,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     this.closeMenu();
     this.editor.blur();
     this.input.blur();
-    if (this.mobile()) this.drawer.to(0, 160);
+    if (this.mobile()) this.drawer = 0;
     const s = new SettingsView(this);
     s.onClose = () => {
       if (this.settings === s) {
@@ -496,7 +483,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       this.h = h;
       this.dpr = dpr;
       this.r.resize(w, h, dpr);
-      if (wasMobile !== this.mobile()) this.drawer.set(0);
+      if (wasMobile !== this.mobile()) this.drawer = 0;
       // Caret nach Tastatur-Öffnung sichtbar halten
       if (this.editor.hasFocus) this.editor.setSel(this.editor.sel, true);
     }
@@ -525,7 +512,6 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     this.store.currentId = null;
     this.store.current = null;
     this.editor.clear();
-    this.pageShown = null;
     this.applyRole();
     invalidate();
   }
@@ -534,12 +520,6 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     if (p.id !== this.store.currentId) return;
     const wasFocused = this.editor.hasFocus && this.editor.pageId === p.id;
     this.editor.load(p, remote);
-    if (p.id !== this.pageShown) {
-      // Seitenwechsel: kurzer Fade + Slide
-      this.pageShown = p.id;
-      this.pageT.set(0);
-      this.pageT.to(1, DUR.page);
-    }
     if (!remote) this.sidebar.reveal(p.id);
     if (wasFocused) this.editor.focus(false);
     else if (!this.mobile() && !this.palette && !this.dialog && !this.settings && !this.share && this.view === 'page' && !this.editor.title.focused && p.role !== 'read') {
@@ -563,15 +543,6 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       this.editor.blur();
       this.input.blur();
     }
-  }
-
-  private onStatus(): void {
-    const s = this.store.saveState;
-    if (s === this.lastSave) return;
-    this.lastSave = s;
-    this.badgeT.set(0);
-    this.badgeT.to(1, DUR.base);
-    if (s === 'saving') sched.animate(this.pulse);
   }
 
   private updateDocTitle(): void {
@@ -665,14 +636,14 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 
   private toggleSidebar(): void {
     if (this.mobile()) {
-      const open = this.drawer.target <= 0.5;
+      const open = this.drawer <= 0.5;
       if (open) { this.editor.blur(); this.input.blur(); }
-      this.drawer.to(open ? 1 : 0, DUR.slow);
+      this.drawer = open ? 1 : 0;
+      invalidate();
       return;
     }
     this.sidebarVisible = !this.sidebarVisible;
     localStorage.setItem('kd-sidebar', this.sidebarVisible ? '1' : '0');
-    this.sidebarT.to(this.sidebarVisible ? 1 : 0, DUR.slow, ease.inOut);
     invalidate();
   }
 
@@ -703,7 +674,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     }
     if (k.key === 'Escape') {
       if (this.menu) { this.menu.close(); return true; }
-      if (this.mobile() && this.drawer.target > 0) { this.drawer.to(0, 160); return true; }
+      if (this.mobile() && this.drawer > 0) { this.drawer = 0; return true; }
       if (this.view === 'graph') { history.back(); return true; }
     }
     // Tippen ohne Fokus → in den Editor
@@ -783,7 +754,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 
   // ================================================================ Frame
 
-  private frame(now: number): void {
+  private frame(): void {
     const t0 = performance.now();
     const r = this.r;
     const ui = this.ui;
@@ -794,33 +765,19 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     r.beginFrame(th.bg);
     ui.begin();
 
-    // Sidebar (Desktop: Breite animiert)
+    // Sidebar (Desktop)
     const sbFull = mobile ? 0 : Math.min(this.sidebar.width, Math.max(layout.sidebarMin, w - 360));
-    const sbT = mobile ? 0 : this.sidebarT.value;
-    const sbW = Math.round(sbFull * sbT);
+    const sbW = !mobile && this.sidebarVisible ? sbFull : 0;
     const mx = sbW;
     const mw = w - sbW;
     const tbH = mobile ? 48 : layout.topbarHeight;
-    const toolbar = mobile && this.drawer.value === 0 && this.editor.hasFocus && this.input.focused && this.view === 'page' && !this.palette && !this.dialog && !this.readOnly;
+    const toolbar = mobile && this.drawer === 0 && this.editor.hasFocus && this.input.focused && this.view === 'page' && !this.palette && !this.dialog && !this.readOnly;
     const kbH = toolbar ? 44 : 0;
     this.kbH = kbH;
 
     // Inhaltsbreite: normal (900 px) oder voll. Der Editor rechnet den Seitenrand selbst
-    // (setContentWidth(900) bzw. setContentWidth(0)); für den animierten Übergang werden
-    // Zwischenwerte in px übergeben.
-    const fullPx = Math.max(240, mw - (mobile ? 20 : 56) * 2);
-    const mode = this.wide ? 1 : 0;
-    const cw = mode === 1 ? fullPx : Math.min(layout.contentMaxWidth, fullPx);
-    if (this.contentW.target < 0) {
-      this.contentW.set(cw);
-      this.widthMode = mode;
-    } else if (mode !== this.widthMode) {
-      this.widthMode = mode;
-      this.contentW.to(cw, DUR.slow, ease.inOut); // Umschalten: animiert
-    } else if (cw !== this.contentW.target) this.contentW.set(cw); // Fenstergröße: sofort
-    (this.editor as unknown as EditorExtras).setContentWidth?.(
-      this.contentW.running ? Math.round(this.contentW.value) : mode === 1 ? 0 : layout.contentMaxWidth,
-    );
+    // (setContentWidth(900) bzw. setContentWidth(0)).
+    (this.editor as unknown as EditorExtras).setContentWidth?.(this.wide ? 0 : layout.contentMaxWidth);
 
     // Inhalt
     if (this.view === 'graph') {
@@ -832,26 +789,20 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       }
       ui.hit(mx, tbH, mw, h - tbH, this.hGraph, null, 'grab');
     } else if (this.editor.pageId) {
-      // Seitenwechsel: kurzer Fade + Slide (8 px)
-      const pt = this.pageT.value;
-      if (pt < 1) {
-        r.pushAlpha(pt);
-        this.editor.draw(ui, th, mx + Math.round((1 - pt) * 8), tbH, mw, h - tbH - kbH);
-        r.popAlpha();
-      } else this.editor.draw(ui, th, mx, tbH, mw, h - tbH - kbH);
+      this.editor.draw(ui, th, mx, tbH, mw, h - tbH - kbH);
     } else {
       this.drawEmpty(mx, tbH, mw, h - tbH);
     }
-    this.drawTopbar(mx, 0, mw, tbH, mobile, now);
+    this.drawTopbar(mx, 0, mw, tbH, mobile);
 
     // Sidebar
-    if (!mobile && sbW > 0) {
+    if (sbW > 0) {
       ui.pushClip(0, 0, sbW, h);
-      this.sidebar.draw(ui, th, -Math.round(sbFull * (1 - sbT)), 0, sbFull, h);
+      this.sidebar.draw(ui, th, 0, 0, sbFull, h);
       ui.popClip();
     }
     if (mobile) {
-      const dv = this.drawer.value;
+      const dv = this.drawer;
       const dw = Math.min(320, Math.round(w * 0.86));
       if (dv > 0) {
         r.fillRect(0, 0, w, h, withAlpha(th.shadow, 0.5 * dv));
@@ -869,11 +820,8 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 
     if (toolbar) this.drawToolbar(0, h - kbH, w, kbH);
     this.toasts.draw(ui, th, w, h - kbH, mobile);
-    // Overlays: schließende zuerst (neue liegen darüber)
-    this.fx.vw = w;
-    this.fx.vh = h - kbH;
-    this.fx.drawClosing();
-    if (this.menu) this.fx.draw(this.menu, this.menu.ax, this.menu.ay);
+    // Overlays
+    if (this.menu) this.fx.draw(this.menu);
     if (this.trash) this.fx.draw(this.trash);
     if (this.palette) this.fx.draw(this.palette);
     if (this.settings) this.fx.draw(this.settings);
@@ -913,7 +861,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 
   // ---------------------------------------------------------------- Topbar
 
-  private drawTopbar(x: number, y: number, w: number, h: number, mobile: boolean, now: number): void {
+  private drawTopbar(x: number, y: number, w: number, h: number, mobile: boolean): void {
     const r = this.r;
     const ui = this.ui;
     const th = this.th;
@@ -943,7 +891,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     if (!mobile) btn('width', 'width', this.wide);
     if (cur && this.store.canShare(cur.id)) btn('share', 'share');
     rx -= 8;
-    // Status-Badge (Slide/Fade bei Wechsel, Punkt pulsiert beim Speichern)
+    // Status-Badge
     const st = this.store.saveState;
     const [txt, col] = this.statusInfo(st);
     const lw = labelWidth(r, txt);
@@ -953,12 +901,10 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     const byy = y + (h - bh) / 2;
     if (!mobile || st !== 'saved') {
       const hov = ui.isHover(this.hTop, 'status');
-      const bt = this.badgeT.value;
       r.fillRect(bx, byy, bw, bh, hov ? th.bgHover : th.bg);
       r.strokeRect(bx, byy, bw, bh, st === 'saved' ? th.line : col, 1);
-      const pulse = st === 'saving' ? 0.45 + 0.55 * Math.abs(Math.sin(now / 170)) : 1;
-      r.fillRect(bx + 8, byy + bh / 2 - 3, 6, 6, withAlpha(col, pulse));
-      label(r, txt, bx + 20, baseline(r, fonts.uiLabel, byy, bh) + Math.round((1 - bt) * 5), withAlpha(st === 'saved' ? th.textFaint : th.text, bt));
+      r.fillRect(bx + 8, byy + bh / 2 - 3, 6, 6, col);
+      label(r, txt, bx + 20, baseline(r, fonts.uiLabel, byy, bh), st === 'saved' ? th.textFaint : th.text);
       ui.hit(bx, byy, bw, bh, this.hTop, 'status', st === 'conflict' || st === 'error' ? 'pointer' : 'default');
       rx = bx - 12;
     }
@@ -1058,12 +1004,12 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     if (e.type === 'down') { this.drawerDrag = true; this.editor.blur(); this.input.blur(); return true; }
     if (e.type === 'move' && this.drawerDrag) {
       const dw = Math.min(320, Math.round(this.w * 0.86));
-      this.drawer.set(Math.max(0, Math.min(1, e.x / dw)));
+      this.drawer = Math.max(0, Math.min(1, e.x / dw));
       return true;
     }
     if (e.type === 'up' || e.type === 'cancel') {
       this.drawerDrag = false;
-      this.drawer.to(this.drawer.value > 0.35 ? 1 : 0, 160);
+      this.drawer = this.drawer > 0.35 ? 1 : 0;
       return true;
     }
     return true;
@@ -1072,14 +1018,14 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
   private scrimEv(e: UIEvent): boolean {
     const dw = Math.min(320, Math.round(this.w * 0.86));
     if (e.type === 'move') {
-      this.drawer.set(Math.max(0, Math.min(1, 1 + e.totalDx / dw)));
+      this.drawer = Math.max(0, Math.min(1, 1 + e.totalDx / dw));
       return true;
     }
     if (e.type === 'up' || e.type === 'cancel') {
-      if (Math.abs(e.totalDx) > 6) this.drawer.to(this.drawer.value > 0.6 ? 1 : 0, 160);
+      if (Math.abs(e.totalDx) > 6) this.drawer = this.drawer > 0.6 ? 1 : 0;
       return true;
     }
-    if (e.type === 'click') this.drawer.to(0, 160);
+    if (e.type === 'click') this.drawer = 0;
     return true;
   }
 
@@ -1191,7 +1137,8 @@ class TrashView implements Handler {
     c?.();
   }
 
-  draw(ui: import('./ui').UI, th: Theme, vw: number, vh: number, r: Renderer = this.app.r): void {
+  draw(ui: import('./ui').UI, th: Theme, vw: number, vh: number): void {
+    const r = this.app.r;
     r.fillRect(0, 0, vw, vh, withAlpha(th.shadow, 0.45));
     ui.hit(0, 0, vw, vh, this, 'scrim');
     const w = Math.min(560, vw - 24);

@@ -1,10 +1,8 @@
 /** Modale Dialoge (Konflikt, Bestätigung, Eingabe) und Toasts. */
 import type { Renderer } from '../contracts';
-import { invalidate, sched, type Animator } from '../core/scheduler';
-import { clamp01, ease, reducedMotion } from './anim';
+import { invalidate } from '../core/scheduler';
 import { baseline, label, panel, textButton, textButtonWidth } from './draw';
 import type { Input, Key } from './input';
-import { OverlayFx } from './overlay';
 import { TextField } from './textfield';
 import { fonts, fontsX, withAlpha, type Theme } from './theme';
 import type { Handler, UI, UIEvent } from './ui';
@@ -79,8 +77,8 @@ export class Dialog implements Handler {
     return false;
   }
 
-  /** `r` nur angeben, wenn über einen Proxy-Renderer gezeichnet wird (Overlay-Animation). */
-  draw(ui: UI, th: Theme, vw: number, vh: number, r: Renderer = this.r): void {
+  draw(ui: UI, th: Theme, vw: number, vh: number): void {
+    const r = this.r;
     r.fillRect(0, 0, vw, vh, withAlpha(th.shadow, 0.45));
     ui.hit(0, 0, vw, vh, this, 'scrim');
     const w = Math.min(460, vw - 32);
@@ -112,7 +110,7 @@ export class Dialog implements Handler {
     if (this.field) {
       r.fillRect(x + pad, yy, w - pad * 2, 36, th.bg);
       r.strokeRect(x + pad, yy, w - pad * 2, 36, this.field.focused ? th.accent : th.lineStrong, 1);
-      this.field.draw(ui, th, x + pad + 10, yy + 7, w - pad * 2 - 20, th.text, th.textFaint, r);
+      this.field.draw(ui, th, x + pad + 10, yy + 7, w - pad * 2 - 20, th.text, th.textFaint);
       yy += 48;
     }
     if (this.opts.chips) {
@@ -160,88 +158,49 @@ export class Dialog implements Handler {
 interface Toast {
   msg: string;
   kind: 'info' | 'error';
-  t0: number;
-  /** Zeitpunkt, ab dem ausgeblendet wird (0 = noch sichtbar) */
-  outAt: number;
+  /** Zeitpunkt, zu dem der Toast verschwindet */
+  until: number;
   action?: { label: string; fn: () => void };
 }
 
 const TOAST_MS = 4200;
-const IN_MS = 120;
-const OUT_MS = 80;
 
-export class Toasts implements Handler, Animator {
+export class Toasts implements Handler {
   private list: Toast[] = [];
   private timer = 0;
-  private fx: OverlayFx | null = null;
 
   constructor(private r: Renderer) {}
 
   show(msg: string, kind: 'info' | 'error' = 'info', action?: { label: string; fn: () => void }): void {
     // gleiche Nachricht nicht stapeln
     this.list = this.list.filter((t) => t.msg !== msg);
-    this.list.push({ msg, kind, t0: performance.now(), outAt: 0, action });
+    this.list.push({ msg, kind, until: performance.now() + TOAST_MS, action });
     if (this.list.length > 4) this.list.shift();
-    sched.animate(this);
     this.schedule();
     invalidate();
   }
 
-  /** hält den Scheduler am Laufen, solange ein Toast ein- oder ausblendet */
-  step(): boolean {
-    const n = performance.now();
-    for (const t of this.list) {
-      if (n - t.t0 < IN_MS || (t.outAt && n - t.outAt < OUT_MS)) return true;
-    }
-    return false;
-  }
-
+  /** Timer für das Entfernen des ältesten Toasts neu stellen */
   private schedule(): void {
     clearTimeout(this.timer);
     if (!this.list.length) return;
-    const now = performance.now();
     let next = Infinity;
-    for (const t of this.list) next = Math.min(next, t.outAt ? t.outAt + OUT_MS : t.t0 + TOAST_MS);
+    for (const t of this.list) next = Math.min(next, t.until);
     this.timer = window.setTimeout(() => {
-      const n = performance.now();
-      let anim = false;
-      this.list = this.list.filter((t) => {
-        if (!t.outAt) {
-          if (n - t.t0 < TOAST_MS) return true;
-          if (reducedMotion()) return false;
-          t.outAt = n;
-        }
-        if (n - t.outAt >= OUT_MS) return false;
-        anim = true;
-        return true;
-      });
+      const now = performance.now();
+      this.list = this.list.filter((t) => now < t.until);
       invalidate();
-      if (anim) sched.animate(this);
       this.schedule();
-    }, Math.max(16, next - now));
+    }, Math.max(16, next - performance.now()));
   }
 
   private dismiss(t: Toast): void {
-    if (!t.outAt) t.outAt = performance.now();
-    if (reducedMotion()) this.list = this.list.filter((x) => x !== t);
-    else sched.animate(this);
+    this.list = this.list.filter((x) => x !== t);
     this.schedule();
     invalidate();
   }
 
-  /** Sichtbarkeit 0..1: Einblenden (Scale + Fade, 120 ms) und schnelleres Ausblenden */
-  private phase(t: Toast, now: number): number {
-    if (reducedMotion()) return 1;
-    const a = ease.out(clamp01((now - t.t0) / IN_MS));
-    const b = t.outAt ? 1 - clamp01((now - t.outAt) / OUT_MS) : 1;
-    return a * b;
-  }
-
   draw(ui: UI, th: Theme, vw: number, bottom: number, mobile: boolean): void {
-    const now = performance.now();
-    if (!this.fx) this.fx = new OverlayFx(this.r, ui);
-    this.fx.vw = vw;
-    this.fx.vh = bottom;
     let y = bottom - 16;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const t = this.list[i];
@@ -250,8 +209,7 @@ export class Toasts implements Handler, Animator {
       const h = 40;
       y -= h;
       const x = mobile ? Math.round((vw - w) / 2) : vw - w - 16;
-      const slide = reducedMotion() ? 0 : (1 - ease.out(clamp01((now - t.t0) / IN_MS))) * 8;
-      this.fx.drawAt((r, u) => this.drawOne(r, u, th, t, x, y + slide, w, h), this.phase(t, now), true, x + w / 2, y + h / 2);
+      this.drawOne(this.r, ui, th, t, x, y, w, h);
       y -= 8;
     }
   }

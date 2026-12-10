@@ -6,7 +6,6 @@ import type { Me, User } from './contracts';
 import { HttpApi, NetworkError, type Api } from './core/api';
 import { setNamespace } from './core/idb';
 import { createRenderer } from './gfx/index';
-import { applyMotionPref } from './ui/anim';
 import { App } from './ui/app';
 import { showAuth } from './ui/auth';
 
@@ -23,7 +22,6 @@ async function boot(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const useMock = params.has('mock');
   const userKey = useMock ? 'kd-user-mock' : 'kd-user';
-  applyMotionPref();
 
   let api: Api;
   if (useMock) {

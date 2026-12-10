@@ -4,7 +4,6 @@
  */
 import type { User } from '../contracts';
 import { ApiError, apiErrorText, type Api } from '../core/api';
-import { reducedMotion } from '../core/scheduler';
 import { MIN_LEN, passwordError, passwordStrength } from './password';
 import { css, themes, type Theme } from './theme';
 
@@ -35,8 +34,7 @@ function styles(th: Theme): string {
       background: ${c(th.bg)}; color: ${c(th.text)};
       font-family: kd-sans, Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; -webkit-font-smoothing: antialiased; }
     .kd-auth form { margin: auto; width: min(400px, 100%); box-sizing: border-box; padding: 28px; background: ${c(th.bgElevated)};
-      border: 1px solid ${c(th.lineStrong)}; box-shadow: 4px 4px 0 ${c(th.shadow)};
-      animation: kd-in 160ms cubic-bezier(.2, .8, .2, 1) both; }
+      border: 1px solid ${c(th.lineStrong)}; box-shadow: 4px 4px 0 ${c(th.shadow)}; }
     .kd-auth .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px;
       font: 700 11px kd-mono, 'JetBrains Mono', ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
     .kd-auth .brand i { width: 10px; height: 10px; background: ${c(th.accent)}; display: inline-block; }
@@ -49,18 +47,18 @@ function styles(th: Theme): string {
       text-transform: uppercase; letter-spacing: .06em; color: ${c(th.textMuted)}; }
     .kd-auth input { display: block; width: 100%; box-sizing: border-box; height: 40px; padding: 0 12px; border-radius: 0; outline: none;
       border: 1px solid ${c(th.lineStrong)}; background: ${c(th.bg)}; color: ${c(th.text)};
-      font: 400 16px kd-sans, Inter, system-ui, sans-serif; transition: border-color 120ms; }
+      font: 400 16px kd-sans, Inter, system-ui, sans-serif; }
     .kd-auth input:focus { border-color: ${c(th.accent)}; }
     .kd-auth input[readonly] { color: ${c(th.textMuted)}; border-style: dashed; }
     .kd-auth input.otp { height: 48px; text-align: center; font: 500 22px kd-mono, 'JetBrains Mono', ui-monospace, monospace;
       letter-spacing: .5em; text-indent: .5em; }
     .kd-auth .meter { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; }
-    .kd-auth .meter i { height: 3px; background: ${c(th.lineStrong)}; transition: background-color 160ms; }
+    .kd-auth .meter i { height: 3px; background: ${c(th.lineStrong)}; }
     .kd-auth .meter-label { min-height: 16px; margin-top: 6px; font: 500 11px kd-mono, 'JetBrains Mono', ui-monospace, monospace;
       text-transform: uppercase; letter-spacing: .06em; color: ${c(th.textMuted)}; }
     .kd-auth button[type=submit] { margin-top: 20px; width: 100%; height: 40px; border: 0; border-radius: 0; cursor: pointer;
       background: ${c(th.accent)}; color: ${c(th.accentText)}; font: 600 13px kd-sans, Inter, system-ui, sans-serif;
-      box-shadow: 2px 2px 0 ${c(th.shadow)}; transition: transform 60ms, box-shadow 60ms, opacity 120ms; }
+      box-shadow: 2px 2px 0 ${c(th.shadow)}; }
     .kd-auth button[type=submit]:hover { filter: brightness(1.07); }
     .kd-auth button[type=submit]:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 ${c(th.shadow)}; }
     .kd-auth button[type=submit]:disabled { opacity: .6; cursor: default; }
@@ -70,14 +68,6 @@ function styles(th: Theme): string {
       font: 500 12px kd-sans, Inter, system-ui, sans-serif; text-decoration: underline; text-underline-offset: 3px; }
     .kd-auth .link:hover { color: ${c(th.text)}; }
     .kd-auth .err { min-height: 18px; margin-top: 12px; font: 500 12px/1.5 kd-sans, Inter, system-ui, sans-serif; color: ${c(th.danger)}; }
-    .kd-auth .err.shake { animation: kd-shake 240ms; }
-    @keyframes kd-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
-    @keyframes kd-shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-4px); } 40% { transform: translateX(4px); }
-      60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
-    .kd-auth.nomotion *, .kd-auth.nomotion *::before, .kd-auth.nomotion *::after { animation: none !important; transition: none !important; }
-    @media (prefers-reduced-motion: reduce) {
-      .kd-auth *, .kd-auth *::before, .kd-auth *::after { animation: none !important; transition: none !important; }
-    }
     @media (max-width: 480px) { .kd-auth form { padding: 20px; } .kd-auth .brand { margin-bottom: 16px; } }
     @media (max-height: 560px) {
       .kd-auth form { padding: 18px 24px; }
@@ -110,7 +100,7 @@ export function showAuth(api: Api, opts: AuthOpts): Promise<User | null> {
   style.textContent = styles(th);
   document.head.appendChild(style);
   const wrap = document.createElement('div');
-  wrap.className = 'kd-auth' + (reducedMotion() ? ' nomotion' : '');
+  wrap.className = 'kd-auth';
   wrap.setAttribute('role', 'main');
   document.body.appendChild(wrap);
   document.documentElement.style.colorScheme = th.name;
@@ -247,11 +237,6 @@ export function showAuth(api: Api, opts: AuthOpts): Promise<User | null> {
       const setErr = (m: string): void => {
         if (!err) return;
         err.textContent = m;
-        if (m) {
-          err.classList.remove('shake');
-          void err.offsetWidth; // Animation neu starten
-          err.classList.add('shake');
-        }
       };
       const setBusy = (on: boolean): void => {
         busy = on;

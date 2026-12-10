@@ -63,8 +63,8 @@ const enum Mode {
 /**
  * Graph-Ansicht: Force-Directed-Layout im Worker, Zeichnen über den Renderer.
  * Knoten sind Quadrate (Größe nach Grad), 'child'-Kanten gestrichelt, 'link'-Kanten durchgezogen.
- * Rendert nur bei Bedarf: Positions-Updates, Hover, Kamera. Steht die Simulation still,
- * kommen keine Updates mehr → kein requestFrame.
+ * Das Layout wird im Hintergrund berechnet und erst angezeigt, wenn es steht (keine Bewegung).
+ * Rendert nur bei Bedarf: Daten, Hover, Kamera.
  */
 export class GraphView {
   private client: SimClient;
@@ -240,7 +240,7 @@ export class GraphView {
       { type: 'init', n, src: s, dst: t, kind: k, pos: init, alpha: n > 0 && reused / n > 0.6 ? 0.3 : 1 },
       init ? [s.buffer, t.buffer, k.buffer, init.buffer] : [s.buffer, t.buffer, k.buffer],
     );
-    this.running = true;
+    this.running = n > 0;
     this.host.requestFrame();
   }
 
@@ -258,8 +258,8 @@ export class GraphView {
       this.pos[this.dragIdx * 2] = this.dragX;
       this.pos[this.dragIdx * 2 + 1] = this.dragY;
     }
-    this.running = m.running;
-    if (!this.userCam) this.fit(this.running ? 0.2 : 1);
+    this.running = false;
+    if (!this.userCam) this.fit();
     this.host.requestFrame();
   }
 
@@ -275,11 +275,11 @@ export class GraphView {
     this.ry = y;
     this.rw = w;
     this.rh = h;
-    if (!this.userCam) this.fit(1);
+    if (!this.userCam) this.fit();
   }
 
-  /** Kamera an die Bounding-Box annähern (t = 1: exakt). */
-  private fit(t: number): void {
+  /** Kamera exakt an die Bounding-Box anpassen. */
+  private fit(): void {
     const pos = this.pos;
     if (!pos || this.n === 0 || this.rw <= 0 || this.rh <= 0) return;
     let minX = Infinity;
@@ -300,15 +300,15 @@ export class GraphView {
     const s = clamp(Math.min((this.rw - pad * 2) / bw, (this.rh - pad * 2) / bh), MIN_SCALE, 2);
     const ttx = this.rw / 2 - ((minX + maxX) / 2) * s;
     const tty = this.rh / 2 - ((minY + maxY) / 2) * s;
-    this.scale += (s - this.scale) * t;
-    this.tx += (ttx - this.tx) * t;
-    this.ty += (tty - this.ty) * t;
+    this.scale = s;
+    this.tx = ttx;
+    this.ty = tty;
   }
 
   /** Kamera zurücksetzen und wieder automatisch einpassen. */
   resetView(): void {
     this.userCam = false;
-    this.fit(1);
+    this.fit();
     this.host.requestFrame();
   }
 
@@ -568,7 +568,6 @@ export class GraphView {
   }
 
   private startPinch(): void {
-    if (this.mode === Mode.Node && this.moved && this.dragIdx >= 0) this.client.send({ type: 'release', i: this.dragIdx });
     this.dragIdx = -1;
     this.mode = Mode.Pinch;
     this.moved = true;
@@ -648,14 +647,13 @@ export class GraphView {
           this.ty += e.y - this.lastY;
           if (this.moved) this.userCam = true;
         } else if (this.moved && this.pos) {
+          // gezogener Knoten folgt dem Zeiger 1:1 – das Layout bleibt unverändert
           const i = this.dragIdx;
           this.dragX = (e.x - this.rx - this.tx) / this.scale;
           this.dragY = (e.y - this.ry - this.ty) / this.scale;
           this.pos[i * 2] = this.dragX;
           this.pos[i * 2 + 1] = this.dragY;
           this.userCam = true; // Kamera beim Ziehen nicht nachführen
-          this.client.send({ type: 'drag', i, x: this.dragX, y: this.dragY });
-          this.running = true;
         }
         this.lastX = e.x;
         this.lastY = e.y;
@@ -669,8 +667,7 @@ export class GraphView {
         if (mode === Mode.Node) {
           const i = this.dragIdx;
           this.dragIdx = -1;
-          if (this.moved) this.client.send({ type: 'release', i });
-          else if (i >= 0) this.host.onOpen(this.ids[i]);
+          if (!this.moved && i >= 0) this.host.onOpen(this.ids[i]);
         }
         this.setHover(this.inside(e.x, e.y) ? this.pick(e.x, e.y) : -1);
         this.host.requestFrame();

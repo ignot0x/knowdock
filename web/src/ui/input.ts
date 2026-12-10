@@ -87,7 +87,7 @@ export class Input {
       invalidate();
     });
     ta.addEventListener('blur', () => {
-      // Fokus verloren (z.B. Fensterwechsel): Ziel behalten, aber Caret nicht blinken lassen
+      // Fokus verloren (z.B. Fensterwechsel): Ziel behalten, aber neu zeichnen
       invalidate();
     });
   }

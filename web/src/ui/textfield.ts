@@ -41,8 +41,6 @@ export class TextField implements TextTarget, Handler {
   private scrollX = 0;
   private lh = 20;
   private composing: string | null = null;
-  private blinkOn = true;
-  private blinkTimer = 0;
   private dragging = false;
   height = 20;
 
@@ -62,25 +60,12 @@ export class TextField implements TextTarget, Handler {
     this.focused = true;
     if (selectAll) { this.anchor = 0; this.caret = this.value.length; }
     this.input.focus(this);
-    this.kick();
   }
 
   blur(): void {
     if (!this.focused) return;
     this.focused = false;
-    clearInterval(this.blinkTimer);
     this.opts.onBlur?.();
-    invalidate();
-  }
-
-  private kick(): void {
-    this.blinkOn = true;
-    clearInterval(this.blinkTimer);
-    this.blinkTimer = window.setInterval(() => {
-      if (!this.focused) { clearInterval(this.blinkTimer); return; }
-      this.blinkOn = !this.blinkOn;
-      invalidate();
-    }, 530);
     invalidate();
   }
 
@@ -95,7 +80,7 @@ export class TextField implements TextTarget, Handler {
     this.value = this.value.slice(0, a) + text + this.value.slice(this.selB);
     this.caret = this.anchor = a + text.length;
     this.selKey++;
-    this.kick();
+    invalidate();
     this.opts.onChange?.(this.value);
   }
 
@@ -118,7 +103,7 @@ export class TextField implements TextTarget, Handler {
       this.caret = Math.max(0, Math.min(v.length, to));
       if (!k.shift) this.anchor = this.caret;
       this.selKey++;
-      this.kick();
+      invalidate();
     };
     switch (k.key) {
       case 'Enter':
@@ -248,16 +233,16 @@ export class TextField implements TextTarget, Handler {
     return ln.start + best;
   }
 
-  /** `r` nur angeben, wenn über einen Proxy-Renderer gezeichnet wird (Overlay-Animation). */
-  draw(ui: UI, th: Theme, x: number, y: number, w: number, color: Color, placeholderColor: Color, r: Renderer = this.r): number {
+  draw(ui: UI, th: Theme, x: number, y: number, w: number, color: Color, placeholderColor: Color): number {
     this.x = x;
     this.y = y;
     this.w = w;
     const f = this.opts.font;
+    const r = this.r;
     this.ensureLines(w);
     const h = Math.max(1, this.lines.length) * this.lh;
     this.height = h;
-    const m = this.r.fontMetrics(f);
+    const m = r.fontMetrics(f);
     const baseOff = Math.round((this.lh - (m.ascent + m.descent)) / 2 + m.ascent);
     // horizontales Scrollen (einzeilig)
     if (!this.opts.wrap) {
@@ -289,11 +274,11 @@ export class TextField implements TextTarget, Handler {
     if (this.focused && this.input.focused) {
       const [cx, cy] = this.caretXY(this.caret);
       if (this.composing) {
-        const cw = this.r.measure(this.composing, f);
+        const cw = r.measure(this.composing, f);
         r.fillRect(cx, cy, cw, this.lh, th.bg);
         r.text(this.composing, cx, cy + baseOff, f, color);
         r.fillRect(cx, cy + this.lh - 2, cw, 1, th.accent);
-      } else if (this.blinkOn) {
+      } else {
         r.fillRect(Math.round(cx), cy + 1, 2, this.lh - 2, th.accent);
       }
     }
@@ -322,7 +307,7 @@ export class TextField implements TextTarget, Handler {
       }
       this.dragging = true;
       this.selKey++;
-      this.kick();
+      invalidate();
       return true;
     }
     if (e.type === 'move' && this.dragging && !e.touch) {

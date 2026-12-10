@@ -26,7 +26,6 @@ import { fonts, fontsX, layout as L_, type Theme } from '../theme';
 import type { Handler, UI, UIEvent } from '../ui';
 import { K_IMAGE, K_LINE, K_RECT, K_STROKE, K_TEXT, estimateHeight, layoutBlock, type BlockLayout, type Hot, type Item, type LCtx, type TBox } from './layout';
 import { LinkPopover, type LinkInfo } from './linkpopover';
-import { CaretTween, Fade } from './smooth';
 import { BLOCK_KINDS, FormatToolbar, type FmtId } from './toolbar';
 
 export interface EditorHost {
@@ -79,8 +78,6 @@ const SLASH: SlashCmd[] = [
   { id: 'link', label: 'Seitenlink', hint: '[[', keys: 'link wikilink seite' },
 ];
 
-const BLINK = 530;
-
 export class EditorView implements TextTarget, Handler, Animator {
   pageId: string | null = null;
   doc = new Doc('');
@@ -103,15 +100,12 @@ export class EditorView implements TextTarget, Handler, Animator {
   /** von posAt gesetzt: Treffer lag hinter dem Ende einer umbrochenen Zeile */
   private posUp = false;
   private selKey = 0;
-  private blinkOn = true;
-  private blinkTimer = 0;
   private composing: string | null = null;
   private tx: Change[] | null = null;
   private txSel: Sel | null = null;
   private txKind: EditKind = 'other';
   private popup: Popup | null = null;
   private revealPending = false;
-  private revealAnimate = false;
   private lastTableBlock: Block | null = null;
   private hoverTable = -1;
   private drag: 'none' | 'select' = 'none';
@@ -137,10 +131,6 @@ export class EditorView implements TextTarget, Handler, Animator {
   private toolbar: FormatToolbar;
   /** Link-Popover (Hover) */
   private linkPop: LinkPopover;
-  /** gleitendes Caret + weich einblendende Selektion */
-  private caretTween = new CaretTween();
-  private selFade = new Fade();
-  private hadSel = false;
   /** Inhaltsbreite: 0 = Theme-Standard, > 0 = fest, < 0 = volle Breite */
   private contentWidth = 0;
   private widthSeen = false;
@@ -202,7 +192,6 @@ export class EditorView implements TextTarget, Handler, Animator {
       setUrl: (info, url) => this.applyLinkUrl(info, url),
       focusEditor: () => this.focus(),
     });
-    this.caretTween.onDone = () => this.kick();
     this.scroll.onScroll = () => { if (this.popup) this.closePopup(); };
   }
 
@@ -234,7 +223,6 @@ export class EditorView implements TextTarget, Handler, Animator {
       this.backlinks = [];
       this.backlinksFor = '';
       this.loadBacklinks();
-      this.caretTween.reset();
     } else this.scroll.y = keepScroll;
     this.snapSel();
     invalidate();
@@ -248,7 +236,6 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.topsValid = false;
     this.title.set('');
     this.backlinks = [];
-    this.caretTween.reset();
   }
 
   loadBacklinks(): void {
@@ -260,18 +247,17 @@ export class EditorView implements TextTarget, Handler, Animator {
     }).catch(() => undefined);
   }
 
-  // ================================================================ Fokus / Caret-Blinken
+  // ================================================================ Fokus
 
   focus(openKeyboard = true): void {
     this.hasFocus = true;
     this.host.input.focus(this, openKeyboard);
-    this.kick();
+    invalidate();
   }
 
   blur(): void {
     if (!this.hasFocus) return;
     this.hasFocus = false;
-    clearInterval(this.blinkTimer);
     this.closePopup();
     this.realignLeftTable(null);
     this.lastTableBlock = null;
@@ -279,19 +265,6 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.hdrag = 0;
     this.drag = 'none';
     this.autoDy = 0;
-    invalidate();
-  }
-
-  private kick(): void {
-    this.blinkOn = true;
-    clearInterval(this.blinkTimer);
-    if (this.readOnly) { invalidate(); return; }
-    this.blinkTimer = window.setInterval(() => {
-      if (!this.hasFocus) { clearInterval(this.blinkTimer); return; }
-      if (this.caretTween.running) return; // während des Gleitens nicht blinken (kein zusätzlicher Frame)
-      this.blinkOn = !this.blinkOn;
-      invalidate();
-    }, BLINK);
     invalidate();
   }
 
@@ -304,8 +277,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     if (ro) {
       this.closePopup();
       this.linkPop.hide();
-      clearInterval(this.blinkTimer);
-    } else this.kick();
+    }
     invalidate();
   }
 
@@ -391,7 +363,6 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
     this.selKey++;
     this.revealPending = true;
-    this.kick();
     this.updatePopup();
     invalidate();
   }
@@ -403,9 +374,9 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.selKey++;
     this.revealPending = true;
     this.history.breakGroup();
-    this.kick();
     this.updatePopup();
     if (!this.tx) this.realignLeftTable(this.sel.head);
+    invalidate();
   }
 
   /**
@@ -1674,7 +1645,6 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.snapSel();
     this.selKey++;
     this.revealPending = true;
-    this.revealAnimate = true;
     invalidate();
   }
 
@@ -1872,8 +1842,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       if (c) {
         this.scroll.contentH = this.blocksY + this.tops[this.blocks.length] + h;
         this.scroll.viewH = h;
-        this.scroll.reveal(this.blocksY + c.y, this.blocksY + c.y + c.h, Math.min(80, h / 4), this.revealAnimate);
-        this.revealAnimate = false;
+        this.scroll.reveal(this.blocksY + c.y, this.blocksY + c.y + c.h, Math.min(80, h / 4));
         this.ensureTops();
         const top = this.scroll.y - this.blocksY;
         let i = this.blockAtY(Math.max(0, top));
@@ -1916,11 +1885,6 @@ export class EditorView implements TextTarget, Handler, Animator {
     const hasSel = !selEmpty(this.sel);
     if (this.searchOpen) this.computeMatches();
     this.hoverTable = -1;
-    // Selektionsrechtecke blenden weich ein, sobald eine Auswahl entsteht
-    if (hasSel && !this.hadSel) this.selFade.start(0, 1, 90);
-    else if (!hasSel && (this.selFade.value !== 1 || this.selFade.running)) this.selFade.set(1);
-    this.hadSel = hasSel;
-    const fade = this.selFade.value;
     for (; i < n && this.tops[i] < top + h; i++) {
       const b = this.blocks[i];
       const lay = this.layoutOf(i);
@@ -1929,31 +1893,26 @@ export class EditorView implements TextTarget, Handler, Animator {
       vis++;
       this.drawItems(lay.bg, bx, byy);
       if (this.searchOpen && this.matches.length) this.drawMatches(i, lay, bx, byy, th);
-      if (hasSel && sa.line < b.start + b.count && sz.line >= b.start) {
-        if (fade < 1) r.pushAlpha(fade);
-        this.drawRange(i, lay, sa, sz, bx, byy, th.selection, true);
-        if (fade < 1) r.popAlpha();
-      }
+      if (hasSel && sa.line < b.start + b.count && sz.line >= b.start) this.drawRange(i, lay, sa, sz, bx, byy, th.selection, true);
       this.drawItems(lay.fg, bx, byy);
       if (lay.table) this.drawTableControls(ui, th, i, lay, bx, byy);
     }
     this.visibleBlocks = vis;
 
-    // Caret (gleitet zur neuen Position, blinkt nur im Ruhezustand)
+    // Caret (steht fest, blinkt nicht)
     if (this.hasFocus && !this.readOnly && this.host.input.target === this) {
       const c = this.caretCoords(this.sel.head);
       if (c) {
-        this.caretTween.to(c.x, c.y, c.h);
-        const cx = this.cx + this.caretTween.x;
-        const cy = by0 + this.caretTween.y;
-        const ch = this.caretTween.h;
+        const cx = this.cx + c.x;
+        const cy = by0 + c.y;
+        const ch = c.h;
         if (this.composing) {
           const f = fonts.body;
           const cw = r.measure(this.composing, f);
           r.fillRect(cx, cy, cw + 2, ch, th.bg);
           r.text(this.composing, cx, cy + Math.round(ch * 0.7), f, th.text);
           r.fillRect(cx, cy + ch - 3, cw, 1, th.accent);
-        } else if ((this.blinkOn || this.caretTween.running) && this.host.input.focused) {
+        } else if (this.host.input.focused) {
           r.fillRect(Math.round(cx), cy + 2, 2, Math.max(4, ch - 4), th.accent);
         }
       }

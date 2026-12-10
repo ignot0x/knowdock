@@ -5,7 +5,6 @@
 import type { ApiToken, Renderer, User } from '../contracts';
 import { apiErrorText, type Api, type Invite, type Scope } from '../core/api';
 import { invalidate } from '../core/scheduler';
-import { motionPref, setMotionPref, type MotionPref } from './anim';
 import { copyText, downloadText } from './clipboard';
 import { baseline, icon, iconButton, label, labelWidth, panel, type IconName } from './draw';
 import type { Input } from './input';
@@ -96,7 +95,6 @@ export class SettingsView implements Handler {
   private aScope: Act[];
   private aTheme: Act[];
   private aWidth: Act[];
-  private aMotion: Act[];
 
   constructor(private host: SettingsHost) {
     const { r, input } = host;
@@ -137,11 +135,6 @@ export class SettingsView implements Handler {
       { run: () => this.host.setTheme('light') },
     ];
     this.aWidth = [{ run: () => this.host.setFullWidth(false) }, { run: () => this.host.setFullWidth(true) }];
-    this.aMotion = [
-      { run: () => this.setMotion('system') },
-      { run: () => this.setMotion('reduce') },
-      { run: () => this.setMotion('full') },
-    ];
   }
 
 
@@ -361,16 +354,8 @@ export class SettingsView implements Handler {
     });
   }
 
-  // ---------------------------------------------------------------- Darstellung
-
-  private setMotion(p: MotionPref): void {
-    setMotionPref(p);
-    invalidate();
-  }
-
   // ---------------------------------------------------------------- Zeichnen
 
-  /** `r` ist der (ggf. skalierte) Renderer der Overlay-Animation */
   draw(r: Renderer, ui: UI, th: Theme, vw: number, vh: number): void {
     r.fillRect(0, 0, vw, vh, withAlpha(th.shadow, 0.45));
     ui.hit(0, 0, vw, vh, this, 'scrim');
@@ -597,11 +582,6 @@ export class SettingsView implements Handler {
     c.head('Inhaltsbreite');
     c.seg(['Normal', 'Voll'], this.host.fullWidth() ? 1 : 0, this.aWidth);
     c.text('Normal: 900 px Textbreite. Voll: Text über die ganze Fensterbreite. Shortcut: Strg+Shift+F.');
-    c.gap(8);
-    c.head('Bewegung');
-    const mp = motionPref();
-    c.seg(['System', 'Reduziert', 'Vollständig'], mp === 'reduce' ? 1 : mp === 'full' ? 2 : 0, this.aMotion);
-    c.text('Reduziert schaltet Animationen und weiches Scrollen ab. „System“ folgt der Einstellung „Bewegung reduzieren“ des Betriebssystems.');
   }
 
   ev(e: UIEvent, arg: unknown): boolean {

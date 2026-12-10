@@ -1,18 +1,17 @@
 /**
- * Sidebar: Seitenbaum (virtualisiert) + „Mit mir geteilt“, Auf-/Zuklappen animiert (Höhe + Pfeil),
- * gleitender Hover-Indikator, animierte Auswahl, Drag&Drop mit weich ausweichenden Zeilen,
+ * Sidebar: Seitenbaum (virtualisiert) + „Mit mir geteilt“, Auf-/Zuklappen, Hover- und
+ * Auswahlmarkierung (alles sofort, ohne Animation), Drag&Drop mit Drop-Indikator,
  * Umbenennen, Breiten-Resize, Fußzeile mit Konto.
  */
 import type { PageMeta, Renderer } from '../contracts';
 import { invalidate } from '../core/scheduler';
 import type { Store } from '../core/store';
-import { DUR, Tween, ease } from './anim';
 import { baseline, chevron, fit, icon, iconButton, label, type IconName } from './draw';
 import type { Input } from './input';
 import { Menu, type MenuItem } from './menu';
 import { ScrollView } from './scroll';
 import { TextField } from './textfield';
-import { fonts, fontsX, layout, withAlpha, type Theme } from './theme';
+import { fonts, fontsX, layout, type Theme } from './theme';
 import type { Handler, UI, UIEvent } from './ui';
 
 export interface SidebarHost {
@@ -47,19 +46,10 @@ interface Row {
   parent: number;
   /** Anzahl Zeilen im eigenen Block (Kinder, Enkel …) */
   block: number;
-  /** Aufklapp-Fortschritt 0..1 (nur Zeilen mit Kindern) */
-  open: Tween | null;
   /** Wurzel eines fremden Teilbaums */
   shared: boolean;
   /** Besitzername (für geteilte Wurzeln) */
   owner: string;
-}
-
-interface Gap {
-  /** Zeilenindex, vor dem die Lücke liegt */
-  at: number;
-  h: number;
-  t: Tween;
 }
 
 type DropKind = 'before' | 'after' | 'inside';
@@ -76,15 +66,9 @@ export class Sidebar implements Handler {
   scroll = new ScrollView();
   private rows: Row[] = [];
   private rowsVersion = -1;
-  private rowsDirty = false;
   private ys = new Float64Array(0);
   private totalH = 0;
   private layoutRowH = 0;
-  /** Anzahl laufender Animationen, die die Zeilenpositionen beeinflussen */
-  private moving = 0;
-  private openTweens = new Map<string, Tween>();
-  private gaps: Gap[] = [];
-  private curGap: Gap | null = null;
   private renaming: { id: string; field: TextField } | null = null;
   private dragId: string | null = null;
   private dragActive = false;
@@ -94,21 +78,11 @@ export class Sidebar implements Handler {
   private listH = 0;
   private rowH = 28;
   private menuRow: Row | null = null;
-  // Indikatoren
-  private hoverRow = -1;
-  private hoverY = new Tween(0);
-  private hoverA = new Tween(0);
   private selRow = -1;
   private selFor: string | null | undefined = undefined;
   private selActive = false;
-  private selTweenRow = -1;
-  private selY = new Tween(0);
-  private selA = new Tween(0);
   private initial = '';
   private initialFor = '';
-  private stack: number[] = [];
-  private clipB: number[] = [];
-  private scratch: number[] = [];
 
   // Teil-Handler (stabile Identität für Hover)
   private hRow: Handler;
@@ -174,39 +148,16 @@ export class Sidebar implements Handler {
 
   // ---------------------------------------------------------------- Zeilen
 
-  private openTween(id: string, expanded: boolean): Tween {
-    let tw = this.openTweens.get(id);
-    if (!tw) {
-      tw = new Tween(expanded ? 1 : 0);
-      tw.onDone = () => { this.moving--; this.rowsDirty = true; };
-      this.openTweens.set(id, tw);
-    } else {
-      const want = expanded ? 1 : 0;
-      if (tw.target !== want) {
-        this.moving++;
-        tw.to(want, DUR.base, ease.inOut);
-      }
-    }
-    return tw;
-  }
-
   private ensureRows(): void {
     const st = this.host.store;
-    if (this.rowsVersion === st.treeVersion && !this.rowsDirty) return;
+    if (this.rowsVersion === st.treeVersion) return;
     this.rowsVersion = st.treeVersion;
-    this.rowsDirty = false;
     const out: Row[] = [];
     const rec = (parent: string | null, depth: number, parentIdx: number): void => {
       for (const m of st.children(parent)) {
         const idx = out.length;
-        const row: Row = { meta: m, index: idx, depth, parent: parentIdx, block: 0, open: null, shared: false, owner: '' };
-        out.push(row);
-        if (st.hasChildren(m.id)) {
-          const tw = this.openTween(m.id, st.expanded.has(m.id));
-          row.open = tw;
-          // Kinder bleiben enthalten, solange der Block noch zuklappt
-          if (tw.value > 0 || tw.target > 0) rec(m.id, depth + 1, idx);
-        }
+        out.push({ meta: m, index: idx, depth, parent: parentIdx, block: 0, shared: false, owner: '' });
+        if (st.hasChildren(m.id) && st.expanded.has(m.id)) rec(m.id, depth + 1, idx);
       }
     };
     rec(null, 0, -1);
@@ -214,16 +165,11 @@ export class Sidebar implements Handler {
     if (shared.length) {
       const head = out.length;
       // Tiefe -1: der Block der Überschrift enthält die geteilten Wurzeln (Tiefe 0)
-      out.push({ meta: null, index: head, depth: -1, parent: -1, block: 0, open: null, shared: false, owner: '' });
+      out.push({ meta: null, index: head, depth: -1, parent: -1, block: 0, shared: false, owner: '' });
       for (const m of shared) {
         const idx = out.length;
-        const row: Row = { meta: m, index: idx, depth: 0, parent: head, block: 0, open: null, shared: true, owner: st.sharedOwner(m.id) };
-        out.push(row);
-        if (st.hasChildren(m.id)) {
-          const tw = this.openTween(m.id, st.expanded.has(m.id));
-          row.open = tw;
-          if (tw.value > 0 || tw.target > 0) rec(m.id, 1, idx);
-        }
+        out.push({ meta: m, index: idx, depth: 0, parent: head, block: 0, shared: true, owner: st.sharedOwner(m.id) });
+        if (st.hasChildren(m.id) && st.expanded.has(m.id)) rec(m.id, 1, idx);
       }
     }
     for (let i = out.length - 1; i >= 0; i--) {
@@ -236,34 +182,18 @@ export class Sidebar implements Handler {
     this.layoutRows();
   }
 
-  /** Y-Positionen aller Zeilen (inkl. animierter Blockhöhen und Drag-Lücken) */
+  /** Y-Positionen aller Zeilen */
   private layoutRows(): void {
     const rows = this.rows;
     const n = rows.length;
     const rh = this.rowH;
     if (this.ys.length < n + 1) this.ys = new Float64Array(Math.max(64, n * 2));
     const ys = this.ys;
-    const st = this.scratch;
-    st.length = 0;
     let y = 0;
     for (let i = 0; i < n; i++) {
-      const row = rows[i];
-      for (let g = 0; g < this.gaps.length; g++) if (this.gaps[g].at === i) y += this.gaps[g].h * this.gaps[g].t.value;
-      while (st.length && rows[st[st.length - 1]].depth >= row.depth) {
-        const b = rows[st.pop()!];
-        const start = ys[b.index] + rh;
-        y = start + (y - start) * (b.open ? b.open.value : 1);
-      }
       ys[i] = y;
-      y += row.meta ? rh : HEAD_ROW;
-      if (row.block) st.push(i);
+      y += rows[i].meta ? rh : HEAD_ROW;
     }
-    while (st.length) {
-      const b = rows[st.pop()!];
-      const start = ys[b.index] + rh;
-      y = start + (y - start) * (b.open ? b.open.value : 1);
-    }
-    for (let g = 0; g < this.gaps.length; g++) if (this.gaps[g].at === n) y += this.gaps[g].h * this.gaps[g].t.value;
     ys[n] = y;
     this.totalH = y;
     this.layoutRowH = rh;
@@ -372,7 +302,7 @@ export class Sidebar implements Handler {
     this.listY = ly;
     this.listH = lh;
     this.ensureRows();
-    if (this.moving > 0 || this.layoutRowH !== rh) this.layoutRows();
+    if (this.layoutRowH !== rh) this.layoutRows();
     this.scroll.contentH = this.totalH + 8;
     this.scroll.area(ui, x, ly, w, lh);
     ui.pushClip(x, ly, w, lh);
@@ -384,45 +314,24 @@ export class Sidebar implements Handler {
     const cur = st.currentId;
     const active = cur !== null && !this.host.graphActive();
 
-    // Auswahlmarkierung (gleitet zur aktiven Zeile)
+    // Auswahlmarkierung
     if (cur !== this.selFor || active !== this.selActive) {
       this.selFor = cur;
       this.selActive = active;
       this.selRow = active ? rows.findIndex((row) => row.meta?.id === cur) : -1;
     }
     if (this.selRow >= 0 && this.selRow < n) {
-      const ty = ys[this.selRow];
-      if (this.selRow !== this.selTweenRow) {
-        this.selTweenRow = this.selRow;
-        if (this.selA.value < 0.05 || Math.abs(this.selY.value - ty) > rh * 6) this.selY.set(ty);
-        this.selY.to(ty, DUR.page, ease.inOut);
-      } else if (this.selY.target !== ty) this.selY.to(ty, 60);
-      this.selA.to(1, DUR.page);
-    } else this.selA.to(0, DUR.fast);
+      const sy = ly + ys[this.selRow] - top;
+      r.fillRect(x, sy, w - 1, rh, th.bgSelected);
+      r.fillRect(x, sy, 2, rh, th.accent);
+    }
 
-    // Hover-Indikator (gleitet weich zwischen Zeilen)
+    // Hover-Indikator (sofort, ohne Animation)
     const hv = ui.hoverH;
     const hov = !this.dragActive && (hv === this.hRow || hv === this.hChevron || hv === this.hPlus || hv === this.hDots)
       ? (ui.hoverArg as Row)
       : this.menuRow;
-    if (hov && hov.meta && hov.index < n) {
-      const ty = ys[hov.index];
-      if (hov.index !== this.hoverRow) {
-        this.hoverRow = hov.index;
-        if (Math.abs(this.hoverY.value - ty) > rh * 4) this.hoverY.set(ty); // großer Sprung: nicht gleiten
-        this.hoverY.to(ty, 90);
-      } else if (this.hoverY.target !== ty) this.hoverY.to(ty, 60);
-      this.hoverA.to(1, 70);
-    } else {
-      this.hoverRow = -1;
-      this.hoverA.to(0, 110);
-    }
-    if (this.selA.value > 0.01) {
-      const sy = ly + this.selY.value - top;
-      r.fillRect(x, sy, w - 1, rh, withAlpha(th.bgSelected, this.selA.value));
-      r.fillRect(x, sy, 2, rh, withAlpha(th.accent, this.selA.value));
-    }
-    if (this.hoverA.value > 0.01) r.fillRect(x, ly + this.hoverY.value - top, w - 1, rh, withAlpha(th.bgHover, this.hoverA.value));
+    if (hov && hov.meta && rows[hov.index] === hov) r.fillRect(x, ly + ys[hov.index] - top, w - 1, rh, th.bgHover);
 
     // sichtbare Zeilen (binäre Suche nach der ersten)
     let lo = 0;
@@ -433,31 +342,13 @@ export class Sidebar implements Handler {
       else hi = mid;
     }
     const bottom = top + lh;
-    const stack = this.stack;
-    const clipB = this.clipB;
-    const anc = this.scratch;
-    stack.length = 0;
-    clipB.length = 0;
-    anc.length = 0;
-    // Blöcke, in denen die erste sichtbare Zeile liegt
-    for (let p = rows[lo]?.parent ?? -1; p >= 0; p = rows[p].parent) if (rows[p].block) anc.push(p);
-    for (let k = anc.length - 1; k >= 0; k--) this.pushBlock(ui, x, ly - top, w, anc[k]);
-    let cb = clipB.length ? clipB[clipB.length - 1] : Infinity;
 
     for (let i = lo; i < n && ys[i] < bottom; i++) {
       const row = rows[i];
-      while (stack.length && rows[stack[stack.length - 1]].depth >= row.depth) {
-        ui.popClip();
-        stack.pop();
-        clipB.pop();
-        cb = clipB.length ? clipB[clipB.length - 1] : Infinity;
-      }
       const ry = ly + ys[i] - top;
-      if (ry >= cb) continue; // im zuklappenden Block bereits abgeschnitten
       const m = row.meta;
       if (!m) {
         label(r, 'Mit mir geteilt', x + 16, ry + 21, th.textFaint);
-        if (row.block) { this.pushBlock(ui, x, ly - top, w, i); cb = clipB[clipB.length - 1]; }
         continue;
       }
       const hover = hov === row;
@@ -468,7 +359,7 @@ export class Sidebar implements Handler {
       if (st.hasChildren(m.id)) {
         const ch = ui.isHover(this.hChevron, row);
         if (ch) r.fillRect(ix, ry + (rh - 20) / 2, 20, 20, th.bgSelected);
-        chevron(r, ix + 2, ry + (rh - 16) / 2, (row.open ? row.open.value : st.expanded.has(m.id) ? 1 : 0) * (Math.PI / 2), ch ? th.text : th.textFaint);
+        chevron(r, ix + 2, ry + (rh - 16) / 2, st.expanded.has(m.id) ? Math.PI / 2 : 0, ch ? th.text : th.textFaint);
         ui.hit(ix, ry, 20, rh, this.hChevron, row, 'pointer');
       }
       const tx = ix + 22;
@@ -503,26 +394,17 @@ export class Sidebar implements Handler {
         ui.hit(b1, yy, s, s, this.hPlus, row, 'pointer');
         ui.hit(b1 + s, yy, s, s, this.hDots, row, 'pointer');
       }
-      if (row.block) {
-        this.pushBlock(ui, x, ly - top, w, i);
-        cb = clipB[clipB.length - 1];
-      }
-    }
-    while (stack.length) {
-      ui.popClip();
-      stack.pop();
-      clipB.pop();
     }
 
     // Drop-Indikator
     const dt = this.dropTarget;
     if (this.dragActive && dt && rows[dt.row]) {
-      const g = this.curGap;
       if (dt.kind === 'inside') {
         r.strokeRect(x + 2, ly + ys[dt.row] - top, w - 5, rh, th.accent, 2);
-      } else if (g) {
+      } else {
         const ix = x + 8 + Math.min(rows[dt.row].depth, 12) * layout.treeIndent + 22;
-        const gy = ly + ys[Math.min(n, g.at)] - top - (g.h * g.t.value) / 2;
+        const at = dt.kind === 'before' ? dt.row : Math.min(n, dt.row + 1 + rows[dt.row].block);
+        const gy = ly + ys[at] - top;
         r.fillRect(ix, gy - 1, x + w - ix - 8, 2, th.accent);
         r.fillRect(ix - 4, gy - 3, 6, 6, th.accent);
       }
@@ -567,16 +449,6 @@ export class Sidebar implements Handler {
       if (hovR) r.fillRect(x + w - 2, y, 3, h, th.accent);
       ui.hit(x + w - 4, y, 8, h, this.hResize, null, 'col-resize');
     }
-  }
-
-  /** Clip für den Kind-Block einer Zeile (Höhe animiert) */
-  private pushBlock(ui: UI, x: number, base: number, w: number, b: number): void {
-    const row = this.rows[b];
-    const start = this.ys[b] + (row.meta ? this.rowH : HEAD_ROW) + base;
-    const hgt = row.block * this.rowH * (row.open ? row.open.value : 1);
-    ui.pushClip(x, start, w, hgt);
-    this.stack.push(b);
-    this.clipB.push(start + hgt);
   }
 
   ev(e: UIEvent): boolean {
@@ -664,22 +536,6 @@ export class Sidebar implements Handler {
     const cur = this.dropTarget;
     if ((cur === null && t === null) || (cur && t && cur.kind === t.kind && cur.row === t.row)) return;
     this.dropTarget = t;
-    // alte Lücken schließen, neue öffnen – Zeilen weichen weich aus
-    for (const g of this.gaps) {
-      if (g.t.target === 0) continue;
-      g.t.onDone = () => { this.moving--; this.gaps = this.gaps.filter((x) => x !== g); };
-      g.t.to(0, DUR.fast);
-    }
-    this.curGap = null;
-    if (!t) return;
-    const row = this.rows[t.row];
-    if (!row) return;
-    const g: Gap = { at: t.row + 1 + row.block, h: t.kind === 'inside' ? this.rowH * 0.5 : this.rowH, t: new Tween(0) };
-    g.t.onDone = () => { this.moving--; };
-    this.gaps.push(g);
-    this.curGap = g;
-    this.moving++;
-    g.t.to(1, DUR.fast);
   }
 
   private resolveDrop(t: { kind: DropKind; row: number }): { parentId: string | null; beforeId: string | null; afterId: string | null } | null {

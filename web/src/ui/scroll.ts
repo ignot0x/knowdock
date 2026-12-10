@@ -1,10 +1,10 @@
 /**
- * Scroll-Container: Mausrad/Touchpad mit weicher Interpolation (kritisch gedämpfte Feder), Touch mit
- * Trägheit, eckige Scrollbar (ziehbar, blendet ein/aus), animiertes scrollTo/reveal.
+ * Scroll-Container: Mausrad (feste Rastung, z.B. Windows) mit weicher Interpolation (kritisch
+ * gedämpfte Feder), Trackpad/Touchpad 1:1 wie nativ, Touch mit Trägheit, eckige Scrollbar
+ * (ziehbar, blendet nach Inaktivität aus). scrollTo/reveal springen sofort.
  */
 import type { Renderer } from '../contracts';
-import { invalidate, sched, type Animator } from '../core/scheduler';
-import { Tween, reducedMotion } from './anim';
+import { invalidate, reducedMotion, sched, type Animator } from '../core/scheduler';
 import type { Theme } from './theme';
 import type { Handler, UI, UIEvent } from './ui';
 
@@ -14,11 +14,18 @@ const TRACK = 'track';
 
 /** ms ohne Aktivität, bis die Scrollbar ausblendet */
 const IDLE_MS = 900;
-/** Feder-Steifigkeit (rad/s): Mausrad, weiches scrollIntoView, kurzes „Caret folgen“, Touchpad */
+/** Feder-Steifigkeit (rad/s) für das Mausrad */
 const W_WHEEL = 16;
-const W_SMOOTH = 14;
-const W_FOLLOW = 30;
-const W_TRACKPAD = 45;
+
+/**
+ * Feste Rastung eines Mausrads in Pixeln (deltaMode 0): Chrome/Edge liefern unter Windows 100 px
+ * pro Rastung, bei schnellem Drehen Vielfache davon. Trackpads liefern beliebige, teils
+ * gebrochene Werte.
+ */
+function isNotch(dy: number): boolean {
+  const a = Math.abs(dy);
+  return a >= 100 && a % 100 === 0;
+}
 
 export class ScrollView implements Handler, Animator {
   y = 0;
@@ -26,10 +33,9 @@ export class ScrollView implements Handler, Animator {
   viewH = 0;
   onScroll: (() => void) | null = null;
 
-  private mode: 0 | 1 | 2 = 0; // 0 ruhig, 1 Touch-Trägheit, 2 Feder
+  private mode: 0 | 1 | 2 = 0; // 0 ruhig, 1 Touch-Trägheit, 2 Feder (Mausrad)
   private target = 0;
   private svel = 0; // Feder-Geschwindigkeit (px/s)
-  private omega = W_WHEEL;
   private vel = 0; // Touch-Trägheit (px/ms)
   private lastT = 0;
   private sampT = new Float64Array(8);
@@ -38,10 +44,9 @@ export class ScrollView implements Handler, Animator {
   private touchStartY = 0;
   private touchStartScroll = 0;
   private dragOffset = 0;
-  private fadeTimer = 0;
+  private hideTimer = 0;
   private by = 0;
   private bh = 0;
-  private barA = new Tween(0);
   lastActivity = 0;
 
   get max(): number {
@@ -82,37 +87,16 @@ export class ScrollView implements Handler, Animator {
     this.target = this.y;
   }
 
-  /** animate: weich (true) oder kurz (false, z.B. Caret folgen) */
-  scrollTo(y: number, animate = true): void {
-    const target = Math.round(Math.max(0, Math.min(this.max, y)));
-    if (Math.abs(target - this.y) < 1) {
-      this.stop();
-      this.moveTo(target);
-      return;
-    }
-    this.springTo(target, animate ? W_SMOOTH : W_FOLLOW);
+  /** Sofort setzen (kein Gleiten). */
+  scrollTo(y: number): void {
+    this.stop();
+    this.moveTo(Math.round(Math.max(0, Math.min(this.max, y))));
   }
 
-  /** Bereich [top, bottom] sichtbar machen (mit Rand) – gleitet immer, außer bei reduzierter Bewegung. */
-  reveal(top: number, bottom: number, margin = 24, animate = true): void {
-    if (top - margin < this.y) this.scrollTo(top - margin, animate);
-    else if (bottom + margin > this.y + this.viewH) this.scrollTo(Math.min(top - margin, bottom + margin - this.viewH), animate);
-  }
-
-  private springTo(target: number, omega: number): void {
-    if (reducedMotion()) {
-      this.mode = 0;
-      this.svel = 0;
-      this.target = target;
-      this.moveTo(target);
-      return;
-    }
-    this.target = target;
-    this.omega = omega;
-    if (this.mode !== 2) this.svel = 0;
-    this.mode = 2;
-    this.lastT = performance.now();
-    sched.animate(this);
+  /** Bereich [top, bottom] sichtbar machen (mit Rand) – springt sofort. */
+  reveal(top: number, bottom: number, margin = 24): void {
+    if (top - margin < this.y) this.scrollTo(top - margin);
+    else if (bottom + margin > this.y + this.viewH) this.scrollTo(Math.min(top - margin, bottom + margin - this.viewH));
   }
 
   step(now: number): boolean {
@@ -126,7 +110,7 @@ export class ScrollView implements Handler, Animator {
       // kritisch gedämpfte Feder, exakt integriert (stabil bei jedem dt)
       const dt = Math.min(0.05, Math.max(0, (now - this.lastT) / 1000));
       this.lastT = now;
-      const w = this.omega;
+      const w = W_WHEEL;
       const x = this.y - this.target;
       const ex = Math.exp(-w * dt);
       const tmp = (this.svel + w * x) * dt;
@@ -158,19 +142,13 @@ export class ScrollView implements Handler, Animator {
     this.by = y;
     this.bh = h;
     const active = hover || this.mode !== 0 || performance.now() - this.lastActivity < IDLE_MS;
-    clearTimeout(this.fadeTimer);
-    if (active) {
-      this.barA.to(1, 90);
-      this.fadeTimer = window.setTimeout(invalidate, IDLE_MS + 60);
-    } else this.barA.to(0, 220);
+    clearTimeout(this.hideTimer);
+    if (active) this.hideTimer = window.setTimeout(invalidate, IDLE_MS + 60);
     // dezente Grundlinie bleibt immer sichtbar
     r.fillRect(x - 2, ty, 2, thumbH, th.line);
-    const a = this.barA.value;
-    if (a > 0.01) {
-      r.pushAlpha(a);
+    if (active) {
       if (hover) r.fillRect(x - w, y, w, h, th.bgHover);
       r.fillRect(x - w, ty, w, thumbH, ui.isActive(this, THUMB) ? th.textMuted : hover ? th.textFaint : th.lineStrong);
-      r.popAlpha();
     }
     ui.hit(x - 10, y, 10, h, this, TRACK, 'default');
     ui.hit(x - 10, ty, 10, thumbH, this, THUMB, 'default');
@@ -179,21 +157,24 @@ export class ScrollView implements Handler, Animator {
   ev(e: UIEvent, arg: unknown): boolean {
     if (e.type === 'wheel') {
       if (this.contentH <= this.viewH) return false;
-      // Mausrad: Zeilen-Deltas bzw. große diskrete Sprünge → weich animiert.
-      // Touchpad: kleine Pixel-Deltas → direkt, nur leicht geglättet.
-      const discrete = e.deltaMode !== 0 || Math.abs(e.dy) >= 100;
-      if (reducedMotion()) {
-        this.mode = 0;
-        this.svel = 0;
-        this.moveTo(this.y + e.dy);
+      if (e.dy === 0) return true; // rein horizontale Geste
+      // Trackpad/Touchpad: Pixel-Ereignisse ohne feste Rastung (deltaMode 0). Trägheit und Glättung
+      // rechnet das Betriebssystem bereits ein → 1:1 wie nativ; eine Feder darüber zieht nach und
+      // läuft weiter, nachdem die Finger gestoppt haben.
+      if (reducedMotion() || (e.deltaMode === 0 && !isNotch(e.dy))) {
+        // Rest einer gerade laufenden Feder mitnehmen (ein Trackpad-Ereignis kann wie eine
+        // Rastung aussehen, dann darf sein Delta nicht verloren gehen).
+        const pending = this.mode === 2 ? this.target - this.y : 0;
+        this.stop();
+        this.moveTo(this.y + pending + e.dy);
         return true;
       }
+      // Mausrad: diskrete Sprünge weich ausgleiten
       if (this.mode !== 2) {
         this.svel = this.mode === 1 ? this.vel * 1000 : 0; // aus der Trägheit heraus weiterlaufen
         this.target = this.y;
       }
-      this.target = Math.round(Math.max(0, Math.min(this.max, this.target + e.dy)));
-      this.omega = discrete ? W_WHEEL : W_TRACKPAD;
+      this.target = Math.max(0, Math.min(this.max, this.target + e.dy));
       this.mode = 2;
       this.lastT = performance.now();
       sched.animate(this);
@@ -239,7 +220,7 @@ export class ScrollView implements Handler, Animator {
       return true;
     }
     if (arg === TRACK && e.type === 'down') {
-      this.scrollTo(((e.y - this.by - thumbH / 2) / travel) * this.max, true);
+      this.scrollTo(((e.y - this.by - thumbH / 2) / travel) * this.max);
       return true;
     }
     return false;

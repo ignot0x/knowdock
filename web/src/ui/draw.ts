@@ -9,15 +9,8 @@ export function baseline(r: Renderer, font: FontSpec, y: number, h: number): num
 }
 
 /** Overlay-Panel: harter Versatz-Schatten, Hairline-Rahmen */
-let shadowK = 1;
-
-/** 0..1: wie weit der harte Schatten von Panels „eingefahren“ ist (Overlay-Animation) */
-export function setPanelShadow(k: number): void {
-  shadowK = k;
-}
-
 export function panel(r: Renderer, th: Theme, x: number, y: number, w: number, h: number): void {
-  const o = layout.overlayShadowOffset * shadowK;
+  const o = layout.overlayShadowOffset;
   r.fillRect(x + o, y + o, w, h, th.shadow);
   r.fillRect(x, y, w, h, th.bgElevated);
   r.strokeRect(x, y, w, h, th.lineStrong, 1);

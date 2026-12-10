@@ -139,7 +139,6 @@ export class ShareView implements Handler {
     }, 'Freigabe entfernt.');
   }
 
-  /** `r` ist der (ggf. skalierte) Renderer der Overlay-Animation */
   draw(r: Renderer, ui: UI, th: Theme, vw: number, vh: number): void {
     r.fillRect(0, 0, vw, vh, withAlpha(th.shadow, 0.45));
     ui.hit(0, 0, vw, vh, this, 'scrim');

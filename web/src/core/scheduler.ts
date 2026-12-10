@@ -50,10 +50,9 @@ export const sched = new Scheduler();
 export const invalidate = sched.invalidate;
 
 // ---------------------------------------------------------------------------
-// Bewegung reduzieren: Systemeinstellung + App-Einstellung
+// Bewegung reduzieren: Systemeinstellung
 // ---------------------------------------------------------------------------
 
-let userReduced: boolean | null = null;
 let systemReduced = false;
 try {
   const mq = matchMedia('(prefers-reduced-motion: reduce)');
@@ -61,11 +60,7 @@ try {
   mq.addEventListener('change', (e) => { systemReduced = e.matches; });
 } catch { /* ohne matchMedia (z.B. Tests) */ }
 
-/** App-Einstellung: true = reduzieren, false = immer animieren, null = Systemeinstellung */
-export function setReducedMotion(v: boolean | null): void {
-  userReduced = v;
-}
-
+/** Systemeinstellung „Bewegung reduzieren“ – schaltet das weiche Mausrad-Scrollen ab */
 export function reducedMotion(): boolean {
-  return userReduced ?? systemReduced;
+  return systemReduced;
 }

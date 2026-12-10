@@ -106,7 +106,7 @@ function make(content: string): EditorView {
 const key = (k: string, opt: Partial<Key> = {}): Key => ({ key: k, code: k, shift: false, mod: false, alt: false, repeat: false, ...opt });
 
 beforeAll(() => {
-  // der Editor nutzt window.setInterval/setTimeout für Caret-Blinken und Scrollbar-Ausblenden
+  // der Editor nutzt window.setTimeout für das Ausblenden der Scrollbar
   (globalThis as unknown as { window: unknown }).window = {
     setInterval: () => 0,
     clearInterval: () => undefined,

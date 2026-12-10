@@ -99,7 +99,7 @@ export class Ctx {
     this.y += 18;
     this.r.fillRect(this.x, this.y, this.w, 36, this.th.bg);
     this.r.strokeRect(this.x, this.y, this.w, 36, f.focused ? this.th.accent : this.th.lineStrong, 1);
-    f.draw(this.ui, this.th, this.x + 10, this.y + 7, this.w - 20, this.th.text, this.th.textFaint, this.r);
+    f.draw(this.ui, this.th, this.x + 10, this.y + 7, this.w - 20, this.th.text, this.th.textFaint);
     this.y += 44;
   }
 
