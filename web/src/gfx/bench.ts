@@ -4,13 +4,15 @@
  *  - Vergleich: dieselbe Szene links WebGL2, rechts Canvas2D (Text-Gamma, Kerning, Emojis, Hairlines).
  * Steuerung per URL: ?mode=stress|compare, ?canvas2d (Backend im Stress-Modus erzwingen).
  */
-import type { FontSpec, Renderer } from '../contracts';
+import type { FontSpec, GraphData, Renderer } from '../contracts';
+import { GraphView } from '../ui/graph';
+import { dark, light } from '../ui/theme';
 import { createRenderer } from './index';
 
 const stage = document.getElementById('stage')!;
 const statsEl = document.getElementById('stats')!;
 const params = new URLSearchParams(location.search);
-const mode = params.get('mode') === 'compare' ? 'compare' : 'stress';
+const mode = params.get('mode') === 'compare' ? 'compare' : params.get('mode') === 'graph' ? 'graph' : 'stress';
 const forced = params.has('canvas2d');
 
 for (const b of document.querySelectorAll<HTMLButtonElement>('#bar button[data-mode]')) {
@@ -240,5 +242,84 @@ async function compare(): Promise<void> {
   draw();
 }
 
+// ------------------------------------------------------------------ Graph
+
+function makeGraph(n: number): GraphData {
+  let seed = 9;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const nodes: GraphData['nodes'] = [];
+  const edges: GraphData['edges'] = [];
+  const titles = makeLines(n, 28);
+  for (let i = 0; i < n; i++) {
+    const parent = i === 0 || rnd() < 0.15 ? null : String(Math.floor(Math.pow(rnd(), 2) * i));
+    nodes.push({ id: String(i), title: titles[i], parentId: parent });
+    if (parent !== null) edges.push({ src: parent, dst: String(i), kind: 'child' });
+  }
+  // Wikilinks: bevorzugt zu „populären" Seiten
+  for (let k = 0; k < n * 0.8; k++) {
+    const a = Math.floor(rnd() * n);
+    const b = Math.floor(Math.pow(rnd(), 3) * n);
+    if (a !== b) edges.push({ src: String(a), dst: String(b), kind: 'link' });
+  }
+  return { nodes, edges };
+}
+
+async function graph(): Promise<void> {
+  const canvas = addCanvas();
+  const r = await createRenderer(canvas, { forceCanvas2d: forced });
+  let theme = dark;
+  let dirty = false;
+  let frames = 0;
+  let opened = '';
+  const requestFrame = () => {
+    if (!dirty) {
+      dirty = true;
+      requestAnimationFrame(frame);
+    }
+  };
+  const view = new GraphView(r, theme, { onOpen: (id) => ((opened = id), requestFrame()), requestFrame });
+  const frame = () => {
+    dirty = false;
+    frames++;
+    fit(r);
+    view.layout(0, 0, canvas.clientWidth, canvas.clientHeight);
+    r.beginFrame(theme.bg);
+    view.draw();
+    const s = r.endFrame();
+    statsEl.textContent = `${r.kind} | Frames gesamt ${frames} | CPU ${s.frameMs.toFixed(2)} ms | quads ${s.quads}${opened ? ' | geöffnet: ' + opened : ''} | [t] Theme`;
+  };
+  r.onInvalidate = requestFrame;
+  view.setData(makeGraph(2000));
+  (window as unknown as { __graph: unknown }).__graph = { view, r, frames: () => frames };
+  const rect = () => canvas.getBoundingClientRect();
+  const pe = (type: 'down' | 'move' | 'up', e: PointerEvent) => {
+    const b = rect();
+    if (view.onPointer({ type, x: e.clientX - b.left, y: e.clientY - b.top, button: e.button })) e.preventDefault();
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    pe('down', e);
+  });
+  canvas.addEventListener('pointermove', (e) => pe('move', e));
+  canvas.addEventListener('pointerup', (e) => pe('up', e));
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      const b = rect();
+      if (view.onPointer({ type: 'wheel', x: e.clientX - b.left, y: e.clientY - b.top, deltaY: e.deltaY })) e.preventDefault();
+    },
+    { passive: false },
+  );
+  window.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key === 't') {
+      theme = theme === dark ? light : dark;
+      view.setTheme(theme);
+    }
+  });
+  addEventListener('resize', requestFrame);
+  requestFrame();
+}
+
 if (mode === 'compare') void compare();
+else if (mode === 'graph') void graph();
 else void stress();
