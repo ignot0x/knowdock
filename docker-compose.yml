@@ -1,0 +1,15 @@
+services:
+  knowdock:
+    build: .
+    image: knowdock:latest
+    container_name: knowdock
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Passwort setzen (z.B. in .env: KNOWDOCK_PASSWORD=...). Leer = kein Login.
+      KNOWDOCK_PASSWORD: ${KNOWDOCK_PASSWORD:-}
+      # Hinter HTTPS-Reverse-Proxy auf 1 setzen:
+      KNOWDOCK_SECURE_COOKIE: ${KNOWDOCK_SECURE_COOKIE:-0}
+    volumes:
+      - ./data:/data
