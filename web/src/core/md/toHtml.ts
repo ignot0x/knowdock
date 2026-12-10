@@ -4,7 +4,7 @@
  * was der Editor anzeigt. Gegenstück zu `html.ts` (HTML → Markdown).
  */
 import { calloutPrefixLen, isListType, parseBlocks, parseImageLine, quotePrefixLen, type Block } from './blocks';
-import { BOLD, CODE, ITALIC, LINK, MARK, STRIKE, WIKI, parseInline, safeUrl } from './inline';
+import { BOLD, CODE, HIGHLIGHT, ITALIC, LINK, MARK, STRIKE, UNDER, WIKI, parseInline, safeUrl } from './inline';
 import { parseTable, type Align } from './table';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
@@ -14,7 +14,9 @@ export function escHtml(s: string): string {
 }
 
 /** Reihenfolge der Verschachtelung (außen → innen) */
-const TAGS: [number, string][] = [[BOLD, 'strong'], [ITALIC, 'em'], [STRIKE, 'del'], [CODE, 'code'], [LINK, 'a'], [WIKI, 'a']];
+const TAGS: [number, string][] = [
+  [BOLD, 'strong'], [ITALIC, 'em'], [UNDER, 'u'], [STRIKE, 'del'], [HIGHLIGHT, 'mark'], [CODE, 'code'], [LINK, 'a'], [WIKI, 'a'],
+];
 
 function closeTag(f: number): string {
   return f === LINK || f === WIKI ? '</a>' : `</${TAGS.find((t) => t[0] === f)![1]}>`;

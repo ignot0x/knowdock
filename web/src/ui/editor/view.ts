@@ -1,13 +1,16 @@
 /**
- * Markdown-Editor im Canvas: virtualisierte Blöcke mit gecachtem Layout, Caret/Selektion,
- * Undo/Redo, Shortcuts, Listen-Logik, Tabellen-Bearbeitung, Slash-Menü, Wikilink-Autocomplete,
- * Suche (Strg+F), Backlinks und Seitentitel.
+ * WYSIWYG-Editor im Canvas: virtualisierte Blöcke mit gecachtem Layout, Caret/Selektion über
+ * sichtbare Zeichen (Markdown-Syntax ist nie sichtbar), Undo/Redo, Shortcuts, Listen-Logik,
+ * Tabellen-Bearbeitung, Slash-Menü, Wikilink-Autocomplete, Suche (Strg+F), Backlinks, Seitentitel.
  */
 import type { ImageHandle, Page, Renderer, SearchResult } from '../../contracts';
-import { Doc, cmpPos, cursor, endOf, eqPos, pos, selEmpty, selFrom, selTo, wordStep, charStep, type Pos, type Sel } from '../../core/editor/doc';
+import { Doc, cmpPos, cursor, endOf, eqPos, pos, selEmpty, selFrom, selTo, type Pos, type Sel } from '../../core/editor/doc';
 import { History, type Change, type EditKind } from '../../core/editor/history';
-import { adjustPaste, listContinuation, outdent, toggleTask, toggleWrap, linePrefixLen } from '../../core/editor/commands';
-import { findBlock, isListType, parseBlocks, reparse, type Block } from '../../core/md/blocks';
+import { adjustPaste, backspaceAtStart, listContinuation, outdent, toggleTask, linePrefixLen } from '../../core/editor/commands';
+import { blockAutoformat } from '../../core/editor/autofmt';
+import { FMT, expandDelete, findLinkAt, formatState, removeLink, setLinkUrl, sliceMarkdown, toggleFormat, wrapLink } from '../../core/editor/format';
+import { colAt, snapCol, stepCol, wordAtCol, wordStepCol } from '../../core/editor/mapping';
+import { findBlock, isListType, parseBlocks, quotePrefixLen, reparse, type Block } from '../../core/md/blocks';
 import { splitRow, parseTable, serializeTable, emptyTable, insertRow, deleteRow, insertCol, deleteCol, escapeCell, type Align } from '../../core/md/table';
 import { fuzzyFilter } from '../../core/fuzzy';
 import { dataUrlToFile, domToMarkdown, htmlHasText, htmlIsSemantic } from '../../core/md/html';
@@ -22,6 +25,9 @@ import { TextField } from '../textfield';
 import { fonts, fontsX, layout as L_, type Theme } from '../theme';
 import type { Handler, UI, UIEvent } from '../ui';
 import { K_IMAGE, K_LINE, K_RECT, K_STROKE, K_TEXT, estimateHeight, layoutBlock, type BlockLayout, type Hot, type Item, type LCtx, type TBox } from './layout';
+import { LinkPopover, type LinkInfo } from './linkpopover';
+import { CaretTween, Fade } from './smooth';
+import { BLOCK_KINDS, FormatToolbar, type FmtId } from './toolbar';
 
 export interface EditorHost {
   r: Renderer;
@@ -127,6 +133,21 @@ export class EditorView implements TextTarget, Handler, Animator {
   layoutMs = 0;
   visibleBlocks = 0;
 
+  /** Formatierungsleiste über der Auswahl */
+  private toolbar: FormatToolbar;
+  /** Link-Popover (Hover) */
+  private linkPop: LinkPopover;
+  /** gleitendes Caret + weich einblendende Selektion */
+  private caretTween = new CaretTween();
+  private selFade = new Fade();
+  private hadSel = false;
+  /** Inhaltsbreite: 0 = Theme-Standard, > 0 = fest, < 0 = volle Breite */
+  private contentWidth = 0;
+  private widthSeen = false;
+  /** nach setContentWidth: Block am oberen Rand + Versatz, damit der Ausschnitt verankert bleibt */
+  private reflowAnchor = -1;
+  private reflowOff = 0;
+
   // Geometrie
   vx = 0;
   vy = 0;
@@ -170,6 +191,18 @@ export class EditorView implements TextTarget, Handler, Animator {
       onSubmit: (_v, k) => this.gotoMatch(k.shift ? -1 : 1, false),
       onCancel: () => this.closeSearch(),
     });
+    this.toolbar = new FormatToolbar({
+      formats: () => this.selFormats(),
+      blockKind: () => this.selBlockKind(),
+      toggle: (id) => this.toggleFormatId(id),
+      openBlockMenu: (x, y) => this.openBlockMenu(x, y),
+    });
+    this.linkPop = new LinkPopover(r, host.input, {
+      open: (info) => this.openLink(info),
+      setUrl: (info, url) => this.applyLinkUrl(info, url),
+      focusEditor: () => this.focus(),
+    });
+    this.caretTween.onDone = () => this.kick();
     this.scroll.onScroll = () => { if (this.popup) this.closePopup(); };
   }
 
@@ -201,7 +234,9 @@ export class EditorView implements TextTarget, Handler, Animator {
       this.backlinks = [];
       this.backlinksFor = '';
       this.loadBacklinks();
+      this.caretTween.reset();
     } else this.scroll.y = keepScroll;
+    this.snapSel();
     invalidate();
   }
 
@@ -213,6 +248,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.topsValid = false;
     this.title.set('');
     this.backlinks = [];
+    this.caretTween.reset();
   }
 
   loadBacklinks(): void {
@@ -249,11 +285,56 @@ export class EditorView implements TextTarget, Handler, Animator {
   private kick(): void {
     this.blinkOn = true;
     clearInterval(this.blinkTimer);
+    if (this.readOnly) { invalidate(); return; }
     this.blinkTimer = window.setInterval(() => {
       if (!this.hasFocus) { clearInterval(this.blinkTimer); return; }
+      if (this.caretTween.running) return; // während des Gleitens nicht blinken (kein zusätzlicher Frame)
       this.blinkOn = !this.blinkOn;
       invalidate();
     }, BLINK);
+    invalidate();
+  }
+
+  // ================================================================ Modus / Breite
+
+  /** Nur lesen (geteilte Seiten mit Rolle `read`): kein Caret, keine Eingabe, Auswahl + Kopieren erlaubt */
+  setReadOnly(ro: boolean): void {
+    if (this.readOnly === ro) return;
+    this.readOnly = ro;
+    if (ro) {
+      this.closePopup();
+      this.linkPop.hide();
+      clearInterval(this.blinkTimer);
+    } else this.kick();
+    invalidate();
+  }
+
+  /**
+   * Inhaltsbreite setzen: `px > 0` feste Breite, `px <= 0` volle Breite (bis zum Rand der Fläche).
+   * Ohne Aufruf gilt der Theme-Standard (`layout.contentMaxWidth`).
+   */
+  setContentWidth(px: number): void {
+    const v = Number.isFinite(px) ? px : 0;
+    if (this.widthSeen && v === this.contentWidth) return;
+    this.contentWidth = v;
+    this.widthSeen = true;
+    this.reflow();
+  }
+
+  /** Layout für eine neue Breite verwerfen; der sichtbare Ausschnitt bleibt verankert */
+  private reflow(): void {
+    // Anker: Block am oberen Rand merken (wird in draw() nach dem neuen Umbruch wiederhergestellt)
+    let anchor = -1;
+    let off = 0;
+    if (this.blocks.length && this.topsValid) {
+      this.ensureTops();
+      anchor = this.blockAtY(Math.max(0, this.scroll.y - this.blocksY));
+      off = this.scroll.y - this.blocksY - this.tops[anchor];
+    }
+    for (const b of this.blocks) b.height = -1;
+    this.topsValid = false;
+    this.reflowAnchor = anchor;
+    this.reflowOff = off;
     invalidate();
   }
 
@@ -271,6 +352,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     const ch = this.tx!;
     this.tx = null;
     if (ch.length) {
+      this.snapSel();
       this.history.record(ch, this.txSel!, this.sel, this.txKind, performance.now());
       this.changed();
     }
@@ -316,6 +398,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   setSel(s: Sel, keepGoal = false): void {
     this.sel = { anchor: this.doc.clamp(s.anchor), head: this.doc.clamp(s.head) };
+    this.snapSel();
     if (!keepGoal) this.goalX = -1;
     this.selKey++;
     this.revealPending = true;
@@ -325,7 +408,69 @@ export class EditorView implements TextTarget, Handler, Animator {
     if (!this.tx) this.realignLeftTable(this.sel.head);
   }
 
+  /**
+   * Selektion auf sichtbare Positionen legen: versteckte Syntax (Delimiter, Block-Präfixe, Fences,
+   * Trennlinie, Bild) wird übersprungen. Wird nach jeder Änderung und jeder Selektionsänderung
+   * aufgerufen – der Caret steht damit nie in unsichtbarem Text.
+   */
+  private snapSel(): void {
+    if (!this.blocks.length) return;
+    this.sel = { anchor: this.snap(this.sel.anchor), head: this.snap(this.sel.head) };
+  }
+
+  /** Quelltext-Position → nächste sichtbare Position */
+  private snap(p: Pos): Pos {
+    const q = this.doc.clamp(p);
+    if (!this.blocks.length) return q;
+    const bi = findBlock(this.blocks, q.line);
+    const b = this.blocks[bi];
+    if (!b) return q;
+    const lay = this.layoutOf(bi);
+    const rel = q.line - b.start;
+    let best: TBox | null = null;
+    let bestD = Infinity;
+    for (const bx of lay.boxes) {
+      if (bx.line !== rel) continue;
+      const d = q.col < bx.sStart ? bx.sStart - q.col : q.col > bx.sEnd ? q.col - bx.sEnd : 0;
+      if (d < bestD) { bestD = d; best = bx; }
+    }
+    if (best) return pos(q.line, snapCol(best, q.col));
+    return this.nearestEditable(q.line, 1);
+  }
+
+  /** Erste/letzte sichtbare Position einer Zeile (null = Zeile hat keinen sichtbaren Text) */
+  private linePos(l: number, dir: 1 | -1): Pos | null {
+    if (l < 0 || l >= this.doc.lineCount) return null;
+    const bi = findBlock(this.blocks, l);
+    const b = this.blocks[bi];
+    if (!b) return null;
+    const lay = this.layoutOf(bi);
+    const rel = l - b.start;
+    let box: TBox | null = null;
+    for (const bx of lay.boxes) {
+      if (bx.line !== rel) continue;
+      if (!box || (dir < 0 ? bx.sEnd > box.sEnd : bx.sStart < box.sStart)) box = bx;
+    }
+    if (!box) return null;
+    return pos(l, snapCol(box, dir > 0 ? box.sStart : box.sEnd));
+  }
+
+  /** Nächste Zeile mit sichtbarem Text (überspringt Fences, Trennlinien, Bilder) */
+  private nearestEditable(line: number, dir: 1 | -1): Pos {
+    const n = this.doc.lineCount;
+    for (let l = line + dir; l >= 0 && l < n; l += dir) {
+      const p = this.linePos(l, dir);
+      if (p) return p;
+    }
+    for (let l = line - dir; l >= 0 && l < n; l -= dir) {
+      const p = this.linePos(l, dir);
+      if (p) return p;
+    }
+    return this.doc.end();
+  }
+
   private insertText(text: string, kind: EditKind = 'type'): void {
+    if (this.readOnly) return;
     const from = selFrom(this.sel);
     const to = selTo(this.sel);
     this.transact(kind, () => {
@@ -357,7 +502,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     if (!selEmpty(this.sel) && (text === '*' || text === '_' || text === '`' || text === '~' || text === '=')) {
       const a = selFrom(this.sel), b = selTo(this.sel);
       if (a.line === b.line) {
-        const m = text === '~' ? '~~' : text;
+        const m = text === '~' ? '~~' : text === '=' ? '==' : text;
         this.transact('other', () => {
           this.rep(b, b, m);
           this.rep(a, a, m);
@@ -366,7 +511,27 @@ export class EditorView implements TextTarget, Handler, Animator {
         return;
       }
     }
-    this.insertText(text, text === ' ' ? 'type' : 'type');
+    const prevType = this.currentBlock?.type;
+    const from = selFrom(this.sel);
+    const to = selTo(this.sel);
+    let end: Pos | null = null;
+    this.transact('type', () => {
+      end = this.rep(from, to, text);
+      this.sel = cursor(end);
+    });
+    // Eingaberegeln (Autoformat wie Notion): Block-Marker + Leerzeichen, ``` , --- , []
+    // eigene Undo-Einheit → Undo direkt danach stellt die getippten Zeichen wieder her
+    if (end && prevType !== 'code' && prevType !== 'table') {
+      const h = end as Pos;
+      const r = blockAutoformat(this.doc.lines[h.line], h.col, text, h.line === this.doc.lineCount - 1);
+      if (r) {
+        const line = this.doc.lines[h.line];
+        this.transact('other', () => {
+          this.rep(pos(h.line, 0), pos(h.line, line.length), r.lines.join('\n'));
+          this.sel = cursor(pos(h.line + r.caretLine, r.caretCol));
+        });
+      }
+    }
     // Trigger
     const h = this.sel.head;
     const line = this.doc.lines[h.line];
@@ -387,23 +552,37 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   onKey(k: Key): boolean {
     if (this.popup && this.popup.menu.onKey(k)) return true;
+    if (this.readOnly) return this.onKeyReadOnly(k);
     const mod = k.mod;
     const key = k.key;
+    if (mod && k.alt) {
+      // Strg+Alt+1..3 → Überschriften
+      const m = /^Digit([1-3])$/.exec(k.code);
+      if (m) { this.setBlockKind('h' + m[1]); return true; }
+    }
     if (mod && !k.alt) {
       switch (key.toLowerCase()) {
         case 'z': if (k.shift) this.redo(); else this.undo(); return true;
         case 'y': this.redo(); return true;
         case 'a': this.selectAll(); return true;
-        case 'b': this.wrapSel('**'); return true;
-        case 'i': this.wrapSel('*'); return true;
-        case 'e': this.wrapSel('`'); return true;
+        case 'b': this.toggleFormatId('bold'); return true;
+        case 'i': this.toggleFormatId('italic'); return true;
+        case 'u': this.toggleFormatId('underline'); return true;
+        case 'e': this.toggleFormatId('code'); return true;
+        case 'h': if (k.shift) { this.toggleFormatId('highlight'); return true; } return false;
+        case 's': if (k.shift) { this.toggleFormatId('strike'); return true; } this.host.store.flush(); return true;
         case 'k': if (!selEmpty(this.sel)) { this.makeLink(); return true; } return false;
-        case 'd': if (k.shift) { this.wrapSel('~~'); return true; } return false;
+        case 'd': if (k.shift) { this.toggleFormatId('strike'); return true; } return false;
         case 'f': this.openSearch(); return true;
-        case 's': this.host.store.flush(); return true;
         case 'enter': this.toggleTaskAtCaret(); return true;
       }
       if (key === 'Enter') { this.toggleTaskAtCaret(); return true; }
+      // Strg+Shift+7/8/9 → Nummerierung / Aufzählung / Checkliste (über den Ziffernblock-Code, layoutunabhängig)
+      if (k.shift) {
+        if (k.code === 'Digit7') { this.setBlockKind('ordered'); return true; }
+        if (k.code === 'Digit8') { this.setBlockKind('bullet'); return true; }
+        if (k.code === 'Digit9') { this.setBlockKind('task'); return true; }
+      }
     }
     switch (key) {
       case 'ArrowLeft': this.moveH(-1, k.shift, mod); return true;
@@ -426,59 +605,72 @@ export class EditorView implements TextTarget, Handler, Animator {
     return false;
   }
 
+  /** Nur lesen: Navigieren, Auswählen, Kopieren – alles andere wird geschluckt */
+  private onKeyReadOnly(k: Key): boolean {
+    const mod = k.mod;
+    switch (k.key) {
+      case 'ArrowLeft': this.moveH(-1, k.shift, mod); return true;
+      case 'ArrowRight': this.moveH(1, k.shift, mod); return true;
+      case 'ArrowUp': this.moveV(-1, k.shift); return true;
+      case 'ArrowDown': this.moveV(1, k.shift); return true;
+      case 'Home': this.home(k.shift, mod); return true;
+      case 'End': this.end(k.shift, mod); return true;
+      case 'PageUp': this.moveV(-1, k.shift, this.vh - 60); return true;
+      case 'PageDown': this.moveV(1, k.shift, this.vh - 60); return true;
+      case 'Escape': if (!selEmpty(this.sel)) { this.setSel(cursor(this.sel.head)); return true; } return false;
+    }
+    if (mod && !k.alt) {
+      const key = k.key.toLowerCase();
+      if (key === 'a') { this.selectAll(); return true; }
+      if (key === 'f') { this.openSearch(); return true; }
+      if (key === 'c') return false; // Kopieren dem Browser überlassen
+    }
+    return true;
+  }
+
   private moveTo(p: Pos, extend: boolean, keepGoal = false): void {
     this.setSel(extend ? { anchor: this.sel.anchor, head: p } : cursor(p), keepGoal);
   }
 
-  private minCol(line: number): number {
-    // Listen-Präfix ist nicht editierbar per Caret
-    const b = this.blocks[findBlock(this.blocks, line)];
-    if (b && isListType(b.type) && b.start === line) return b.prefix;
-    return 0;
-  }
-
+  /** Caret ein sichtbares Zeichen (oder Wort) weiter – nur über sichtbare Zeichen */
   moveH(dir: 1 | -1, extend: boolean, word: boolean): void {
     if (!extend && !selEmpty(this.sel)) {
       this.moveTo(dir < 0 ? selFrom(this.sel) : selTo(this.sel), false);
       return;
     }
     const h = this.sel.head;
-    const s = this.doc.lines[h.line];
-    let c = word ? wordStep(s, h.col, dir) : charStep(s, h.col, dir);
-    let p: Pos;
-    if (c < this.minCol(h.line) && dir < 0) {
-      if (h.line === 0) p = pos(0, this.minCol(0));
-      else p = pos(h.line - 1, this.doc.lines[h.line - 1].length);
-    } else if (c > s.length) {
-      if (h.line >= this.doc.lineCount - 1) p = h;
-      else p = pos(h.line + 1, this.minCol(h.line + 1));
-    } else p = pos(h.line, c);
-    // in Tabellen über Pipes springen
-    p = this.snapTable(p, dir);
+    const f = this.findBoxRow(h);
+    let p: Pos | null = null;
+    if (f) {
+      const next = word ? wordStepCol(f.box, h.col, dir) : stepCol(f.box, h.col, dir);
+      if (next !== null) p = pos(h.line, next);
+    }
+    // nächste Box derselben Zeile (Tabellenzellen)
+    if (!p) p = this.adjacentBoxPos(h.line, h.col, dir);
+    if (!p) {
+      // Zeilenwechsel: nächste Zeile mit sichtbarem Text (Fences, Trenner, Bilder werden übersprungen)
+      const q = this.nearestEditable(h.line, dir);
+      p = (dir > 0 ? q.line > h.line : q.line < h.line) ? q : h;
+    }
     this.moveTo(p, extend);
   }
 
-  private snapTable(p: Pos, dir: number): Pos {
-    const bi = findBlock(this.blocks, p.line);
+  /** Nächste Box derselben Zeile in Richtung dir (Tabellenzellen) */
+  private adjacentBoxPos(line: number, col: number, dir: 1 | -1): Pos | null {
+    const bi = findBlock(this.blocks, line);
     const b = this.blocks[bi];
-    if (!b || b.type !== 'table') return p;
-    const rel = p.line - b.start;
-    if (rel === 1) {
-      // Trennzeile überspringen
-      const l = dir < 0 ? b.start : b.start + 2;
-      const cells = splitRow(this.doc.lines[l] ?? '');
-      if (!cells.length) return p;
-      return dir < 0 ? pos(l, cells[cells.length - 1].end) : pos(l, cells[0].start);
+    if (!b) return null;
+    const lay = this.layoutOf(bi);
+    const rel = line - b.start;
+    let best: TBox | null = null;
+    for (const bx of lay.boxes) {
+      if (bx.line !== rel) continue;
+      if (dir > 0) {
+        if (bx.sStart > col && (!best || bx.sStart < best.sStart)) best = bx;
+      } else if (bx.sEnd < col && (!best || bx.sEnd > best.sEnd)) best = bx;
     }
-    const cells = splitRow(this.doc.lines[p.line]);
-    for (const c of cells) if (p.col >= c.start && p.col <= c.end) return p;
-    // zwischen Zellen → nächste Zelle in Richtung
-    if (dir > 0) {
-      for (const c of cells) if (c.start >= p.col) return pos(p.line, c.start);
-      return p.line + 1 < b.start + b.count ? this.snapTable(pos(p.line + 1, 0), 1) : pos(Math.min(this.doc.lineCount - 1, b.start + b.count), 0);
-    }
-    for (let i = cells.length - 1; i >= 0; i--) if (cells[i].end <= p.col) return pos(p.line, cells[i].end);
-    return p.line - 1 >= b.start ? this.snapTable(pos(p.line - 1, this.doc.lines[p.line - 1].length), -1) : b.start > 0 ? pos(b.start - 1, this.doc.lines[b.start - 1].length) : p;
+    if (!best) return null;
+    return pos(line, snapCol(best, dir > 0 ? best.sStart : best.sEnd));
   }
 
   moveV(dir: 1 | -1, extend: boolean, dist = 0): void {
@@ -487,8 +679,8 @@ export class EditorView implements TextTarget, Handler, Animator {
     if (this.goalX < 0) this.goalX = c.x;
     let y = dir < 0 ? c.y - 2 - dist : c.y + c.h + 2 + dist;
     let p: Pos;
-    if (y < 0) p = pos(0, this.minCol(0));
-    else if (y >= this.tops[this.blocks.length]) p = this.doc.end();
+    if (y < 0) p = this.nearestEditable(-1, 1);
+    else if (y >= this.tops[this.blocks.length]) p = this.nearestEditable(this.doc.lineCount, -1);
     else {
       // Trennzeile/Abstände überspringen: Treffer muss eine andere visuelle Zeile sein
       p = this.posAt(this.goalX, y);
@@ -498,6 +690,9 @@ export class EditorView implements TextTarget, Handler, Animator {
         if (y < 0 || y >= this.tops[this.blocks.length]) break;
         p = this.posAt(this.goalX, y);
       }
+      // Blöcke ohne sichtbaren Text (Trenner, Bild, Fences) liefern die nächste Zeile – Richtung prüfen
+      const h = this.sel.head;
+      if (dir > 0 ? p.line < h.line : p.line > h.line) p = this.nearestEditable(h.line, dir);
     }
     const up = this.posUp;
     this.posUp = false;
@@ -506,42 +701,41 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   private home(extend: boolean, doc: boolean): void {
-    if (doc) { this.moveTo(pos(0, this.minCol(0)), extend); return; }
+    if (doc) { this.moveTo(this.nearestEditable(-1, 1), extend); return; }
     const h = this.sel.head;
-    const cell = this.cellAt(h);
-    if (cell) { this.moveTo(pos(h.line, cell.cells[cell.c].start), extend); return; }
     // visuelle Zeile zuerst, beim zweiten Mal Zeilenanfang
     const f = this.findBoxRow(h, this.upKey === this.selKey);
-    let target = f ? f.box.d2s[f.row.dStart] : 0;
-    const min = Math.max(this.minCol(h.line), linePrefixLen(this.doc.lines[h.line]));
-    if (target === h.col || target < min) target = h.col === min ? 0 : min;
-    target = Math.max(this.minCol(h.line), target);
-    this.moveTo(pos(h.line, target), extend);
+    if (!f) { this.moveTo(this.nearestEditable(h.line, -1), extend); return; }
+    const rowStart = colAt(f.box, f.row.dStart);
+    const lineStart = colAt(f.box, 0);
+    this.moveTo(pos(h.line, h.col === rowStart ? lineStart : rowStart), extend);
   }
 
   private end(extend: boolean, doc: boolean): void {
-    if (doc) { this.moveTo(this.doc.end(), extend); return; }
+    if (doc) { this.moveTo(this.nearestEditable(this.doc.lineCount, -1), extend); return; }
     const h = this.sel.head;
-    const cell = this.cellAt(h);
-    if (cell) { this.moveTo(pos(h.line, cell.cells[cell.c].end), extend); return; }
-    // Ende der visuellen Zeile: hinter das Leerzeichen am Umbruch, aber oben anzeigen
     const f = this.findBoxRow(h, this.upKey === this.selKey);
-    if (f && f.row !== f.box.rows[f.box.rows.length - 1]) {
-      const c = f.box.d2s[f.row.dEnd];
-      if (c >= h.col) {
-        this.moveTo(pos(h.line, c), extend);
+    if (!f) { this.moveTo(this.nearestEditable(h.line, 1), extend); return; }
+    const lastRow = f.box.rows[f.box.rows.length - 1];
+    const rowEnd = colAt(f.box, f.row.dEnd);
+    const lineEnd = colAt(f.box, f.box.disp.length);
+    if (f.row !== lastRow) {
+      // Ende der visuellen Zeile: hinter das Leerzeichen am Umbruch, aber oben anzeigen
+      if (rowEnd >= h.col) {
+        this.moveTo(pos(h.line, rowEnd), extend);
         this.upKey = this.selKey;
         return;
       }
     }
-    this.moveTo(pos(h.line, this.doc.lines[h.line].length), extend);
+    this.moveTo(pos(h.line, h.col === rowEnd ? lineEnd : rowEnd), extend);
   }
 
   selectAll(): void {
-    this.setSel({ anchor: pos(0, 0), head: this.doc.end() });
+    this.setSel({ anchor: this.nearestEditable(-1, 1), head: this.nearestEditable(this.doc.lineCount, -1) });
   }
 
   undo(): void {
+    if (this.readOnly) return;
     const e = this.history.popUndo();
     if (!e) return;
     for (let i = e.changes.length - 1; i >= 0; i--) {
@@ -550,10 +744,12 @@ export class EditorView implements TextTarget, Handler, Animator {
       this.afterReplace(info.from.line, info.oldTo.line, info.newTo.line);
     }
     this.sel = { anchor: this.doc.clamp(e.selBefore.anchor), head: this.doc.clamp(e.selBefore.head) };
+    this.snapSel();
     this.changed();
   }
 
   redo(): void {
+    if (this.readOnly) return;
     const e = this.history.popRedo();
     if (!e) return;
     for (const c of e.changes) {
@@ -561,64 +757,88 @@ export class EditorView implements TextTarget, Handler, Animator {
       this.afterReplace(info.from.line, info.oldTo.line, info.newTo.line);
     }
     this.sel = { anchor: this.doc.clamp(e.selAfter.anchor), head: this.doc.clamp(e.selAfter.head) };
+    this.snapSel();
     this.changed();
   }
 
+  /** Löscht [from, to) und nimmt Delimiter vollständig gelöschter Spans mit */
+  private deleteRange(from: Pos, to: Pos): Pos {
+    const lines = this.doc.lines;
+    let a = from;
+    let z = to;
+    if (a.line === z.line) {
+      const [s, e] = expandDelete(lines[a.line], a.col, z.col);
+      a = pos(a.line, s);
+      z = pos(a.line, e);
+    } else {
+      a = pos(a.line, expandDelete(lines[a.line], a.col, lines[a.line].length)[0]);
+      z = pos(z.line, expandDelete(lines[z.line], 0, z.col)[1]);
+    }
+    this.transact('del', () => { this.rep(a, z, ''); this.sel = cursor(a); });
+    return a;
+  }
+
   private backspace(word: boolean): void {
-    if (!selEmpty(this.sel)) { this.insertText('', 'del'); return; }
+    if (this.readOnly) return;
+    if (!selEmpty(this.sel)) { this.deleteRange(selFrom(this.sel), selTo(this.sel)); return; }
     const h = this.sel.head;
     const line = this.doc.lines[h.line];
     const bi = findBlock(this.blocks, h.line);
     const b = this.blocks[bi];
     // Tabelle: nicht über Zellgrenzen löschen
     const cell = this.cellAt(h);
-    if (cell) {
-      if (h.col <= cell.cells[cell.c].start) {
-        if (cell.c > 0 || cell.row > 0) this.tableMove(-1);
+    if (cell && h.col <= cell.cells[cell.c].start) {
+      if (cell.c > 0 || cell.row > 0) this.tableMove(-1);
+      return;
+    }
+    const f = this.findBoxRow(h);
+    // Anfang des sichtbaren Inhalts: Überschrift/Listenpunkt/Zitat → Absatz (wie Notion)
+    if (b && f && h.col === colAt(f.box, 0) && (isListType(b.type) || b.type === 'heading' || b.type === 'quote' || b.type === 'callout')) {
+      const first = b.start === h.line;
+      const prefix = first ? b.prefix : b.type === 'quote' ? quotePrefixLen(line) : 0;
+      const r = backspaceAtStart(line, prefix, isListType(b.type));
+      if (r) {
+        this.transact('other', () => {
+          this.rep(pos(h.line, 0), pos(h.line, line.length), r.line);
+          this.sel = cursor(pos(h.line, r.col));
+        });
         return;
       }
     }
-    // Listen-/Zitat-/Überschrift-Präfix am Inhaltsanfang entfernen bzw. ausrücken
-    if (b && b.start === h.line && h.col > 0 && h.col === b.prefix && (isListType(b.type) || b.type === 'heading' || b.type === 'quote' || b.type === 'callout')) {
-      this.transact('other', () => {
-        if (isListType(b.type) && b.indent > 0) {
-          const nl = outdent(line);
-          const d = line.length - nl.length;
-          this.rep(pos(h.line, 0), pos(h.line, d), '');
-          this.sel = cursor(pos(h.line, h.col - d));
-        } else {
-          this.rep(pos(h.line, 0), pos(h.line, b.prefix), '');
-          this.sel = cursor(pos(h.line, 0));
-        }
-      });
+    if (f) {
+      const prev = word ? wordStepCol(f.box, h.col, -1) : stepCol(f.box, h.col, -1);
+      if (prev !== null) { this.deleteRange(pos(h.line, prev), h); return; }
+    }
+    // Zeilenanfang: mit der vorherigen Zeile verbinden
+    if (h.line === 0) return;
+    if (this.linePos(h.line - 1, 1) !== null) {
+      this.deleteRange(pos(h.line - 1, this.doc.lines[h.line - 1].length), h);
       return;
     }
-    let from: Pos;
-    if (h.col === 0) {
-      if (h.line === 0) return;
-      from = pos(h.line - 1, this.doc.lines[h.line - 1].length);
-    } else {
-      const c = word ? wordStep(line, h.col, -1) : charStep(line, h.col, -1);
-      from = pos(h.line, Math.max(0, c));
-    }
-    this.transact('del', () => { this.rep(from, h, ''); this.sel = cursor(from); });
+    // vorherige Zeile ist reine Syntax (Trenner, Bild): Block entfernen; Fences bleiben unangetastet
+    const pb = this.blocks[findBlock(this.blocks, h.line - 1)];
+    if (pb && (pb.type === 'hr' || pb.type === 'image')) this.deleteRange(pos(h.line - 1, 0), pos(h.line, 0));
   }
 
   private del(word: boolean): void {
-    if (!selEmpty(this.sel)) { this.insertText('', 'del'); return; }
+    if (this.readOnly) return;
+    if (!selEmpty(this.sel)) { this.deleteRange(selFrom(this.sel), selTo(this.sel)); return; }
     const h = this.sel.head;
-    const line = this.doc.lines[h.line];
     const cell = this.cellAt(h);
     if (cell && h.col >= cell.cells[cell.c].end) return;
-    let to: Pos;
-    if (h.col >= line.length) {
-      if (h.line >= this.doc.lineCount - 1) return;
-      to = pos(h.line + 1, 0);
-    } else {
-      const c = word ? wordStep(line, h.col, 1) : charStep(line, h.col, 1);
-      to = pos(h.line, Math.min(line.length, c));
+    const f = this.findBoxRow(h);
+    if (f) {
+      const next = word ? wordStepCol(f.box, h.col, 1) : stepCol(f.box, h.col, 1);
+      if (next !== null) { this.deleteRange(h, pos(h.line, next)); return; }
     }
-    this.transact('del', () => { this.rep(h, to, ''); this.sel = cursor(h); });
+    // Zeilenende: mit der nächsten Zeile verbinden
+    if (h.line >= this.doc.lineCount - 1) return;
+    if (this.linePos(h.line + 1, 1) !== null) {
+      this.deleteRange(h, pos(h.line + 1, 0));
+      return;
+    }
+    const nb = this.blocks[findBlock(this.blocks, h.line + 1)];
+    if (nb && (nb.type === 'hr' || nb.type === 'image')) this.deleteRange(h, pos(h.line + 1, 0));
   }
 
   private enter(shift: boolean): void {
@@ -676,6 +896,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   indentLines(dir: 1 | -1): void {
+    if (this.readOnly) return;
     const a = selFrom(this.sel);
     const z = selTo(this.sel);
     const anchor = { ...this.sel.anchor };
@@ -698,6 +919,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   private moveLines(dir: 1 | -1): void {
+    if (this.readOnly) return;
     const a = selFrom(this.sel).line;
     const z = selTo(this.sel).line;
     if ((dir < 0 && a === 0) || (dir > 0 && z >= this.doc.lineCount - 1)) return;
@@ -715,40 +937,188 @@ export class EditorView implements TextTarget, Handler, Animator {
     });
   }
 
+  /** Format der Auswahl umschalten (Fett, Kursiv, Unterstrichen, Durchgestrichen, Code, Highlight) */
+  toggleFormatId(id: FmtId): void {
+    if (this.readOnly) return;
+    if (id === 'link') { this.makeLink(); return; }
+    const fmt = FMT[id];
+    if (!fmt) return;
+    if (this.currentBlock?.type === 'code') return;
+    if (selEmpty(this.sel)) {
+      // Wort unter dem Caret formatieren
+      const f = this.findBoxRow(this.sel.head);
+      if (!f) return;
+      const [ws, we] = wordAtCol(f.box, this.sel.head.col);
+      if (we <= ws) return;
+      this.sel = { anchor: pos(this.sel.head.line, ws), head: pos(this.sel.head.line, we) };
+    }
+    const from = selFrom(this.sel);
+    const to = selTo(this.sel);
+    this.transact('other', () => {
+      // von unten nach oben: Zeilen davor bleiben positionsstabil
+      let newAnchor = { ...this.sel.anchor };
+      let newHead = { ...this.sel.head };
+      for (let l = to.line; l >= from.line; l--) {
+        const line = this.doc.lines[l];
+        const s = l === from.line ? from.col : 0;
+        const e = l === to.line ? to.col : line.length;
+        if (e <= s) continue;
+        const res = toggleFormat(line, s, e, fmt);
+        if (res.line === line) continue;
+        this.rep(pos(l, 0), pos(l, line.length), res.line);
+        if (newAnchor.line === l) newAnchor = pos(l, newAnchor.col === s ? res.a : res.b);
+        if (newHead.line === l) newHead = pos(l, newHead.col === s ? res.a : res.b);
+      }
+      this.sel = { anchor: newAnchor, head: newHead };
+    });
+    this.focus(false);
+  }
+
+  /** Kompatibilität (mobile Toolbar): `**`, `*`, `` ` ``, `~~`, `==`, `<u>` */
   wrapSel(mark: string): void {
+    const id: FmtId | null = mark === '**' ? 'bold' : mark === '*' ? 'italic' : mark === '`' ? 'code'
+      : mark === '~~' ? 'strike' : mark === '==' ? 'highlight' : mark === '<u>' ? 'underline' : null;
+    if (id) this.toggleFormatId(id);
+  }
+
+  /** Aktive Inline-Formate der Auswahl (Bitmaske) – für die Formatierungsleiste */
+  private selFormats(): number {
     const a = selFrom(this.sel);
     const z = selTo(this.sel);
-    if (a.line !== z.line) return;
-    const line = this.doc.lines[a.line];
-    let s = a.col, e = z.col;
-    if (s === e) {
-      // Wort unter Caret oder leeres Paar
-      const [ws, we] = this.doc.wordAt(a);
-      if (we > ws && /[\p{L}\p{N}]/u.test(line.slice(ws, we))) { s = ws; e = we; }
+    if (a.line === z.line) {
+      const f = this.findBoxRow(a);
+      if (!f) return 0;
+      return formatState(this.doc.lines[a.line], a.col, z.col);
     }
-    const res = toggleWrap(line, s, e, mark);
+    let all = -1;
+    let any = false;
+    for (let l = a.line; l <= z.line; l++) {
+      const line = this.doc.lines[l];
+      const s = l === a.line ? a.col : 0;
+      const e = l === z.line ? z.col : line.length;
+      if (e <= s) continue;
+      const st = formatState(line, s, e);
+      if (!st) continue;
+      any = true;
+      all &= st;
+    }
+    return any ? all : 0;
+  }
+
+  /** Blocktyp der Auswahl – für das Dropdown der Formatierungsleiste */
+  private selBlockKind(): string {
+    const b = this.blocks.length ? this.blocks[findBlock(this.blocks, selFrom(this.sel).line)] : null;
+    if (!b) return 'text';
+    switch (b.type) {
+      case 'heading': return b.level <= 3 ? 'h' + b.level : 'text';
+      case 'bullet': return 'bullet';
+      case 'ordered': return 'ordered';
+      case 'task': return 'task';
+      case 'quote': case 'callout': return 'quote';
+      case 'code': return 'code';
+      default: return 'text';
+    }
+  }
+
+  /** Blocktyp-Dropdown der Formatierungsleiste */
+  private openBlockMenu(x: number, y: number): void {
+    const cur = this.selBlockKind();
+    const items: MenuItem[] = BLOCK_KINDS.map(([id, label]) => ({
+      label, hint: id === cur ? '✓' : undefined, action: () => { this.setBlockKind(id); this.focus(false); },
+    }));
+    const m = new Menu(items, x, y);
+    m.touch = this.host.mobile();
+    m.onClose = () => this.host.closeMenu(m);
+    this.host.openMenu(m);
+  }
+
+  /** Blocktyp auf alle Zeilen der Auswahl anwenden (oder entfernen, wenn alle ihn schon haben) */
+  setBlockKind(kind: string): void {
+    if (this.readOnly) return;
+    const a = selFrom(this.sel).line;
+    const z = selTo(this.sel).line;
+    if (kind === 'code') { this.toggleCodeBlock(a, z); return; }
+    let all = true;
+    for (let l = a; l <= z; l++) {
+      const b = this.blocks[findBlock(this.blocks, l)];
+      const k = !b ? 'text' : b.type === 'heading' ? 'h' + b.level : b.type === 'callout' ? 'quote' : b.type;
+      if (k !== kind) { all = false; break; }
+    }
     this.transact('other', () => {
-      this.rep(pos(a.line, 0), pos(a.line, line.length), res.line);
-      if (s === e) this.sel = cursor(pos(a.line, res.a));
-      else this.sel = { anchor: pos(a.line, res.a), head: pos(a.line, res.b) };
+      for (let l = z; l >= a; l--) this.setLineKind(all ? 'text' : kind, l);
     });
+    this.focus(false);
+  }
+
+  /** Auswahl in einen Codeblock verwandeln bzw. wieder auflösen */
+  private toggleCodeBlock(a: number, z: number): void {
+    const ba = this.blocks[findBlock(this.blocks, a)];
+    const bz = this.blocks[findBlock(this.blocks, z)];
+    const inside = ba?.type === 'code' && bz?.type === 'code';
+    this.transact('other', () => {
+      if (inside) {
+        const first = ba.start;
+        const last = ba.start + ba.count - 1;
+        const from = ba.closed ? first + 1 : first;
+        const to = ba.closed ? last : last + 1;
+        const body = this.doc.lines.slice(from, to);
+        this.rep(pos(first, 0), pos(last, this.doc.lines[last].length), body.join('\n'));
+        this.sel = cursor(pos(first, 0));
+      } else {
+        const body = this.doc.lines.slice(a, z + 1);
+        this.rep(pos(a, 0), pos(z, this.doc.lines[z].length), ['```', ...body, '```'].join('\n'));
+        this.sel = cursor(pos(a + 1, 0));
+      }
+    });
+    this.focus(false);
   }
 
   private makeLink(): void {
+    if (this.readOnly) return;
     const a = selFrom(this.sel);
     const z = selTo(this.sel);
-    if (a.line !== z.line) return;
-    const text = this.doc.getRange(a, z);
-    const isUrl = /^https?:\/\//.test(text);
+    if (a.line !== z.line || selEmpty(this.sel)) return;
+    const line = this.doc.lines[a.line];
+    const text = line.slice(a.col, z.col);
+    const url = /^https?:\/\//.test(text.trim()) ? text.trim() : '';
+    const res = wrapLink(line, a.col, z.col, url);
     this.transact('other', () => {
-      const ins = isUrl ? `[](${text})` : `[${text}](url)`;
-      this.rep(a, z, ins);
-      if (isUrl) this.sel = cursor(pos(a.line, a.col + 1));
-      else this.sel = { anchor: pos(a.line, a.col + text.length + 3), head: pos(a.line, a.col + text.length + 6) };
+      this.rep(pos(a.line, 0), pos(a.line, line.length), res.line);
+      this.sel = { anchor: pos(a.line, res.a), head: pos(a.line, res.b) };
+    });
+    // URL direkt bearbeiten (Popover im Editier-Modus)
+    const c = this.caretCoords(pos(a.line, res.a));
+    this.linkPop.edit({
+      line: a.line, col: res.a, href: url, wiki: false,
+      x: c ? this.cx + c.x : this.cx, y: c ? this.screenY(c.y) : this.vy, w: 4, h: c ? c.h : 20,
+    });
+  }
+
+  /** Link öffnen (Klick mit Strg/Cmd bzw. Tap) */
+  private openLink(info: LinkInfo): void {
+    if (info.wiki) { this.host.openByTitle(info.href); return; }
+    const href = info.href;
+    if (/^(https?:|mailto:|\/)/.test(href)) window.open(href, '_blank', 'noopener');
+  }
+
+  /** URL eines Links setzen (leer = Link entfernen) */
+  private applyLinkUrl(info: LinkInfo, url: string): void {
+    if (this.readOnly) return;
+    const line = this.doc.lines[info.line];
+    if (line === undefined) return;
+    const ref = findLinkAt(line, info.col);
+    if (!ref) return;
+    const next = url.trim() ? setLinkUrl(line, ref, url) : removeLink(line, ref);
+    if (next === line) return;
+    const col = Math.min(info.col, next.length);
+    this.transact('other', () => {
+      this.rep(pos(info.line, 0), pos(info.line, line.length), next);
+      this.sel = cursor(pos(info.line, col));
     });
   }
 
   toggleTaskAtCaret(line = this.sel.head.line): void {
+    if (this.readOnly) return;
     const l = this.doc.lines[line];
     const res = toggleTask(l);
     this.transact('other', () => {
@@ -762,6 +1132,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   /** Zeilen-Präfix setzen (Toolbar/Slash): 'bullet' | 'ordered' | 'task' | 'quote' | 'h1'.. | 'text' */
   setLineKind(kind: string, line = this.sel.head.line): void {
+    if (this.readOnly) return;
     const l = this.doc.lines[line];
     const pl = linePrefixLen(l);
     const ws = /^[ \t]*/.exec(l)![0];
@@ -789,6 +1160,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   /** Mehrzeiligen Block einfügen (ersetzt leere Zeile oder kommt danach). Caret relativ zum Einfügeanfang. */
   insertBlock(lines: string[], caretLine: number, caretCol: number): void {
+    if (this.readOnly) return;
     const h = this.sel.head;
     const cur = this.doc.lines[h.line];
     this.transact('other', () => {
@@ -808,6 +1180,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   insertTable(): void {
+    if (this.readOnly) return;
     const t = serializeTable(emptyTable(3, 2));
     const cells = splitRow(t[0]);
     this.insertBlock(t, 0, cells[0].end);
@@ -816,7 +1189,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   async insertImages(files: File[], at?: Pos): Promise<void> {
-    if (!files.length) return;
+    if (!files.length || this.readOnly) return;
     if (at) this.setSel(cursor(at));
     for (const f of files) {
       if (!f.type.startsWith('image/')) continue;
@@ -874,6 +1247,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       const row = Math.max(0, Math.min(rows - 1, caret.row));
       const p = this.cellPos(nb, row, Math.max(0, Math.min(t.header.length - 1, caret.c)), caret.off);
       this.sel = cursor(p);
+      this.snapSel();
       this.selKey++;
       this.revealPending = true;
       this.lastTableBlock = nb;
@@ -931,6 +1305,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   tableOp(op: string, bi: number, row: number, col: number): void {
+    if (this.readOnly) return;
     const b = this.blocks[bi];
     if (!b || b.type !== 'table') return;
     const dataRow = row - 1; // Kopf = 0
@@ -1089,9 +1464,22 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   // ================================================================ Clipboard
 
+  /** Auswahl als Markdown (sichtbare Zeichen; angeschnittene Formatierung wird als reiner Text kopiert) */
   copyText(): string | null {
     if (selEmpty(this.sel)) return null;
-    return this.doc.getRange(selFrom(this.sel), selTo(this.sel));
+    const a = selFrom(this.sel);
+    const z = selTo(this.sel);
+    const lines = this.doc.lines;
+    if (a.line === z.line) {
+      const line = lines[a.line];
+      const s = a.col <= linePrefixLen(line) ? 0 : a.col;
+      return sliceMarkdown(line, s, z.col);
+    }
+    const first = lines[a.line];
+    const parts = [sliceMarkdown(first, a.col <= linePrefixLen(first) ? 0 : a.col, first.length)];
+    for (let i = a.line + 1; i < z.line; i++) parts.push(lines[i]);
+    parts.push(sliceMarkdown(lines[z.line], 0, z.col));
+    return parts.join('\n');
   }
 
   /** Auswahl als einfaches gerendertes HTML (für `text/html` in der Zwischenablage) */
@@ -1101,10 +1489,12 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   cut(): void {
-    if (!selEmpty(this.sel)) this.insertText('', 'other');
+    if (this.readOnly) return;
+    if (!selEmpty(this.sel)) this.deleteRange(selFrom(this.sel), selTo(this.sel));
   }
 
   paste(dt: DataTransfer): void {
+    if (this.readOnly) return;
     // Bild-Dateien in der Zwischenablage → Upload
     const files: File[] = [];
     for (let i = 0; i < dt.files.length; i++) if (dt.files[i].type.startsWith('image/')) files.push(dt.files[i]);
@@ -1217,7 +1607,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   composition(text: string | null): void {
     this.composing = text;
-    if (text && !selEmpty(this.sel)) this.insertText('', 'other');
+    if (text && !this.readOnly && !selEmpty(this.sel)) this.insertText('', 'other');
   }
 
   selectionKey(): number {
@@ -1281,6 +1671,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     const l = this.matches[this.matchCur * 2];
     const c = this.matches[this.matchCur * 2 + 1];
     this.sel = { anchor: pos(l, c), head: pos(l, c + this.matchLen) };
+    this.snapSel();
     this.selKey++;
     this.revealPending = true;
     this.revealAnimate = true;
@@ -1293,32 +1684,12 @@ export class EditorView implements TextTarget, Handler, Animator {
     return this.vy + this.blocksY + contentY - this.scroll.y;
   }
 
-  private activeKey(i: number): number {
-    if (!this.hasFocus) return -1;
-    const b = this.blocks[i];
-    const h = this.sel.head;
-    if (h.line < b.start || h.line >= b.start + b.count) {
-      // Selektion über mehrere Blöcke: alle betroffenen Blöcke roh zeigen
-      if (!selEmpty(this.sel)) {
-        const a = selFrom(this.sel).line, z = selTo(this.sel).line;
-        if (b.start <= z && b.start + b.count - 1 >= a && b.type !== 'table') return 0;
-      }
-      return -1;
-    }
-    if (b.type === 'table') {
-      const c = this.cellAt(h);
-      return c ? c.row * 1000 + c.c + 1 : 0;
-    }
-    return 0;
-  }
-
   layoutOf(i: number): BlockLayout {
     const b = this.blocks[i];
-    const key = this.activeKey(i);
     let lay = b.lay as BlockLayout | null;
-    if (!lay || lay.width !== this.W || lay.key !== key || lay.themeId !== this.ctx.themeId || (lay.img && !lay.imgReady && (lay.img.ready || lay.img.failed))) {
+    if (!lay || lay.width !== this.W || lay.themeId !== this.ctx.themeId || (lay.img && !lay.imgReady && (lay.img.ready || lay.img.failed))) {
       const t0 = performance.now();
-      lay = layoutBlock(this.ctx, b, this.W, key);
+      lay = layoutBlock(this.ctx, b, this.W);
       this.layoutMs += performance.now() - t0;
       b.lay = lay;
       if (b.height !== lay.height) {
@@ -1385,16 +1756,13 @@ export class EditorView implements TextTarget, Handler, Animator {
     return { box, row, d, bi };
   }
 
-  /** Caret-Koordinaten relativ zu Inhalt-links / Blöcke-oben */
+  /** Caret-Koordinaten relativ zu Inhalt-links / Blöcke-oben (null = Zeile hat keinen sichtbaren Text) */
   caretCoords(p: Pos): { x: number; y: number; h: number } | null {
     if (!this.blocks.length || this.W <= 0) return null;
     this.ensureTops();
     const f = this.findBoxRow(p, this.upKey === this.selKey && eqPos(p, this.sel.head));
     this.ensureTops();
-    if (!f) {
-      const bi = findBlock(this.blocks, p.line);
-      return { x: 0, y: this.tops[bi], h: 24 };
-    }
+    if (!f) return null;
     const { box, row, d, bi } = f;
     const x = box.x + row.x0 + row.xs[Math.max(0, Math.min(row.xs.length - 1, d - row.dStart))];
     return { x, y: this.tops[bi] + row.y, h: row.h };
@@ -1404,8 +1772,8 @@ export class EditorView implements TextTarget, Handler, Animator {
   posAt(x: number, y: number): Pos {
     this.ensureTops();
     this.posUp = false;
-    if (y < 0) return pos(0, this.minCol(0));
-    if (y >= this.tops[this.blocks.length]) return this.doc.end();
+    if (y < 0) return this.nearestEditable(-1, 1);
+    if (y >= this.tops[this.blocks.length]) return this.nearestEditable(this.doc.lineCount, -1);
     const bi = this.blockAtY(y);
     const b = this.blocks[bi];
     const lay = this.layoutOf(bi);
@@ -1423,7 +1791,8 @@ export class EditorView implements TextTarget, Handler, Animator {
         if (score < bestScore) { bestScore = score; best = bx; bestRow = k; }
       }
     }
-    if (!best) return pos(b.start, 0);
+    // Block ohne sichtbaren Text (Trenner, Bild): nächste Zeile mit Text
+    if (!best) return this.nearestEditable(b.start, 1);
     const rw = best.rows[bestRow];
     const rx = x - best.x - rw.x0;
     const n = rw.dEnd - rw.dStart;
@@ -1462,7 +1831,9 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
     const mobile = this.host.mobile();
     const pad = mobile ? 20 : 56;
-    const W = Math.max(120, Math.min(L_.contentMaxWidth, w - pad * 2));
+    // Inhaltsbreite: fest (setContentWidth), voll (<= 0) oder Theme-Standard
+    const maxW = !this.widthSeen ? L_.contentMaxWidth : this.contentWidth > 0 ? this.contentWidth : Infinity;
+    const W = Math.max(120, Math.min(maxW, w - pad * 2));
     if (W !== this.W) {
       this.W = W;
       this.topsValid = false;
@@ -1478,6 +1849,12 @@ export class EditorView implements TextTarget, Handler, Animator {
 
     // sichtbare Blöcke layouten (bis stabil)
     this.ensureTops();
+    if (this.reflowAnchor >= 0) {
+      // Breitenwechsel: Ausschnitt am bisherigen oberen Block verankern
+      const a = this.reflowAnchor;
+      this.reflowAnchor = -1;
+      if (a < this.blocks.length) this.scroll.setY(this.blocksY + this.tops[a] + Math.max(0, this.reflowOff));
+    }
     for (let pass = 0; pass < 3; pass++) {
       const before = this.scroll.y;
       this.ensureTops();
@@ -1539,6 +1916,11 @@ export class EditorView implements TextTarget, Handler, Animator {
     const hasSel = !selEmpty(this.sel);
     if (this.searchOpen) this.computeMatches();
     this.hoverTable = -1;
+    // Selektionsrechtecke blenden weich ein, sobald eine Auswahl entsteht
+    if (hasSel && !this.hadSel) this.selFade.start(0, 1, 90);
+    else if (!hasSel && (this.selFade.value !== 1 || this.selFade.running)) this.selFade.set(1);
+    this.hadSel = hasSel;
+    const fade = this.selFade.value;
     for (; i < n && this.tops[i] < top + h; i++) {
       const b = this.blocks[i];
       const lay = this.layoutOf(i);
@@ -1547,26 +1929,32 @@ export class EditorView implements TextTarget, Handler, Animator {
       vis++;
       this.drawItems(lay.bg, bx, byy);
       if (this.searchOpen && this.matches.length) this.drawMatches(i, lay, bx, byy, th);
-      if (hasSel && sa.line < b.start + b.count && sz.line >= b.start) this.drawRange(i, lay, sa, sz, bx, byy, th.selection, true);
+      if (hasSel && sa.line < b.start + b.count && sz.line >= b.start) {
+        if (fade < 1) r.pushAlpha(fade);
+        this.drawRange(i, lay, sa, sz, bx, byy, th.selection, true);
+        if (fade < 1) r.popAlpha();
+      }
       this.drawItems(lay.fg, bx, byy);
       if (lay.table) this.drawTableControls(ui, th, i, lay, bx, byy);
     }
     this.visibleBlocks = vis;
 
-    // Caret
-    if (this.hasFocus && this.host.input.target === this) {
+    // Caret (gleitet zur neuen Position, blinkt nur im Ruhezustand)
+    if (this.hasFocus && !this.readOnly && this.host.input.target === this) {
       const c = this.caretCoords(this.sel.head);
       if (c) {
-        const cx = this.cx + c.x;
-        const cy = by0 + c.y;
+        this.caretTween.to(c.x, c.y, c.h);
+        const cx = this.cx + this.caretTween.x;
+        const cy = by0 + this.caretTween.y;
+        const ch = this.caretTween.h;
         if (this.composing) {
           const f = fonts.body;
           const cw = r.measure(this.composing, f);
-          r.fillRect(cx, cy, cw + 2, c.h, th.bg);
-          r.text(this.composing, cx, cy + Math.round(c.h * 0.7), f, th.text);
-          r.fillRect(cx, cy + c.h - 3, cw, 1, th.accent);
-        } else if (this.blinkOn && this.host.input.focused) {
-          r.fillRect(Math.round(cx), cy + 2, 2, c.h - 4, th.accent);
+          r.fillRect(cx, cy, cw + 2, ch, th.bg);
+          r.text(this.composing, cx, cy + Math.round(ch * 0.7), f, th.text);
+          r.fillRect(cx, cy + ch - 3, cw, 1, th.accent);
+        } else if ((this.blinkOn || this.caretTween.running) && this.host.input.focused) {
+          r.fillRect(Math.round(cx), cy + 2, 2, Math.max(4, ch - 4), th.accent);
         }
       }
       if (this.touchActive() && !selEmpty(this.sel)) this.drawHandles(ui, th, by0);
@@ -1595,8 +1983,46 @@ export class EditorView implements TextTarget, Handler, Animator {
     ui.popClip();
     this.scroll.bar(r, ui, th, x + w, y, h);
     if (this.hasFocus && this.touchActive() && !this.hdrag && !this.popup) this.drawTouchBar(ui, th, by0);
+    // Formatierungsleiste über der Auswahl (auf Touch-Geräten übernimmt die Mini-Toolbar)
+    if (hasSel && !this.readOnly && this.drag === 'none' && !this.searchOpen && !this.touchActive() && this.currentBlock?.type !== 'code') {
+      const a = this.caretCoords(sa);
+      const z = this.caretCoords(sz);
+      if (a && z && by0 + z.y + z.h > y && by0 + a.y < y + h) {
+        const sameLine = a.y === z.y;
+        this.toolbar.draw(ui, th, r, {
+          x: this.cx + a.x, y: by0 + a.y, w: Math.max(8, sameLine ? z.x - a.x : this.W), h: a.h,
+        }, x, y, w, h);
+      }
+    }
+    // Link-Popover (Hover)
+    this.updateLinkHover(ui, by0);
+    this.linkPop.draw(ui, th, x, y, w, h, !this.readOnly);
     if (this.searchOpen) this.drawSearch(ui, th);
     if (this.popup) this.updatePopupPosition();
+  }
+
+  /** Link unter dem Pointer → Popover zeigen; sonst ausblenden (außer der Pointer liegt darauf) */
+  private updateLinkHover(ui: UI, by0: number): void {
+    if (this.drag !== 'none' || this.hdrag || this.linkPop.editing) return;
+    let info: LinkInfo | null = null;
+    if (ui.pointerInside && !ui.touch && !this.popup) {
+      const hit = this.hotAt(ui.px - this.cx, ui.py - this.vy - this.blocksY + this.scroll.y);
+      if (hit && hit.hot.kind !== 'check') {
+        const b = this.blocks[hit.bi];
+        info = {
+          line: b.start + hit.hot.line,
+          col: hit.hot.src,
+          href: hit.hot.href,
+          wiki: hit.hot.kind === 'wiki',
+          x: this.cx + hit.hot.x,
+          y: by0 + this.tops[hit.bi] + hit.hot.y,
+          w: hit.hot.w,
+          h: hit.hot.h,
+        };
+      }
+    }
+    if (info) this.linkPop.show(info);
+    else if (!this.linkPop.pointerOver(ui)) this.linkPop.hide();
   }
 
   // ================================================================ Touch-Selektion
@@ -1700,15 +2126,16 @@ export class EditorView implements TextTarget, Handler, Animator {
     invalidate();
   }
 
-  /** Position ein Zeichen vor/nach p (auch über Zeilengrenzen); null = Dokumentende */
+  /** Nächste sichtbare Position vor/nach p (auch über Zeilengrenzen); null = Dokumentende */
   private stepPos(p: Pos, dir: 1 | -1): Pos | null {
-    const s = this.doc.lines[p.line];
-    if (dir > 0) {
-      if (p.col < s.length) return pos(p.line, charStep(s, p.col, 1));
-      return p.line + 1 < this.doc.lineCount ? pos(p.line + 1, 0) : null;
+    const f = this.findBoxRow(p);
+    if (f) {
+      const c = stepCol(f.box, p.col, dir);
+      if (c !== null) return pos(p.line, c);
     }
-    if (p.col > 0) return pos(p.line, charStep(s, p.col, -1));
-    return p.line > 0 ? pos(p.line - 1, this.doc.lines[p.line - 1].length) : null;
+    const q = this.nearestEditable(p.line, dir);
+    if (eqPos(q, p) || q.line !== p.line + dir) return null;
+    return q;
   }
 
   private handleEv(e: UIEvent, which: 'hA' | 'hB'): boolean {
@@ -1885,16 +2312,22 @@ export class EditorView implements TextTarget, Handler, Animator {
     const cy = y - this.vy - this.blocksY + this.scroll.y;
     const h = this.hotAt(cx, cy);
     if (h) {
-      if (h.hot.kind === 'check') return 'pointer';
-      const active = this.activeKey(h.bi) >= 0;
-      if (!active || this.host.ui.touch) return 'pointer';
+      if (h.hot.kind === 'check') return this.readOnly ? 'default' : 'pointer';
+      if (this.readOnly) return 'pointer';
     }
     return 'text';
   }
 
+  /** Sichtbares Wort an einer Position (Doppelklick / Long-Press) */
+  private wordAtPos(p: Pos): [number, number] {
+    const f = this.findBoxRow(p);
+    if (!f) return [p.col, p.col];
+    return wordAtCol(f.box, p.col);
+  }
+
   ev(e: UIEvent, arg: unknown): boolean {
     if (arg === 'addRow' || arg === 'addCol') {
-      if (e.type === 'click' && this.hoverTable >= 0) {
+      if (e.type === 'click' && this.hoverTable >= 0 && !this.readOnly) {
         const b = this.blocks[this.hoverTable];
         const cols = splitRow(this.doc.lines[b.start]).length;
         this.tableOp(arg === 'addRow' ? 'rowEnd' : 'colEnd', this.hoverTable, arg === 'addRow' ? b.count - 1 : 0, cols - 1);
@@ -1926,19 +2359,21 @@ export class EditorView implements TextTarget, Handler, Animator {
       case 'down': {
         if (e.y < this.vy + this.blocksY - this.scroll.y - 8 && cy < -8) {
           // Klick über den Blöcken (Titelbereich-Rand) → Titel fokussieren
-          this.title.focus();
+          if (!this.readOnly) this.title.focus();
           return true;
         }
         const hit = this.hotAt(cx, cy);
         this.pendingHot = null;
         if (hit) {
           if (hit.hot.kind === 'check') {
-            this.pendingHot = hit.hot;
-            this.pendingHotLine = this.blocks[hit.bi].start + hit.hot.line;
+            if (!this.readOnly) {
+              this.pendingHot = hit.hot;
+              this.pendingHotLine = this.blocks[hit.bi].start + hit.hot.line;
+            }
             return true;
           }
-          const active = this.activeKey(hit.bi) >= 0;
-          if (e.mod || !active) {
+          // Links: Strg/Cmd+Klick, Tap (oder nur lesen) öffnet; sonst setzt der Klick den Caret
+          if (e.mod || e.touch || this.readOnly) {
             this.pendingHot = hit.hot;
             this.pendingHotLine = this.blocks[hit.bi].start + hit.hot.line;
             if (!e.touch) return true;
@@ -1948,7 +2383,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         const p = this.posAt(cx, cy);
         const up = this.posUp;
         if (e.clicks === 2) {
-          const [a, z] = this.doc.wordAt(p);
+          const [a, z] = this.wordAtPos(p);
           this.dragWord = [pos(p.line, a), pos(p.line, z)];
           this.dragLineMode = false;
           this.setSel({ anchor: pos(p.line, a), head: pos(p.line, z) });
@@ -1987,8 +2422,7 @@ export class EditorView implements TextTarget, Handler, Animator {
           if (ph.kind === 'wiki') { this.host.openByTitle(ph.href); return true; }
           if (ph.kind === 'link') {
             const href = ph.href;
-            if (/^https?:|^mailto:/.test(href)) window.open(href, '_blank', 'noopener');
-            else if (href.startsWith('/')) window.open(href, '_blank', 'noopener');
+            if (/^https?:|^mailto:|^\//.test(href)) window.open(href, '_blank', 'noopener');
             return true;
           }
         }
@@ -1996,14 +2430,14 @@ export class EditorView implements TextTarget, Handler, Animator {
           const p = this.posAt(cx, cy);
           const up = this.posUp;
           if (e.clicks === 2) {
-            const [a, z] = this.doc.wordAt(p);
+            const [a, z] = this.wordAtPos(p);
             this.setSel({ anchor: pos(p.line, a), head: pos(p.line, z) });
             this.touchMode();
             this.focus(false); // Wortwahl: keine Tastatur
           } else {
             this.setSel(cursor(p));
             if (up) this.upKey = this.selKey;
-            this.focus(true);
+            this.focus(!this.readOnly);
           }
         }
         return true;
@@ -2013,7 +2447,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         if (e.type === 'long') {
           // Touch: Wort unter dem Finger wählen + Mini-Toolbar (kein Kontextmenü)
           const p = this.posAt(cx, cy);
-          const [a, z] = this.doc.wordAt(p);
+          const [a, z] = this.wordAtPos(p);
           const word = this.doc.lines[p.line].slice(a, z);
           this.setSel(z > a && word.trim() ? { anchor: pos(p.line, a), head: pos(p.line, z) } : cursor(p));
           this.focus(false);
@@ -2025,9 +2459,9 @@ export class EditorView implements TextTarget, Handler, Animator {
           const p = this.posAt(cx, cy);
           const inside = cmpPos(p, selFrom(this.sel)) >= 0 && cmpPos(p, selTo(this.sel)) <= 0;
           if (!inside) this.setSel(cursor(p));
-          this.focus();
+          this.focus(!this.readOnly);
         }
-        if (cell) {
+        if (cell && !this.readOnly) {
           this.tableMenu(cell.bi, cell.row, cell.c, e.x, e.y);
           return true;
         }
@@ -2035,15 +2469,18 @@ export class EditorView implements TextTarget, Handler, Animator {
         const has = !selEmpty(this.sel);
         if (has) {
           items.push({ label: 'Kopieren', hint: 'Strg+C', action: () => void this.copyToClipboard(false) });
-          items.push({ label: 'Ausschneiden', hint: 'Strg+X', action: () => void this.copyToClipboard(true) });
+          if (!this.readOnly) items.push({ label: 'Ausschneiden', hint: 'Strg+X', action: () => void this.copyToClipboard(true) });
         }
-        items.push({ label: 'Einfügen', hint: 'Strg+V', action: () => void this.pasteFromClipboard() });
+        if (!this.readOnly) items.push({ label: 'Einfügen', hint: 'Strg+V', action: () => void this.pasteFromClipboard() });
         items.push({ label: 'Alles auswählen', hint: 'Strg+A', action: () => this.selectAll() });
-        if (has) {
+        if (has && !this.readOnly) {
           items.push({ label: 'Format', header: true });
-          items.push({ label: 'Fett', hint: 'Strg+B', icon: 'bold', action: () => this.wrapSel('**') });
-          items.push({ label: 'Kursiv', hint: 'Strg+I', action: () => this.wrapSel('*') });
-          items.push({ label: 'Code', hint: 'Strg+E', action: () => this.wrapSel('`') });
+          items.push({ label: 'Fett', hint: 'Strg+B', icon: 'bold', action: () => this.toggleFormatId('bold') });
+          items.push({ label: 'Kursiv', hint: 'Strg+I', action: () => this.toggleFormatId('italic') });
+          items.push({ label: 'Unterstrichen', hint: 'Strg+U', action: () => this.toggleFormatId('underline') });
+          items.push({ label: 'Durchgestrichen', hint: 'Strg+Shift+S', action: () => this.toggleFormatId('strike') });
+          items.push({ label: 'Code', hint: 'Strg+E', action: () => this.toggleFormatId('code') });
+          items.push({ label: 'Markieren', hint: 'Strg+Shift+H', action: () => this.toggleFormatId('highlight') });
           items.push({ label: 'Link', hint: 'Strg+K', action: () => this.makeLink() });
         }
         this.openContext(items, e.x, e.y);
@@ -2077,7 +2514,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         } catch { /* ältere Browser: nur Text */ }
       }
       if (!ok) await clip.writeText(t);
-      if (cut) this.insertText('', 'other');
+      if (cut && !this.readOnly) this.deleteRange(selFrom(this.sel), selTo(this.sel));
     } catch {
       this.host.toast('Zwischenablage nicht verfügbar', 'error');
     }
@@ -2092,7 +2529,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     let head = p;
     if (this.dragWord) {
       const [a, z] = this.dragWord;
-      const [wa, wz] = this.doc.wordAt(p);
+      const [wa, wz] = this.wordAtPos(p);
       if (cmpPos(p, a) < 0) { anchor = z; head = pos(p.line, wa); }
       else { anchor = a; head = cmpPos(p, z) > 0 ? pos(p.line, wz) : z; }
     } else if (this.dragLineMode) {
@@ -2102,6 +2539,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
     const up = this.posUp && !this.dragWord && !this.dragLineMode;
     this.sel = { anchor, head };
+    this.snapSel();
     this.selKey++;
     if (up) this.upKey = this.selKey;
     this.goalX = -1;

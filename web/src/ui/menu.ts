@@ -46,6 +46,10 @@ export class Menu implements Handler {
     this.anchorH = anchorH;
   }
 
+  /** Ankerpunkt (Klick-/Caret-Position) – Ursprung des Scale-Effekts beim Einblenden */
+  get ax(): number { return this.x; }
+  get ay(): number { return this.y; }
+
   setItems(items: MenuItem[]): void {
     this.items = items;
     this.sel = this.firstSelectable(0, 1);

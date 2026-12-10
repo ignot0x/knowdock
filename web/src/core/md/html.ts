@@ -172,6 +172,7 @@ function escText(s: string): string {
   return s
     .replace(/([*`\\])/g, '\\$1')
     .replace(/~~/g, '\\~\\~')
+    .replace(/<(\/?u)>/g, '\\<$1>')
     .replace(/\](?=\()/g, '\\]')
     .replace(/\[(?=\[)/g, '\\[')
     .replace(/(^|[^\p{L}\p{N}])_+/gu, (m, p: string) => p + '\\_'.repeat(m.length - p.length));
@@ -185,6 +186,13 @@ function wrapMark(inner: string, mark: string): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner)!;
   if (!m[2]) return inner;
   return m[1] + mark + m[2] + mark + m[3];
+}
+
+/** wie wrapMark(), aber mit verschiedenem Öffnungs-/Schließ-Teil (z.B. `<u>` … `</u>`) */
+function wrapTag(inner: string, tag: string): string {
+  const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner)!;
+  if (!m[2]) return inner;
+  return m[1] + `<${tag}>` + m[2] + `</${tag}>` + m[3];
 }
 
 /** Inline-Inhalt eines Knotens als Markdown (eine Zeile) */
@@ -210,6 +218,14 @@ function inlineNode(n: HNode, c: Ctx): string {
     case 's': case 'del': case 'strike': {
       const inner = inline(n, c);
       return /text-decoration[^;]*\bnone\b/.test(st) ? inner : wrapMark(inner, '~~');
+    }
+    case 'u': {
+      const inner = inline(n, c);
+      return /text-decoration[^;]*\bnone\b/.test(st) ? inner : wrapTag(inner, 'u');
+    }
+    case 'mark': {
+      const inner = inline(n, c);
+      return wrapMark(inner, '==');
     }
     case 'code': case 'kbd': case 'samp': case 'tt': {
       const t = textOf(n).replace(/\s+/g, ' ');
@@ -246,6 +262,8 @@ function inlineNode(n: HNode, c: Ctx): string {
     if (/font-weight:\s*(bold|bolder|[6-9]00)\b/.test(st)) inner = wrapMark(inner, '**');
     if (/font-style:\s*(italic|oblique)/.test(st)) inner = wrapMark(inner, '*');
     if (/text-decoration[^;]*line-through/.test(st)) inner = wrapMark(inner, '~~');
+    if (/text-decoration[^;]*underline/.test(st)) inner = wrapTag(inner, 'u');
+    if (/background-color:\s*(?:#(?!fff(?:fff)?\b)|rgb\(\s*(?!255\s*,\s*255\s*,\s*255))[^;]*/.test(st)) inner = wrapMark(inner, '==');
     return inner;
   }
   // Block-Elemente innerhalb von Inline-Kontext (z.B. <div> in <td>)
@@ -443,7 +461,7 @@ function table(n: HNode): string[] {
 
 // ------------------------------------------------------------------ API
 
-const SEMANTIC = /<(h[1-6]|ul|ol|li|table|a\s|strong|b[\s>]|em|i[\s>]|blockquote|pre|img|code|del|s[\s>]|hr)/i;
+const SEMANTIC = /<(h[1-6]|ul|ol|li|table|a\s|strong|b[\s>]|em|i[\s>]|blockquote|pre|img|code|del|s[\s>]|hr|mark|u[\s>])/i;
 
 /** Lohnt sich die HTML-Konvertierung? (z.B. Code-Editoren liefern nur gestylte divs) */
 export function htmlIsSemantic(html: string): boolean {

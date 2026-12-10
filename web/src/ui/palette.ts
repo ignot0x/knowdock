@@ -185,8 +185,8 @@ export class Palette implements Handler {
     });
   }
 
-  draw(ui: UI, th: Theme, vw: number, vh: number, mobile: boolean): void {
-    const r = this.r;
+  /** `r` nur angeben, wenn über einen Proxy-Renderer gezeichnet wird (Overlay-Animation). */
+  draw(ui: UI, th: Theme, vw: number, vh: number, mobile: boolean, r: Renderer = this.r): void {
     r.fillRect(0, 0, vw, vh, withAlpha(th.shadow, 0.35));
     ui.hit(0, 0, vw, vh, this, 'scrim');
     const w = Math.min(640, vw - (mobile ? 16 : 32));
@@ -204,7 +204,7 @@ export class Palette implements Handler {
     panel(r, th, x, y, w, h);
     ui.hit(x, y, w, h, this, 'panel');
     icon(r, 'search', x + 16, y + (fieldH - 16) / 2, th.textMuted);
-    this.field.draw(ui, th, x + 44, y + (fieldH - 22) / 2, w - 60, th.text, th.textFaint);
+    this.field.draw(ui, th, x + 44, y + (fieldH - 22) / 2, w - 60, th.text, th.textFaint, r);
     r.fillRect(x, y + fieldH, w, 1, th.line);
 
     // Liste

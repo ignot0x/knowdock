@@ -1,5 +1,5 @@
 /** REST-Client nach docs/API.md (+ gemeinsame Schnittstelle für den In-Memory-Mock). */
-import type { GraphData, Page, PageMeta, SearchResult, ServerEvent } from '../contracts';
+import type { ApiToken, GraphData, Me, Page, PageMeta, SearchResult, ServerEvent, Share, SharedRoot, User } from '../contracts';
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public body: unknown = null) {
@@ -37,19 +37,80 @@ export interface MoveBody {
   afterId?: string | null;
 }
 
-export interface Me {
-  auth: boolean;
-  loggedIn: boolean;
+export type PageRole = 'owner' | 'edit' | 'read';
+export type ShareRole = 'edit' | 'read';
+export type Scope = 'read' | 'write';
+
+export interface TreeData {
+  pages: PageMeta[];
+  sharedRoots: SharedRoot[];
+}
+
+/** 200 { user } oder 200 { totpRequired: true, ticket } */
+export interface LoginResult {
+  user?: User;
+  totpRequired?: boolean;
+  ticket?: string;
+}
+
+export interface InviteInfo {
+  email: string | null;
+  valid: true;
+}
+
+export interface TotpSetup {
+  secret: string;
+  otpauthUrl: string;
+  /** nur im Mock: aktuell gültiger Code (zum Testen ohne Authenticator) */
+  currentCode?: string;
+}
+
+export interface NewToken extends ApiToken {
+  /** Klartext-Token – wird nur einmal bei der Erzeugung geliefert */
+  token: string;
+}
+
+export interface Invite {
+  token: string;
+  email: string | null;
+  expires: number;
 }
 
 export type ConnState = 'connecting' | 'open' | 'closed';
 
 export interface Api {
   readonly clientId: string;
+
+  // ---- Konto
   me(): Promise<Me>;
-  login(password: string): Promise<void>;
+  setup(body: { email: string; name: string; password: string }): Promise<User>;
+  invite(token: string): Promise<InviteInfo>;
+  register(body: { token: string; email: string; name: string; password: string }): Promise<User>;
+  login(body: { email: string; password: string }): Promise<LoginResult>;
+  loginTotp(body: { ticket: string; code: string }): Promise<{ user: User }>;
   logout(): Promise<void>;
-  tree(): Promise<PageMeta[]>;
+  updateAccount(body: { name: string }): Promise<User>;
+  changePassword(body: { current: string; next: string }): Promise<void>;
+  totpSetup(password: string): Promise<TotpSetup>;
+  totpEnable(code: string): Promise<{ backupCodes: string[] }>;
+  totpDisable(body: { password: string; code: string }): Promise<void>;
+  resetPassword(body: { token: string; password: string }): Promise<void>;
+
+  // ---- API-Tokens
+  tokens(): Promise<ApiToken[]>;
+  createToken(body: { name: string; scope: Scope }): Promise<NewToken>;
+  deleteToken(id: string): Promise<void>;
+
+  // ---- Admin
+  adminUsers(): Promise<User[]>;
+  adminCreateInvite(email?: string): Promise<{ token: string; url: string; expires: number }>;
+  adminInvites(): Promise<Invite[]>;
+  adminDeleteInvite(token: string): Promise<void>;
+  adminReset(id: string): Promise<{ url: string }>;
+  adminDeleteUser(id: string): Promise<void>;
+
+  // ---- Baum & Seiten
+  tree(): Promise<TreeData>;
   getPage(id: string): Promise<Page>;
   createPage(body: CreateBody): Promise<Page>;
   /** wirft ConflictError bei 409 */
@@ -59,6 +120,13 @@ export interface Api {
   trash(): Promise<PageMeta[]>;
   restore(id: string): Promise<PageMeta>;
   purge(id: string): Promise<void>;
+
+  // ---- Teilen
+  shares(pageId: string): Promise<Share[]>;
+  setShare(pageId: string, body: { email: string; role: ShareRole }): Promise<Share[]>;
+  removeShare(pageId: string, userId: string): Promise<void>;
+
+  // ---- Suche, Graph, Assets, Export
   search(q: string, limit?: number): Promise<SearchResult[]>;
   backlinks(id: string): Promise<SearchResult[]>;
   graph(): Promise<GraphData>;
@@ -83,15 +151,43 @@ export function makeClientId(): string {
   }
 }
 
+/** Fehlertexte für die Oberfläche (deutsch, ohne technische Codes). */
+export function apiErrorText(e: unknown): string {
+  if (e instanceof NetworkError) return 'Server nicht erreichbar.';
+  if (e instanceof ApiError) {
+    switch (e.code) {
+      case 'invalid_credentials': return 'E-Mail oder Passwort ist falsch.';
+      case 'invalid_code': return 'Der Code ist falsch oder abgelaufen.';
+      case 'weak_password': return 'Dieses Passwort ist zu schwach. Mindestens 10 Zeichen, keine häufigen Passwörter.';
+      case 'email_taken': return 'Diese E-Mail-Adresse wird bereits verwendet.';
+      case 'email_mismatch': return 'Die E-Mail-Adresse stimmt nicht mit der Einladung überein.';
+      case 'user_not_found': return 'Kein Konto mit dieser E-Mail-Adresse.';
+      case 'forbidden':
+      case 'insufficient_scope': return 'Dafür fehlt die Berechtigung.';
+      case 'not_found': return 'Nicht gefunden.';
+      default:
+        if (e.status === 429) return 'Zu viele Versuche – bitte kurz warten.';
+        if (e.status === 401) return 'Die Sitzung ist abgelaufen. Bitte erneut anmelden.';
+        if (e.status === 403) return 'Dafür fehlt die Berechtigung.';
+        if (e.status === 404) return 'Nicht gefunden.';
+        return e.message || 'Die Anfrage ist fehlgeschlagen.';
+    }
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Endpunkte, bei denen ein 401 „falsche Eingabe“ bedeutet und keine abgelaufene Sitzung ist. */
+const AUTH_PATHS = new Set(['/login', '/login/totp', '/setup', '/register', '/reset', '/account/password', '/account/totp/setup', '/account/totp/disable']);
+
 export class HttpApi implements Api {
   readonly clientId = makeClientId();
-  /** wird bei 401 aufgerufen (Session abgelaufen) */
+  /** wird bei 401 aufgerufen (Sitzung abgelaufen) */
   onUnauthorized: (() => void) | null = null;
 
   constructor(private base = '/api') {}
 
   private async req(method: string, path: string, body?: unknown, raw = false): Promise<any> {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { 'X-Requested-With': 'knowdock' };
     let payload: BodyInit | undefined;
     if (method !== 'GET') headers['X-Client-Id'] = this.clientId;
     if (body instanceof FormData) payload = body;
@@ -114,7 +210,7 @@ export class HttpApi implements Api {
     }
     if (!res.ok) {
       if (res.status === 409 && data && data.page) throw new ConflictError(data.page as Page);
-      if (res.status === 401 && path !== '/login') this.onUnauthorized?.();
+      if (res.status === 401 && !AUTH_PATHS.has(path)) this.onUnauthorized?.();
       // Gateway-Fehler (Server weg hinter Proxy) als Netzwerkfehler behandeln
       if (res.status === 502 || res.status === 503 || res.status === 504) throw new NetworkError('HTTP ' + res.status);
       throw new ApiError(res.status, data?.error ?? 'http_' + res.status, data?.message ?? res.statusText, data);
@@ -122,10 +218,41 @@ export class HttpApi implements Api {
     return data;
   }
 
+  // ---- Konto
   me() { return this.req('GET', '/me') as Promise<Me>; }
-  async login(password: string) { await this.req('POST', '/login', { password }); }
+  setup(body: { email: string; name: string; password: string }) { return this.req('POST', '/setup', body) as Promise<User>; }
+  invite(token: string) { return this.req('GET', '/invites/' + encodeURIComponent(token)) as Promise<InviteInfo>; }
+  register(body: { token: string; email: string; name: string; password: string }) { return this.req('POST', '/register', body) as Promise<User>; }
+  login(body: { email: string; password: string }) { return this.req('POST', '/login', body) as Promise<LoginResult>; }
+  loginTotp(body: { ticket: string; code: string }) { return this.req('POST', '/login/totp', body) as Promise<{ user: User }>; }
   async logout() { await this.req('POST', '/logout'); }
-  async tree() { return ((await this.req('GET', '/tree')) as { pages: PageMeta[] }).pages; }
+  updateAccount(body: { name: string }) { return this.req('PATCH', '/account', body) as Promise<User>; }
+  async changePassword(body: { current: string; next: string }) { await this.req('POST', '/account/password', body); }
+  totpSetup(password: string) { return this.req('POST', '/account/totp/setup', { password }) as Promise<TotpSetup>; }
+  totpEnable(code: string) { return this.req('POST', '/account/totp/enable', { code }) as Promise<{ backupCodes: string[] }>; }
+  async totpDisable(body: { password: string; code: string }) { await this.req('POST', '/account/totp/disable', body); }
+  async resetPassword(body: { token: string; password: string }) { await this.req('POST', '/reset', body); }
+
+  // ---- API-Tokens
+  async tokens() { return ((await this.req('GET', '/tokens')) as { tokens: ApiToken[] }).tokens; }
+  createToken(body: { name: string; scope: Scope }) { return this.req('POST', '/tokens', body) as Promise<NewToken>; }
+  async deleteToken(id: string) { await this.req('DELETE', '/tokens/' + encodeURIComponent(id)); }
+
+  // ---- Admin
+  async adminUsers() { return ((await this.req('GET', '/admin/users')) as { users: User[] }).users; }
+  adminCreateInvite(email?: string) {
+    return this.req('POST', '/admin/invites', email ? { email } : {}) as Promise<{ token: string; url: string; expires: number }>;
+  }
+  async adminInvites() { return ((await this.req('GET', '/admin/invites')) as { invites: Invite[] }).invites; }
+  async adminDeleteInvite(token: string) { await this.req('DELETE', '/admin/invites/' + encodeURIComponent(token)); }
+  adminReset(id: string) { return this.req('POST', '/admin/users/' + encodeURIComponent(id) + '/reset') as Promise<{ url: string }>; }
+  async adminDeleteUser(id: string) { await this.req('DELETE', '/admin/users/' + encodeURIComponent(id)); }
+
+  // ---- Baum & Seiten
+  async tree(): Promise<TreeData> {
+    const t = (await this.req('GET', '/tree')) as Partial<TreeData>;
+    return { pages: t.pages ?? [], sharedRoots: t.sharedRoots ?? [] };
+  }
   getPage(id: string) { return this.req('GET', '/pages/' + encodeURIComponent(id)) as Promise<Page>; }
   createPage(body: CreateBody) { return this.req('POST', '/pages', body) as Promise<Page>; }
   updatePage(id: string, body: UpdateBody) { return this.req('PUT', '/pages/' + encodeURIComponent(id), body) as Promise<Page>; }
@@ -134,6 +261,15 @@ export class HttpApi implements Api {
   async trash() { return ((await this.req('GET', '/trash')) as { pages: PageMeta[] }).pages; }
   restore(id: string) { return this.req('POST', '/pages/' + encodeURIComponent(id) + '/restore') as Promise<PageMeta>; }
   async purge(id: string) { await this.req('DELETE', '/pages/' + encodeURIComponent(id) + '/purge'); }
+
+  // ---- Teilen
+  async shares(pageId: string) { return ((await this.req('GET', '/pages/' + encodeURIComponent(pageId) + '/shares')) as { shares: Share[] }).shares; }
+  async setShare(pageId: string, body: { email: string; role: ShareRole }) {
+    return ((await this.req('PUT', '/pages/' + encodeURIComponent(pageId) + '/shares', body)) as { shares: Share[] }).shares;
+  }
+  async removeShare(pageId: string, userId: string) { await this.req('DELETE', '/pages/' + encodeURIComponent(pageId) + '/shares/' + encodeURIComponent(userId)); }
+
+  // ---- Suche, Graph, Assets, Export
   async search(q: string, limit = 20) {
     return ((await this.req('GET', '/search?q=' + encodeURIComponent(q) + '&limit=' + limit)) as { results: SearchResult[] }).results;
   }

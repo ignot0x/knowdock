@@ -1,11 +1,12 @@
 /**
- * Block-Layout (Live-Preview): erzeugt pro Block gecachte Zeichen-Items, Text-Boxen mit
+ * Block-Layout: erzeugt pro Block gecachte Zeichen-Items, Text-Boxen mit
  * Quelltext↔Anzeige-Mapping (für Caret, Selektion, Hit-Test) und klickbare Bereiche.
- * Syntax-Zeichen werden nur im aktiven Block (Caret) gedimmt angezeigt, sonst ausgeblendet.
+ * Markdown-Syntax wird NIE angezeigt – auch nicht im Block mit dem Caret.
  */
 import type { Color, FontSpec, ImageHandle, Renderer, TextRun } from '../../contracts';
 import { calloutPrefixLen, quotePrefixLen, type Block } from '../../core/md/blocks';
-import { BOLD, CODE, ITALIC, LINK, MARK, STRIKE, WIKI, parseInline, type Span } from '../../core/md/inline';
+import { buildVisMap } from '../../core/editor/mapping';
+import { BOLD, CODE, HIGHLIGHT, ITALIC, LINK, MARK, STRIKE, UNDER, WIKI, parseInline, type Span } from '../../core/md/inline';
 import { splitRow, parseTable, type Align } from '../../core/md/table';
 import { TOK_KINDS, highlightLine, tokColors, type TokKind } from '../code/highlight';
 import { fonts, leading, withAlpha, type Theme } from '../theme';
@@ -48,8 +49,10 @@ export interface TBox {
   sEnd: number;
   /** Quelltext-Spalte (relativ zu sStart) → Anzeige-Index */
   s2d: Int32Array;
-  /** Anzeige-Index → absolute Quelltext-Spalte */
+  /** Anzeige-Index → absolute Quelltext-Spalte (kanonische Caret-Positionen) */
   d2s: Int32Array;
+  /** sichtbarer Text */
+  disp: string;
   rows: Row[];
   x: number;
   y: number;
@@ -70,6 +73,8 @@ export interface Hot {
   href: string;
   /** relative Zeile */
   line: number;
+  /** Quelltext-Spalte des sichtbaren Bereichs (für Link-Bearbeitung) */
+  src: number;
 }
 
 export interface TableGeom {
@@ -88,7 +93,6 @@ export interface TableGeom {
 
 export interface BlockLayout {
   width: number;
-  key: number;
   themeId: number;
   height: number;
   bg: Item[];
@@ -146,9 +150,8 @@ const PARA_PAD = 1;
 
 interface BoxOpts {
   raw: boolean;
-  /** Quelltext bis hierhin ist Präfix-Syntax (aktiv gedimmt, sonst versteckt) */
+  /** Quelltext bis hierhin ist Präfix-Syntax (wird immer ausgeblendet) */
   markTo: number;
-  active: boolean;
   font: FontSpec;
   color: Color;
   x: number;
@@ -236,53 +239,31 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
     for (let i = 0; i < inl.length; i++) spans.push(inl[i]);
   }
 
-  const n = s1 - s0;
-  const s2d = new Int32Array(n + 1);
-  const d2sArr: number[] = [];
-  const parts: string[] = [];
+  // Sichtbarer Text + Mapping Quelltext ↔ Anzeige (Syntax ist immer ausgeblendet)
+  const map = buildVisMap(s, s0, s1, spans);
+  const { s2d, d2s, disp } = map;
   const runs: TextRun[] = [];
   const runFlags: number[] = [];
   const runHref: (string | null)[] = [];
-  let dlen = 0;
   for (let si = 0; si < spans.length; si++) {
     const sp = spans[si];
+    if (sp.flags & MARK) continue;
+    const a = Math.max(s0, sp.start);
+    const b = Math.min(s1, sp.end);
+    if (b <= a) continue;
+    const d0 = s2d[a - s0];
+    const d1 = s2d[b - s0];
+    if (d1 <= d0) continue;
     const flags = sp.flags | o.extraFlags;
-    const visible = !(sp.flags & MARK) || o.active;
-    if (!visible) {
-      for (let k = sp.start; k < sp.end; k++) s2d[k - s0] = dlen;
-      continue;
-    }
-    const d0 = dlen;
-    let seg = sp.start;
-    for (let k = sp.start; k < sp.end; k++) {
-      s2d[k - s0] = dlen;
-      if (s.charCodeAt(k) === 9) {
-        if (k > seg) parts.push(s.slice(seg, k));
-        parts.push('    ');
-        for (let t = 0; t < 4; t++) d2sArr.push(k);
-        dlen += 4;
-        seg = k + 1;
-      } else {
-        d2sArr.push(k);
-        dlen++;
-      }
-    }
-    if (sp.end > seg) parts.push(s.slice(seg, sp.end));
-    if (dlen > d0) {
-      const font = variant(o.font, flags);
-      const last = runs.length - 1;
-      if (last >= 0 && runs[last].font === font && runFlags[last] === flags && runHref[last] === sp.href) runs[last].end = dlen;
-      else {
-        runs.push({ start: d0, end: dlen, font });
-        runFlags.push(flags);
-        runHref.push(sp.href);
-      }
+    const font = variant(o.font, flags);
+    const last = runs.length - 1;
+    if (last >= 0 && runs[last].font === font && runFlags[last] === flags && runHref[last] === sp.href) runs[last].end = d1;
+    else {
+      runs.push({ start: d0, end: d1, font });
+      runFlags.push(flags);
+      runHref.push(sp.href);
     }
   }
-  s2d[n] = dlen;
-  d2sArr.push(s1);
-  const disp = parts.join('');
-  const d2s = Int32Array.from(d2sArr);
 
   // Umbruch
   let wl: { start: number; end: number }[];
@@ -291,7 +272,7 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
   else wl = r.wrapRuns(disp, runs, o.maxW);
   if (!wl.length) wl = [{ start: 0, end: disp.length }];
 
-  const box: TBox = { line: relLine, sStart: s0, sEnd: s1, s2d, d2s, rows: [], x: o.x, y: o.y, w: o.maxW, h: 0, cell: o.cell };
+  const box: TBox = { line: relLine, sStart: s0, sEnd: s1, s2d, d2s, disp, rows: [], x: o.x, y: o.y, w: o.maxW, h: 0, cell: o.cell };
   const bo = baseOff(r, o.font, o.lh);
   const fm = r.fontMetrics(o.font);
   const toks = o.toks ?? null;
@@ -305,6 +286,7 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
     let acc = 0;
     const rowY = o.y + li * o.lh;
     const textItems: Item[] = [];
+    const bgItems: Item[] = [];
     const rowHots: Hot[] = [];
     for (let ri = 0; ri < runs.length; ri++) {
       const run = runs[ri];
@@ -317,9 +299,9 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
       const w = cp[b - a];
       const flags = runFlags[ri];
       const col = colorFor(th, flags, o.color);
-      // Text-Items vorerst relativ; x wird nach Ausrichtung gesetzt
-      if (flags & CODE && !(flags & MARK)) textItems.push(item(K_RECT, acc - 2, rowY + 3, w + 4, o.lh - 6, th.codeBg));
-      else if (flags & CODE && o.active) textItems.push(item(K_RECT, acc, rowY + 3, w, o.lh - 6, th.codeBg));
+      // Items vorerst relativ; x wird nach Ausrichtung gesetzt
+      if (flags & CODE) bgItems.push(item(K_RECT, acc - 2, rowY + 3, w + 4, o.lh - 6, th.codeBg));
+      if (flags & HIGHLIGHT) bgItems.push(item(K_RECT, acc - 1, rowY + 2, w + 2, o.lh - 4, withAlpha(th.accent, 0.24)));
       if (toks && tokCols) {
         // Zeichnen pro Token-Lauf
         const nt = toks.length;
@@ -344,10 +326,11 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
         const trimmed = sub.trimEnd();
         if (trimmed.length) textItems.push(item(K_TEXT, acc, rowY + bo, w, 0, col, trimmed, run.font));
       }
-      if (flags & STRIKE && !(flags & MARK)) textItems.push(item(K_LINE, acc, rowY + bo - Math.round(fm.ascent * 0.32), w, 0, col));
-      if ((flags & (LINK | WIKI)) && !(flags & MARK)) {
+      if (flags & STRIKE) textItems.push(item(K_LINE, acc, rowY + bo - Math.round(fm.ascent * 0.32), w, 0, col));
+      if (flags & UNDER) textItems.push(item(K_LINE, acc, rowY + bo + 2, w, 0, col));
+      if (flags & (LINK | WIKI)) {
         textItems.push(item(K_RECT, acc, rowY + bo + 2, w, 1, withAlpha(col, 0.5)));
-        rowHots.push({ x: acc, y: rowY, w, h: o.lh, kind: flags & WIKI ? 'wiki' : 'link', href: runHref[ri] ?? '', line: relLine });
+        rowHots.push({ x: acc, y: rowY, w, h: o.lh, kind: flags & WIKI ? 'wiki' : 'link', href: runHref[ri] ?? '', line: relLine, src: d2s[a] });
       }
       acc += w;
     }
@@ -357,10 +340,13 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
     if (o.align === 'right') x0 = Math.max(0, o.maxW - rowW);
     else if (o.align === 'center') x0 = Math.max(0, (o.maxW - rowW) / 2);
     const dx = o.x + x0;
+    for (const it of bgItems) {
+      it.x += dx;
+      lay.bg.push(it);
+    }
     for (const it of textItems) {
       it.x += dx;
-      if (it.k === K_RECT && it.c === th.codeBg) lay.bg.push(it);
-      else lay.fg.push(it);
+      lay.fg.push(it);
     }
     for (const h of rowHots) {
       h.x += dx;
@@ -388,23 +374,22 @@ export function calloutColor(th: Theme, kind: string): Color {
   }
 }
 
-function newLayout(width: number, key: number, themeId: number): BlockLayout {
-  return { width, key, themeId, height: 0, bg: [], fg: [], boxes: [], hots: [], img: null, imgReady: false, table: null };
+function newLayout(width: number, themeId: number): BlockLayout {
+  return { width, themeId, height: 0, bg: [], fg: [], boxes: [], hots: [], img: null, imgReady: false, table: null };
 }
 
 /**
- * Layoutet einen Block.
- * @param key Aktiv-Schlüssel: -1 inaktiv; sonst ≥ 0 (Tabellen: Zellen-ID des Carets + 1)
+ * Layoutet einen Block. Markdown-Syntax wird immer ausgeblendet; das Layout hängt daher nicht
+ * mehr vom Caret ab (Cache bleibt über Cursor-Bewegungen hinweg gültig).
  */
-export function layoutBlock(L: LCtx, b: Block, W: number, key: number): BlockLayout {
-  const lay = newLayout(W, key, L.themeId);
+export function layoutBlock(L: LCtx, b: Block, W: number): BlockLayout {
+  const lay = newLayout(W, L.themeId);
   const th = L.th;
   const r = L.r;
   const lines = L.lines;
-  const active = key >= 0;
   const first = lines[b.start];
   const base: BoxOpts = {
-    raw: false, markTo: 0, active, font: fonts.body, color: th.text, x: 0, y: 0, maxW: W, lh: BODY_LH, extraFlags: 0, align: null, cell: -1,
+    raw: false, markTo: 0, font: fonts.body, color: th.text, x: 0, y: 0, maxW: W, lh: BODY_LH, extraFlags: 0, align: null, cell: -1,
   };
 
   switch (b.type) {
@@ -456,7 +441,7 @@ export function layoutBlock(L: LCtx, b: Block, W: number, key: number): BlockLay
         } else {
           lay.fg.push(item(K_STROKE, x, y, s, s, th.lineStrong));
         }
-        lay.hots.push({ x: x - 4, y: y - 4, w: s + 8, h: s + 8, kind: 'check', href: '', line: 0 });
+        lay.hots.push({ x: x - 4, y: y - 4, w: s + 8, h: s + 8, kind: 'check', href: '', line: 0, src: b.prefix });
       }
       lay.height = bx.h + PARA_PAD * 2;
       break;
@@ -472,18 +457,12 @@ export function layoutBlock(L: LCtx, b: Block, W: number, key: number): BlockLay
         const s = lines[b.start + i];
         if (i === 0 && isC) {
           const pl = calloutPrefixLen(s);
-          if (active) {
-            const bx = buildBox(L, lay, 0, s, 0, s.length, { ...base, x: x0, y, maxW: W - x0 - pad, markTo: pl, font: fonts.bodyBold });
-            y += bx.h;
-          } else {
-            const lbl = b.info.toUpperCase();
-            const lf = fonts.uiLabel;
-            const lw = Math.ceil(r.measure(lbl, lf));
-            lay.fg.push(item(K_TEXT, x0, y + baseOff(r, lf, BODY_LH), lw, 0, kc, lbl, lf));
-            const bx = buildBox(L, lay, 0, s, pl, s.length, { ...base, x: x0 + lw + 10, y, maxW: W - x0 - lw - 10 - pad, font: fonts.bodyBold });
-            y += bx.h;
-          }
-          y += 2;
+          const lbl = b.info.toUpperCase();
+          const lf = fonts.uiLabel;
+          const lw = Math.ceil(r.measure(lbl, lf));
+          lay.fg.push(item(K_TEXT, x0, y + baseOff(r, lf, BODY_LH), lw, 0, kc, lbl, lf));
+          const bx = buildBox(L, lay, 0, s, pl, s.length, { ...base, x: x0 + lw + 10, y, maxW: W - x0 - lw - 10 - pad, font: fonts.bodyBold });
+          y += bx.h + 2;
           continue;
         }
         const pl = quotePrefixLen(s);
@@ -506,17 +485,17 @@ export function layoutBlock(L: LCtx, b: Block, W: number, key: number): BlockLay
       const pad = 12;
       const mt = 6;
       let y = mt + pad;
-      const from = active ? 0 : 1;
-      const to = active || !b.closed ? b.count : b.count - 1;
+      // Fences sind Syntax: nur die Codezeilen selbst bekommen eine Box (kein Caret in den Fences)
+      const from = 1;
+      const to = b.closed ? b.count - 1 : b.count;
       // Tokens der Codezeilen (ohne Fences); ohne Sprache kein Highlighting
       const toks = b.info ? tokensFor(b, b.info, lines, b.start + 1, b.start + b.count - (b.closed ? 1 : 0)) : null;
       const tokCols = toks ? tokColors(th) : null;
       for (let i = from; i < to; i++) {
         const s = lines[b.start + i];
-        const fence = (i === 0) || (b.closed && i === b.count - 1);
         const bx = buildBox(L, lay, i, s, 0, s.length, {
-          ...base, raw: true, x: pad, y, maxW: W - pad * 2, font: fonts.code, lh: CODE_LH, color: fence ? th.textFaint : th.text, markTo: 0,
-          toks: toks && !fence ? toks.lines[i - 1].toks : null, tokCols,
+          ...base, raw: true, x: pad, y, maxW: W - pad * 2, font: fonts.code, lh: CODE_LH, color: th.text, markTo: 0,
+          toks: toks ? toks.lines[i - 1].toks : null, tokCols,
         });
         y += bx.h;
       }
@@ -524,7 +503,7 @@ export function layoutBlock(L: LCtx, b: Block, W: number, key: number): BlockLay
       y += pad;
       lay.bg.unshift(item(K_RECT, 0, mt, W, y - mt, th.codeBg));
       lay.bg.splice(1, 0, item(K_STROKE, 0, mt, W, y - mt, th.line));
-      if (!active && b.info) {
+      if (b.info) {
         const lbl = b.info.toUpperCase();
         const lw = r.measure(lbl, fonts.uiLabel);
         lay.fg.push(item(K_TEXT, W - pad - lw, mt + 16, lw, 0, th.textFaint, lbl, fonts.uiLabel));
@@ -533,25 +512,13 @@ export function layoutBlock(L: LCtx, b: Block, W: number, key: number): BlockLay
       break;
     }
     case 'hr': {
-      if (active) {
-        const bx = buildBox(L, lay, 0, first, 0, first.length, { ...base, raw: true, y: 4, markTo: first.length });
-        lay.fg.push(item(K_RECT, 0, 4 + bx.h + 3, W, 1, th.lineStrong));
-        lay.height = bx.h + 12;
-      } else {
-        buildBox(L, lay, 0, first, 0, first.length, { ...base, raw: true, y: 0, markTo: first.length, active: false });
-        lay.fg.push(item(K_RECT, 0, 14, W, 1, th.lineStrong));
-        lay.height = 28;
-      }
+      // reine Syntax-Zeile: keine Box → der Caret kann hier nicht stehen
+      lay.fg.push(item(K_RECT, 0, 14, W, 1, th.lineStrong));
+      lay.height = 28;
       break;
     }
     case 'image': {
       let y = 4;
-      if (active) {
-        const bx = buildBox(L, lay, 0, first, 0, first.length, { ...base, raw: true, y, markTo: first.length, font: fonts.code, lh: CODE_LH });
-        y += bx.h + 4;
-      } else {
-        buildBox(L, lay, 0, first, 0, first.length, { ...base, raw: true, y, markTo: first.length, active: false, font: fonts.code, lh: CODE_LH });
-      }
       const img = L.image(b.info);
       lay.img = img;
       lay.imgReady = img.ready || img.failed;
@@ -575,13 +542,13 @@ export function layoutBlock(L: LCtx, b: Block, W: number, key: number): BlockLay
       break;
     }
     case 'table':
-      layoutTable(L, lay, b, W, key);
+      layoutTable(L, lay, b, W);
       break;
   }
   return lay;
 }
 
-function layoutTable(L: LCtx, lay: BlockLayout, b: Block, W: number, key: number): void {
+function layoutTable(L: LCtx, lay: BlockLayout, b: Block, W: number): void {
   const th = L.th;
   const r = L.r;
   const lines = L.lines;
@@ -626,7 +593,7 @@ function layoutTable(L: LCtx, lay: BlockLayout, b: Block, W: number, key: number
       const cell = cells[c];
       const id = ri * 1000 + c;
       const bx = buildBox(L, lay, rl, s, cell.start, cell.end, {
-        raw: false, markTo: 0, active: key === id + 1, font: ri === 0 ? fonts.bodyBold : fonts.body, color: th.text,
+        raw: false, markTo: 0, font: ri === 0 ? fonts.bodyBold : fonts.body, color: th.text,
         x: colX[c] + PADX, y: y + PADY, maxW: Math.max(16, colW[c] - PADX * 2), lh: BODY_LH, extraFlags: 0, align: model.align[c], cell: id,
       });
       maxH = Math.max(maxH, bx.h);

@@ -1,9 +1,9 @@
 /**
- * Store/Sync: Seitenbaum, geöffnete Seite, debounced Autosave mit rev, Konflikte (409),
- * SSE-Live-Updates, Offline-Queue (IndexedDB) und Seiten-Cache.
+ * Store/Sync: Seitenbaum (eigene Seiten + geteilte Teilbäume), geöffnete Seite, debounced Autosave
+ * mit rev, Konflikte (409), SSE-Live-Updates, Offline-Queue (IndexedDB) und Seiten-Cache.
  */
-import type { Page, PageMeta, ServerEvent } from '../contracts';
-import { ApiError, ConflictError, NetworkError, type Api, type ConnState } from './api';
+import type { Page, PageMeta, ServerEvent, SharedRoot } from '../contracts';
+import { ApiError, ConflictError, NetworkError, type Api, type ConnState, type PageRole } from './api';
 import { idb, type QueuedSave } from './idb';
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'offline' | 'conflict' | 'error';
@@ -39,6 +39,8 @@ function cmpKey(a: PageMeta, b: PageMeta): number {
 
 export class Store {
   pages = new Map<string, PageMeta>();
+  /** Wurzeln der mit mir geteilten Teilbäume (fremde Seiten) */
+  sharedRoots: SharedRoot[] = [];
   treeVersion = 0;
   treeLoaded = false;
   currentId: string | null = null;
@@ -51,6 +53,7 @@ export class Store {
 
   private kids = new Map<string | null, PageMeta[]>();
   private kidsVersion = -1;
+  private sharedIds = new Set<string>();
   private pending = new Map<string, Pending>();
   private inflight = new Set<string>();
   private timer = 0;
@@ -88,21 +91,38 @@ export class Store {
   // ---------------------------------------------------------------- Baum
 
   async loadTree(): Promise<void> {
+    const prev = this.currentId;
+    const had = prev !== null && this.pages.has(prev);
     try {
-      const pages = await this.api.tree();
+      const t = await this.api.tree();
       this.pages.clear();
-      for (const p of pages) this.pages.set(p.id, p);
-      void idb.putTree(pages);
+      for (const p of t.pages) this.pages.set(p.id, p);
+      this.setSharedRoots(t.sharedRoots ?? []);
+      void idb.putTree({ pages: t.pages, sharedRoots: this.sharedRoots });
       this.offline = false;
     } catch (e) {
       if (!(e instanceof NetworkError)) throw e;
       this.offline = true;
       const cached = await idb.getTree();
-      if (cached) for (const p of cached) this.pages.set(p.id, p);
+      if (cached) {
+        for (const p of cached.pages) this.pages.set(p.id, p);
+        this.setSharedRoots(cached.sharedRoots ?? []);
+      }
     }
     this.treeLoaded = true;
     this.treeChanged();
     this.updateState();
+    // Seite ist nicht mehr zugänglich (z.B. Freigabe entzogen)
+    if (had && prev !== null && !this.pages.has(prev)) {
+      this.currentId = null;
+      this.current = null;
+      this.emit({ type: 'current-deleted' });
+    }
+  }
+
+  private setSharedRoots(roots: SharedRoot[]): void {
+    this.sharedRoots = roots;
+    this.sharedIds = new Set(roots.map((r) => r.id));
   }
 
   private treeChanged(): void {
@@ -114,7 +134,7 @@ export class Store {
     let t = 0;
     return () => {
       clearTimeout(t);
-      t = window.setTimeout(() => void idb.putTree([...this.pages.values()]), 1000);
+      t = window.setTimeout(() => void idb.putTree({ pages: [...this.pages.values()], sharedRoots: this.sharedRoots }), 1000);
     };
   })();
 
@@ -138,11 +158,12 @@ export class Store {
     this.saveTreeSoon();
   }
 
-  /** Kinder einer Seite, sortiert nach sortKey */
+  /** Kinder einer Seite, sortiert nach sortKey. children(null) = eigene Wurzeln (ohne geteilte Teilbäume). */
   children(parentId: string | null): PageMeta[] {
     if (this.kidsVersion !== this.treeVersion) {
       this.kids.clear();
       for (const p of this.pages.values()) {
+        if (p.parentId === null && this.sharedIds.has(p.id)) continue; // fremde Teilbäume separat
         const k = p.parentId && this.pages.has(p.parentId) ? p.parentId : null;
         let arr = this.kids.get(k);
         if (!arr) this.kids.set(k, (arr = []));
@@ -152,6 +173,72 @@ export class Store {
       this.kidsVersion = this.treeVersion;
     }
     return this.kids.get(parentId) ?? EMPTY;
+  }
+
+  /** Wurzeln der mit mir geteilten Teilbäume (in der Reihenfolge des Servers) */
+  sharedPages(): PageMeta[] {
+    const out: PageMeta[] = [];
+    for (const r of this.sharedRoots) {
+      const p = this.pages.get(r.id);
+      if (p) out.push(p);
+    }
+    return out;
+  }
+
+  /** Besitzer einer geteilten Wurzel */
+  sharedOwner(id: string): string {
+    return this.sharedRoots.find((r) => r.id === id)?.ownerName ?? '';
+  }
+
+  /** Oberste Seite des Teilbaums, in dem die Seite liegt */
+  rootOf(id: string): string | null {
+    let p = this.pages.get(id);
+    if (!p) return null;
+    const seen = new Set<string>();
+    while (p.parentId && this.pages.has(p.parentId) && !seen.has(p.parentId)) {
+      seen.add(p.parentId);
+      p = this.pages.get(p.parentId)!;
+    }
+    return p.id;
+  }
+
+  // ---------------------------------------------------------------- Berechtigungen
+
+  role(id: string | null): PageRole | null {
+    return id ? this.pages.get(id)?.role ?? null : null;
+  }
+
+  /** Inhalt/Titel/Icon ändern */
+  canEdit(id: string | null): boolean {
+    const r = this.role(id);
+    return r === 'owner' || r === 'edit';
+  }
+
+  /** Unterseite anlegen (Wurzelebene immer) */
+  canCreate(parentId: string | null): boolean {
+    return parentId === null || this.canEdit(parentId);
+  }
+
+  /** In den Papierkorb legen (die Freigabe-Wurzel eines fremden Teilbaums nicht) */
+  canDelete(id: string): boolean {
+    const p = this.pages.get(id);
+    if (!p || p.role === 'read') return false;
+    return p.role === 'owner' || !this.sharedIds.has(id);
+  }
+
+  /** Verschieben: eigene Seiten nur in den eigenen Baum, fremde nur innerhalb ihres Teilbaums */
+  canMove(id: string, parentId: string | null): boolean {
+    const p = this.pages.get(id);
+    if (!p || p.role === 'read') return false;
+    if (parentId === null) return p.role === 'owner';
+    const par = this.pages.get(parentId);
+    if (!par || par.role === 'read') return false;
+    if (p.role === 'owner') return par.role === 'owner';
+    return this.rootOf(id) === this.rootOf(parentId);
+  }
+
+  canShare(id: string): boolean {
+    return this.pages.get(id)?.role === 'owner';
   }
 
   hasChildren(id: string): boolean {
@@ -238,6 +325,7 @@ export class Store {
 
   /** Lokale Änderung vormerken (debounced Autosave). */
   edit(id: string, patch: Pending): void {
+    if (!this.canEdit(id)) return; // nur lesen
     const p = this.pending.get(id) ?? {};
     if (patch.title !== undefined) p.title = patch.title;
     if (patch.icon !== undefined) p.icon = patch.icon;
@@ -268,6 +356,7 @@ export class Store {
     for (const [id, p] of [...this.pending]) {
       if (this.inflight.has(id) || (this.conflict && this.conflict.id === id)) continue;
       this.pending.delete(id);
+      if (!this.canEdit(id)) continue; // z.B. Freigabe auf „nur lesen“ geändert
       void this.send(id, p);
     }
     this.updateState();
@@ -371,6 +460,7 @@ export class Store {
     if (!q || !q.length) return;
     for (const s of q) {
       const meta = this.pages.get(s.id);
+      if (meta && !this.canEdit(s.id)) continue;
       if (meta && meta.rev < s.rev) this.pages.set(s.id, { ...meta, rev: s.rev });
       const p: Pending = {};
       if (s.title !== undefined) p.title = s.title;
@@ -425,6 +515,10 @@ export class Store {
   }
 
   async create(parentId: string | null, afterId: string | null = null, title = '', content = ''): Promise<Page | null> {
+    if (!this.canCreate(parentId)) {
+      this.emit({ type: 'error', message: 'Hier kann keine Unterseite angelegt werden (nur lesen)' });
+      return null;
+    }
     const p = await this.guard('Seite anlegen', () => this.api.createPage({ parentId, afterId, title, content }));
     if (!p) return null;
     this.applyMeta(p, true);
@@ -438,6 +532,10 @@ export class Store {
       this.emit({ type: 'error', message: 'Seite kann nicht in eigene Unterseite verschoben werden' });
       return;
     }
+    if (!this.canMove(id, parentId)) {
+      this.emit({ type: 'error', message: 'Hierhin kann die Seite nicht verschoben werden' });
+      return;
+    }
     const m = await this.guard('Verschieben', () => this.api.movePage(id, { parentId, beforeId, afterId }));
     if (m) {
       this.applyMeta(m, true);
@@ -446,6 +544,10 @@ export class Store {
   }
 
   async remove(id: string): Promise<boolean> {
+    if (!this.canDelete(id)) {
+      this.emit({ type: 'error', message: 'Diese Seite kann nicht gelöscht werden' });
+      return false;
+    }
     const ok = await this.guard('Löschen', async () => { await this.api.deletePage(id); return true; });
     if (!ok) return false;
     this.dropSubtree(id);
@@ -530,6 +632,9 @@ export class Store {
       this.removeIds(e.ids.filter((id) => this.pages.has(id)));
     } else if (e.type === 'restored') {
       void this.loadTree();
+    } else if (e.type === 'access') {
+      // meine Freigaben haben sich geändert → Baum neu laden
+      void this.loadTree().then(() => this.refreshCurrent()).catch(() => undefined);
     }
   }
 

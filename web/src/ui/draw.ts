@@ -9,8 +9,15 @@ export function baseline(r: Renderer, font: FontSpec, y: number, h: number): num
 }
 
 /** Overlay-Panel: harter Versatz-Schatten, Hairline-Rahmen */
+let shadowK = 1;
+
+/** 0..1: wie weit der harte Schatten von Panels „eingefahren“ ist (Overlay-Animation) */
+export function setPanelShadow(k: number): void {
+  shadowK = k;
+}
+
 export function panel(r: Renderer, th: Theme, x: number, y: number, w: number, h: number): void {
-  const o = layout.overlayShadowOffset;
+  const o = layout.overlayShadowOffset * shadowK;
   r.fillRect(x + o, y + o, w, h, th.shadow);
   r.fillRect(x, y, w, h, th.bgElevated);
   r.strokeRect(x, y, w, h, th.lineStrong, 1);
@@ -68,7 +75,8 @@ export function labelWidth(r: Renderer, str: string, font: FontSpec = fonts.uiLa
 export type IconName =
   | 'plus' | 'dots' | 'chevronRight' | 'chevronDown' | 'search' | 'graph' | 'theme' | 'menu' | 'close'
   | 'trash' | 'page' | 'sidebar' | 'check' | 'up' | 'down' | 'bold' | 'list' | 'task' | 'table' | 'indent'
-  | 'outdent' | 'keyboard' | 'image' | 'restore' | 'zoomIn' | 'zoomOut';
+  | 'outdent' | 'keyboard' | 'image' | 'restore' | 'zoomIn' | 'zoomOut'
+  | 'share' | 'settings' | 'lock' | 'key' | 'user' | 'shield' | 'copy' | 'width' | 'logout' | 'mail' | 'download';
 
 /** Zeichnet ein 16×16-Icon mit linker oberer Ecke (x, y). */
 export function icon(r: Renderer, name: IconName, x: number, y: number, c: Color): void {
@@ -206,7 +214,88 @@ export function icon(r: Renderer, name: IconName, x: number, y: number, c: Color
       r.line(x + 8, y + 3, x + 13, y + 8, c, 1.5);
       r.fillRect(x + 7.25, y + 4, 1.5, 10, c);
       break;
+    case 'share':
+      r.line(x + 5, y + 7.5, x + 11, y + 3.5, c, 1);
+      r.line(x + 5, y + 8.5, x + 11, y + 12.5, c, 1);
+      r.fillRect(x + 10.5, y + 1, 4, 4, c);
+      r.fillRect(x + 10.5, y + 11, 4, 4, c);
+      r.fillRect(x + 1.5, y + 6, 4, 4, c);
+      break;
+    case 'settings':
+      r.strokeRect(x + 5, y + 5, 6, 6, c, 1.5);
+      r.fillRect(x + 7, y + 1, 2, 3, c);
+      r.fillRect(x + 7, y + 12, 2, 3, c);
+      r.fillRect(x + 1, y + 7, 3, 2, c);
+      r.fillRect(x + 12, y + 7, 3, 2, c);
+      r.fillRect(x + 2.5, y + 2.5, 2, 2, c);
+      r.fillRect(x + 11.5, y + 2.5, 2, 2, c);
+      r.fillRect(x + 2.5, y + 11.5, 2, 2, c);
+      r.fillRect(x + 11.5, y + 11.5, 2, 2, c);
+      break;
+    case 'lock':
+      r.strokeRect(x + 5.25, y + 2, 5.5, 6, c, 1.5);
+      r.fillRect(x + 3, y + 7, 10, 7.5, c);
+      break;
+    case 'key':
+      r.strokeRect(x + 1.5, y + 4.5, 5.5, 7, c, 1.5);
+      r.fillRect(x + 7, y + 7.25, 7.5, 1.5, c);
+      r.fillRect(x + 10.5, y + 8.75, 1.5, 2.5, c);
+      r.fillRect(x + 13, y + 8.75, 1.5, 2, c);
+      break;
+    case 'user':
+      r.strokeRect(x + 5.25, y + 1.5, 5.5, 5.5, c, 1.5);
+      r.fillRect(x + 3, y + 9.5, 10, 1.5, c);
+      r.fillRect(x + 2, y + 11, 12, 3.5, c);
+      break;
+    case 'shield':
+      r.fillRect(x + 2.5, y + 1.5, 11, 1.5, c);
+      r.fillRect(x + 2.5, y + 3, 11, 5, c);
+      r.fillRect(x + 4.5, y + 8, 7, 2.5, c);
+      r.fillRect(x + 6.5, y + 10.5, 3, 2, c);
+      r.fillRect(x + 7.25, y + 12.5, 1.5, 2, c);
+      break;
+    case 'copy':
+      r.line(x + 2.5, y + 11.5, x + 2.5, y + 2.5, c, 1.5);
+      r.line(x + 2.5, y + 2.5, x + 11, y + 2.5, c, 1.5);
+      r.strokeRect(x + 5.5, y + 5.5, 8.5, 8.5, c, 1.5);
+      break;
+    case 'width':
+      r.strokeRect(x + 1.5, y + 3.5, 13, 9, c, 1.5);
+      r.fillRect(x + 4.5, y + 7.25, 7, 1.5, c);
+      r.fillRect(x + 4.5, y + 5.5, 1.5, 5, c);
+      r.fillRect(x + 10, y + 5.5, 1.5, 5, c);
+      break;
+    case 'logout':
+      r.line(x + 9, y + 2.5, x + 3, y + 2.5, c, 1.5);
+      r.line(x + 3, y + 2.5, x + 3, y + 13.5, c, 1.5);
+      r.line(x + 3, y + 13.5, x + 9, y + 13.5, c, 1.5);
+      r.fillRect(x + 7, y + 7.25, 7, 1.5, c);
+      r.fillRect(x + 11, y + 5, 1.5, 6, c);
+      break;
+    case 'mail':
+      r.strokeRect(x + 1.5, y + 3.5, 13, 9, c, 1.5);
+      r.line(x + 1.5, y + 3.5, x + 8, y + 8.5, c, 1);
+      r.line(x + 8, y + 8.5, x + 14.5, y + 3.5, c, 1);
+      break;
+    case 'download':
+      r.fillRect(x + 7, y + 1.5, 2, 8, c);
+      r.fillRect(x + 4.5, y + 7, 7, 1.5, c);
+      r.fillRect(x + 5.5, y + 8.5, 5, 1.5, c);
+      r.fillRect(x + 3, y + 12.5, 10, 1.5, c);
+      break;
   }
+}
+
+/** Chevron mit Drehung um den Mittelpunkt: 0 = nach rechts, π/2 = nach unten (für Auf-/Zuklappen) */
+export function chevron(r: Renderer, x: number, y: number, angle: number, c: Color): void {
+  const cs = Math.cos(angle);
+  const sn = Math.sin(angle);
+  const px = (dx: number, dy: number): [number, number] => [x + 8 + dx * cs - dy * sn, y + 8 + dx * sn + dy * cs];
+  const a = px(-2, -4);
+  const b = px(2, 0);
+  const d = px(-2, 4);
+  r.line(a[0], a[1], b[0], b[1], c, 1.5);
+  r.line(b[0], b[1], d[0], d[1], c, 1.5);
 }
 
 /** Quadratischer Icon-Button 28×28 (bzw. size), Hover-Hintergrund */
@@ -216,18 +305,25 @@ export function iconButton(r: Renderer, th: Theme, name: IconName, x: number, y:
   icon(r, name, x + (size - 16) / 2, y + (size - 16) / 2, hover || active ? th.text : th.textMuted);
 }
 
-/** Text-Button mit Hairline-Rahmen (primary = Akzent-Fläche) */
-export function textButton(r: Renderer, th: Theme, str: string, x: number, y: number, w: number, h: number, hover: boolean, primary = false, danger = false): void {
+/**
+ * Text-Button mit Hairline-Rahmen (primary = Akzent-Fläche) und hartem Versatz-Schatten.
+ * Beim Drücken rückt die Fläche 1 px in den Schatten.
+ */
+export function textButton(r: Renderer, th: Theme, str: string, x: number, y: number, w: number, h: number, hover: boolean, primary = false, danger = false, pressed = false): void {
+  const o = pressed ? 1 : 2;
+  const px = x + (pressed ? 1 : 0);
+  const py = y + (pressed ? 1 : 0);
+  r.fillRect(px + o, py + o, w, h, th.shadow);
   if (primary) {
-    r.fillRect(x, y, w, h, danger ? th.danger : th.accent);
-    if (hover) r.strokeRect(x - 2, y - 2, w + 4, h + 4, danger ? th.danger : th.accent, 1);
+    r.fillRect(px, py, w, h, danger ? th.danger : th.accent);
+    if (hover && !pressed) r.strokeRect(px - 2, py - 2, w + 4, h + 4, danger ? th.danger : th.accent, 1);
   } else {
-    r.fillRect(x, y, w, h, hover ? th.bgHover : th.bgElevated);
-    r.strokeRect(x, y, w, h, hover ? th.textFaint : th.lineStrong, 1);
+    r.fillRect(px, py, w, h, hover ? th.bgHover : th.bgElevated);
+    r.strokeRect(px, py, w, h, hover ? th.textFaint : th.lineStrong, 1);
   }
   const f = fonts.ui;
   const tw = r.measure(str, f);
-  r.text(str, Math.round(x + (w - tw) / 2), baseline(r, f, y, h), f, primary ? th.accentText : danger ? th.danger : th.text);
+  r.text(str, Math.round(px + (w - tw) / 2), baseline(r, f, py, h), f, primary ? th.accentText : danger ? th.danger : th.text);
 }
 
 export function textButtonWidth(r: Renderer, str: string): number {

@@ -1,5 +1,6 @@
 /**
- * Inline-Markdown-Parser: fett, kursiv, durchgestrichen, Code, Link, Wikilink, nackte URLs, Escapes.
+ * Inline-Markdown-Parser: fett, kursiv, unterstrichen (`<u>`), durchgestrichen, hervorgehoben (`==`),
+ * Code, Link, Wikilink, nackte URLs, Escapes.
  * Liefert lückenlose Spans über [from, to) mit Stil-Flags. Syntax-Zeichen tragen das Flag MARK.
  */
 
@@ -10,6 +11,11 @@ export const CODE = 8;
 export const LINK = 16;
 export const WIKI = 32;
 export const MARK = 64;
+export const UNDER = 128;
+export const HIGHLIGHT = 256;
+
+/** alle Inline-Format-Flags (ohne MARK) */
+export const FORMATS = BOLD | ITALIC | STRIKE | CODE | UNDER | HIGHLIGHT;
 
 export interface Span {
   start: number;
@@ -39,8 +45,11 @@ function push(out: Span[], start: number, end: number, flags: number, href: stri
   out.push({ start, end, flags, href });
 }
 
-/** Sucht schließenden Emphasis-Delimiter (`*`, `**`, `_`, `__`, `~~`) */
-function findCloser(s: string, from: number, end: number, ch: number, n: number): number {
+/**
+ * Sucht schließenden Emphasis-Delimiter (`*`, `**`, `_`, `__`, `~~`, `==`).
+ * `exact` = nur Läufe aus genau `n` Zeichen schließen (kein `***`-Sonderfall).
+ */
+function findCloser(s: string, from: number, end: number, ch: number, n: number, exact = false): number {
   let k = from;
   while (k < end) {
     const c = s.charCodeAt(k);
@@ -57,7 +66,7 @@ function findCloser(s: string, from: number, end: number, ch: number, n: number)
       let r = 0;
       while (k + r < end && s.charCodeAt(k + r) === ch) r++;
       if (k > from && !isSpace(s.charCodeAt(k - 1))) {
-        if (r === n || (r === 3 && ch !== 126)) {
+        if (r === n || (!exact && r === 3 && ch !== 126)) {
           const pos = k + r - n;
           if (ch !== 95 || !isWord(s.charCodeAt(k + r))) return pos;
         }
@@ -124,6 +133,21 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
         i += n;
       }
       continue;
+    }
+
+    // <u>unterstrichen</u>
+    if (c === 60 && !(flags & UNDER) && s.startsWith('<u>', i)) {
+      const close = s.indexOf('</u>', i + 3);
+      if (close > i + 3 && close + 4 <= end) {
+        const f = flags | UNDER;
+        push(out, textStart, i, flags, href);
+        push(out, i, i + 3, f | MARK, href);
+        scan(s, i + 3, close, f, href, out);
+        push(out, close, close + 4, f | MARK, href);
+        i = close + 4;
+        textStart = i;
+        continue;
+      }
     }
 
     // Wikilink [[Ziel]] / [[Ziel|Alias]]
@@ -197,6 +221,25 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
         const close = findCloser(s, i + 2, end, 126, 2);
         if (close > i + 2) {
           const f = flags | STRIKE;
+          push(out, textStart, i, flags, href);
+          push(out, i, i + 2, f | MARK, href);
+          scan(s, i + 2, close, f, href, out);
+          push(out, close, close + 2, f | MARK, href);
+          i = close + 2;
+          textStart = i;
+          continue;
+        }
+      }
+      i += 2;
+      continue;
+    }
+
+    // ==hervorgehoben==
+    if (c === 61 && s.charCodeAt(i + 1) === 61) {
+      if (i + 2 < end && !isSpace(s.charCodeAt(i + 2))) {
+        const close = findCloser(s, i + 2, end, 61, 2, true);
+        if (close > i + 2) {
+          const f = flags | HIGHLIGHT;
           push(out, textStart, i, flags, href);
           push(out, i, i + 2, f | MARK, href);
           scan(s, i + 2, close, f, href, out);

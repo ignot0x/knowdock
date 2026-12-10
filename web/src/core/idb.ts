@@ -1,5 +1,6 @@
 /** Minimaler IndexedDB-Wrapper: Seiten-Cache, Baum-Snapshot, Offline-Queue. Ohne IndexedDB: No-Op. */
-import type { Page, PageMeta } from '../contracts';
+import type { Page } from '../contracts';
+import type { TreeData } from './api';
 
 const DB_NAME = 'knowdock';
 const VERSION = 1;
@@ -45,7 +46,7 @@ function run<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore)
   );
 }
 
-/** Namespace pro Ursprung (Mock vs. echter Server) */
+/** Namespace pro Benutzer und Ursprung (Mock vs. echter Server), damit sich Konten keine Daten teilen */
 let ns = '';
 export function setNamespace(n: string): void {
   ns = n;
@@ -55,8 +56,8 @@ export const idb = {
   getPage: (id: string) => run<Page>('pages', 'readonly', (s) => s.get(ns + id)).then((p) => (p ? { ...p, id } : null)),
   putPage: (p: Page) => run('pages', 'readwrite', (s) => s.put({ ...p, id: ns + p.id })),
   deletePage: (id: string) => run('pages', 'readwrite', (s) => s.delete(ns + id)),
-  getTree: () => run<PageMeta[]>('kv', 'readonly', (s) => s.get(ns + 'tree')),
-  putTree: (t: PageMeta[]) => run('kv', 'readwrite', (s) => s.put(t, ns + 'tree')),
+  getTree: () => run<TreeData>('kv', 'readonly', (s) => s.get(ns + 'tree')),
+  putTree: (t: TreeData) => run('kv', 'readwrite', (s) => s.put(t, ns + 'tree')),
   getQueue: () => run<QueuedSave[]>('kv', 'readonly', (s) => s.get(ns + 'queue')),
   putQueue: (q: QueuedSave[]) => run('kv', 'readwrite', (s) => s.put(q, ns + 'queue')),
 };

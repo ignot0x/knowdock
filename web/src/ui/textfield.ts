@@ -13,6 +13,8 @@ export interface FieldOpts {
   font: FontSpec;
   placeholder?: string;
   wrap?: boolean;
+  /** Zeichen als Punkte darstellen (Passwortfelder); Kopieren/Ausschneiden ist dann gesperrt */
+  mask?: boolean;
   lineHeight?: number;
   onChange?: (v: string) => void;
   onSubmit?: (v: string, k: Key) => void;
@@ -169,10 +171,12 @@ export class TextField implements TextTarget, Handler {
   }
 
   copyText(): string | null {
+    if (this.opts.mask) return null;
     return this.caret === this.anchor ? null : this.value.slice(this.selA, this.selB);
   }
 
   cut(): void {
+    if (this.opts.mask) return;
     this.replaceSel('');
   }
 
@@ -201,12 +205,13 @@ export class TextField implements TextTarget, Handler {
     this.linesFor = this.value;
     this.linesW = w;
     const f = this.opts.font;
-    if (this.opts.wrap && this.value) {
-      this.lines = this.r.wrap(this.value, f, w).map((l) => ({ ...l }));
+    const src = this.opts.mask ? '•'.repeat(this.value.length) : this.value;
+    if (this.opts.wrap && src) {
+      this.lines = this.r.wrap(src, f, w).map((l) => ({ ...l }));
     } else {
-      this.lines = [{ start: 0, end: this.value.length, width: this.r.measure(this.value, f) }];
+      this.lines = [{ start: 0, end: src.length, width: this.r.measure(src, f) }];
     }
-    this.cps = this.lines.map((l) => Float32Array.from(this.r.caretPositions(this.value.slice(l.start, l.end), f)));
+    this.cps = this.lines.map((l) => Float32Array.from(this.r.caretPositions(src.slice(l.start, l.end), f)));
   }
 
   /** Höhe für eine Breite (vor draw aufrufbar) */
@@ -243,7 +248,8 @@ export class TextField implements TextTarget, Handler {
     return ln.start + best;
   }
 
-  draw(ui: UI, th: Theme, x: number, y: number, w: number, color: Color, placeholderColor: Color): number {
+  /** `r` nur angeben, wenn über einen Proxy-Renderer gezeichnet wird (Overlay-Animation). */
+  draw(ui: UI, th: Theme, x: number, y: number, w: number, color: Color, placeholderColor: Color, r: Renderer = this.r): number {
     this.x = x;
     this.y = y;
     this.w = w;
@@ -264,8 +270,9 @@ export class TextField implements TextTarget, Handler {
 
     ui.pushClip(x - 2, y, w + 4, h);
     if (!this.value && !this.composing && this.opts.placeholder) {
-      this.r.text(this.opts.placeholder, x, y + baseOff, f, placeholderColor);
+      r.text(this.opts.placeholder, x, y + baseOff, f, placeholderColor);
     }
+    const src = this.opts.mask ? '•'.repeat(this.value.length) : this.value;
     const a = this.selA;
     const b = this.selB;
     for (let l = 0; l < this.lines.length; l++) {
@@ -275,19 +282,19 @@ export class TextField implements TextTarget, Handler {
       if (this.focused && a !== b && b > ln.start && a <= ln.end) {
         const s0 = Math.max(a, ln.start) - ln.start;
         const s1 = Math.min(b, ln.end) - ln.start;
-        this.r.fillRect(x + cp[s0] - this.scrollX, ly, Math.max(2, cp[s1] - cp[s0]), this.lh, th.selection);
+        r.fillRect(x + cp[s0] - this.scrollX, ly, Math.max(2, cp[s1] - cp[s0]), this.lh, th.selection);
       }
-      if (ln.end > ln.start) this.r.text(this.value.slice(ln.start, ln.end), x - this.scrollX, ly + baseOff, f, color);
+      if (ln.end > ln.start) r.text(src.slice(ln.start, ln.end), x - this.scrollX, ly + baseOff, f, color);
     }
     if (this.focused && this.input.focused) {
       const [cx, cy] = this.caretXY(this.caret);
       if (this.composing) {
         const cw = this.r.measure(this.composing, f);
-        this.r.fillRect(cx, cy, cw, this.lh, th.bg);
-        this.r.text(this.composing, cx, cy + baseOff, f, color);
-        this.r.fillRect(cx, cy + this.lh - 2, cw, 1, th.accent);
+        r.fillRect(cx, cy, cw, this.lh, th.bg);
+        r.text(this.composing, cx, cy + baseOff, f, color);
+        r.fillRect(cx, cy + this.lh - 2, cw, 1, th.accent);
       } else if (this.blinkOn) {
-        this.r.fillRect(Math.round(cx), cy + 1, 2, this.lh - 2, th.accent);
+        r.fillRect(Math.round(cx), cy + 1, 2, this.lh - 2, th.accent);
       }
     }
     ui.popClip();
@@ -327,7 +334,7 @@ export class TextField implements TextTarget, Handler {
       this.dragging = false;
       if (e.type === 'up') this.input.focus(this, true);
     }
-    return e.type !== 'hover';
+    return e.type !== 'hover' && e.type !== 'wheel';
   }
 
   get width(): number {

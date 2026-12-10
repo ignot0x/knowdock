@@ -100,7 +100,7 @@ export const layout = {
   sidebarMin: 200,
   sidebarMax: 480,
   topbarHeight: 40,
-  contentMaxWidth: 760,
+  contentMaxWidth: 900,
   treeRowHeight: 28,
   treeIndent: 16,
   mobileBreakpoint: 768,

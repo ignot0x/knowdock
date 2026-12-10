@@ -101,6 +101,21 @@ export function linePrefixLen(line: string): number {
 }
 
 /**
+ * Backspace am Anfang des sichtbaren Inhalts: wandelt Überschrift, Listenpunkt oder Zitat in einen
+ * Absatz um (wie Notion). Eingerückte Listenpunkte rücken zuerst eine Ebene aus.
+ * `null` = die Zeile hat keinen Block-Präfix → normales Löschen.
+ */
+export function backspaceAtStart(line: string, prefix: number, isList: boolean): { line: string; col: number } | null {
+  if (prefix <= 0 || prefix > line.length) return null;
+  if (isList) {
+    const nl = outdent(line);
+    const d = line.length - nl.length;
+    if (d > 0) return { line: nl, col: Math.max(0, prefix - d) };
+  }
+  return { line: line.slice(prefix), col: 0 };
+}
+
+/**
  * Block-Inhalt beim Einfügen auf eigene Zeilen legen: beginnt der Text mit einem Block-Marker
  * (Überschrift, Liste, Zitat, Codeblock, Tabelle, HR) oder enthält er eine Leerzeile, bekommt er
  * vor und nach dem umgebenden Zeilentext jeweils eine eigene Zeile.

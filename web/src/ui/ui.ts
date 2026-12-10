@@ -29,6 +29,8 @@ export interface UIEvent {
   /** Bewegung seit 'down' */
   totalDx: number;
   totalDy: number;
+  /** WheelEvent.deltaMode: 0 = Pixel (Touchpad), 1 = Zeilen (Mausrad), 2 = Seiten */
+  deltaMode: number;
 }
 
 /** Langlebiges Objekt, das Ereignisse für Regionen empfängt. Rückgabe true = verarbeitet. */
@@ -92,7 +94,7 @@ export class UI {
   private mods = { shift: false, mod: false, alt: false };
   private ev: UIEvent = {
     type: 'down', x: 0, y: 0, rx: 0, ry: 0, button: 0, shift: false, mod: false, alt: false, clicks: 1,
-    touch: false, dx: 0, dy: 0, totalDx: 0, totalDy: 0,
+    touch: false, dx: 0, dy: 0, totalDx: 0, totalDy: 0, deltaMode: 0,
   };
   /** wird vor jedem Pointer-Down aufgerufen (z.B. um Menüs zu schließen) */
   onAnyDown: ((x: number, y: number) => void) | null = null;
@@ -430,6 +432,7 @@ export class UI {
       const ev = this.fill('wheel', this.px, this.py, r);
       ev.dx = dx;
       ev.dy = dy;
+      ev.deltaMode = e.deltaMode;
       ev.mod = e.ctrlKey || e.metaKey; // Pinch-Zoom auf Trackpads = ctrl+wheel
       if (r.handler.ev(ev, r.arg) === true) {
         invalidate();

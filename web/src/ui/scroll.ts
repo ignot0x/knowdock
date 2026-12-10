@@ -1,6 +1,10 @@
-/** Scroll-Container: Mausrad, Touch mit Trägheit, eckige Scrollbar (ziehbar), animiertes scrollTo. */
+/**
+ * Scroll-Container: Mausrad/Touchpad mit weicher Interpolation (kritisch gedämpfte Feder), Touch mit
+ * Trägheit, eckige Scrollbar (ziehbar, blendet ein/aus), animiertes scrollTo/reveal.
+ */
 import type { Renderer } from '../contracts';
-import { easeOut, sched, invalidate, reducedMotion, type Animator } from '../core/scheduler';
+import { invalidate, sched, type Animator } from '../core/scheduler';
+import { Tween, reducedMotion } from './anim';
 import type { Theme } from './theme';
 import type { Handler, UI, UIEvent } from './ui';
 
@@ -8,19 +12,26 @@ const AREA = 'area';
 const THUMB = 'thumb';
 const TRACK = 'track';
 
+/** ms ohne Aktivität, bis die Scrollbar ausblendet */
+const IDLE_MS = 900;
+/** Feder-Steifigkeit (rad/s): Mausrad, weiches scrollIntoView, kurzes „Caret folgen“, Touchpad */
+const W_WHEEL = 16;
+const W_SMOOTH = 14;
+const W_FOLLOW = 30;
+const W_TRACKPAD = 45;
+
 export class ScrollView implements Handler, Animator {
   y = 0;
   contentH = 0;
   viewH = 0;
   onScroll: (() => void) | null = null;
 
-  private mode: 0 | 1 | 2 = 0; // 0 ruhig, 1 Trägheit, 2 Tween
-  private vel = 0;
+  private mode: 0 | 1 | 2 = 0; // 0 ruhig, 1 Touch-Trägheit, 2 Feder
+  private target = 0;
+  private svel = 0; // Feder-Geschwindigkeit (px/s)
+  private omega = W_WHEEL;
+  private vel = 0; // Touch-Trägheit (px/ms)
   private lastT = 0;
-  private tFrom = 0;
-  private tTo = 0;
-  private t0 = -1;
-  private tDur = 200;
   private sampT = new Float64Array(8);
   private sampY = new Float64Array(8);
   private sampN = 0;
@@ -30,13 +41,23 @@ export class ScrollView implements Handler, Animator {
   private fadeTimer = 0;
   private by = 0;
   private bh = 0;
+  private barA = new Tween(0);
   lastActivity = 0;
 
   get max(): number {
     return Math.max(0, this.contentH - this.viewH);
   }
 
+  /** Direkt setzen (z.B. Ziehen am Scrollbar-Griff, Touch) – bricht eine laufende Feder ab. */
   setY(y: number): void {
+    if (this.mode === 2) {
+      this.target = Math.max(0, Math.min(this.max, y));
+      this.svel = 0;
+    }
+    this.moveTo(y);
+  }
+
+  private moveTo(y: number): void {
     const v = Math.max(0, Math.min(this.max, y));
     if (v !== this.y) {
       this.y = v;
@@ -50,45 +71,72 @@ export class ScrollView implements Handler, Animator {
   clamp(): void {
     if (this.y > this.max) this.y = this.max;
     if (this.y < 0) this.y = 0;
+    if (this.target > this.max) this.target = this.max;
+    if (this.target < 0) this.target = 0;
   }
 
   stop(): void {
     this.mode = 0;
+    this.vel = 0;
+    this.svel = 0;
+    this.target = this.y;
   }
 
+  /** animate: weich (true) oder kurz (false, z.B. Caret folgen) */
   scrollTo(y: number, animate = true): void {
-    const target = Math.max(0, Math.min(this.max, y));
-    if (!animate || reducedMotion() || Math.abs(target - this.y) < 2) {
-      this.mode = 0;
-      this.setY(target);
+    const target = Math.round(Math.max(0, Math.min(this.max, y)));
+    if (Math.abs(target - this.y) < 1) {
+      this.stop();
+      this.moveTo(target);
       return;
     }
-    this.mode = 2;
-    this.tFrom = this.y;
-    this.tTo = target;
-    this.t0 = -1;
-    this.tDur = Math.min(320, 120 + Math.abs(target - this.y) * 0.1);
-    sched.animate(this);
+    this.springTo(target, animate ? W_SMOOTH : W_FOLLOW);
   }
 
-  /** Bereich [top, bottom] sichtbar machen (mit Rand) */
-  reveal(top: number, bottom: number, margin = 24, animate = false): void {
+  /** Bereich [top, bottom] sichtbar machen (mit Rand) – gleitet immer, außer bei reduzierter Bewegung. */
+  reveal(top: number, bottom: number, margin = 24, animate = true): void {
     if (top - margin < this.y) this.scrollTo(top - margin, animate);
     else if (bottom + margin > this.y + this.viewH) this.scrollTo(Math.min(top - margin, bottom + margin - this.viewH), animate);
+  }
+
+  private springTo(target: number, omega: number): void {
+    if (reducedMotion()) {
+      this.mode = 0;
+      this.svel = 0;
+      this.target = target;
+      this.moveTo(target);
+      return;
+    }
+    this.target = target;
+    this.omega = omega;
+    if (this.mode !== 2) this.svel = 0;
+    this.mode = 2;
+    this.lastT = performance.now();
+    sched.animate(this);
   }
 
   step(now: number): boolean {
     if (this.mode === 1) {
       const dt = Math.min(50, now - this.lastT || 16);
       this.lastT = now;
-      this.setY(this.y + this.vel * dt);
+      this.moveTo(this.y + this.vel * dt);
       this.vel *= Math.exp(-dt / 325);
       if (Math.abs(this.vel) < 0.02 || this.y <= 0 || this.y >= this.max) this.mode = 0;
     } else if (this.mode === 2) {
-      if (this.t0 < 0) this.t0 = now;
-      const t = Math.min(1, (now - this.t0) / this.tDur);
-      this.setY(this.tFrom + (this.tTo - this.tFrom) * easeOut(t));
-      if (t >= 1) this.mode = 0;
+      // kritisch gedämpfte Feder, exakt integriert (stabil bei jedem dt)
+      const dt = Math.min(0.05, Math.max(0, (now - this.lastT) / 1000));
+      this.lastT = now;
+      const w = this.omega;
+      const x = this.y - this.target;
+      const ex = Math.exp(-w * dt);
+      const tmp = (this.svel + w * x) * dt;
+      this.svel = (this.svel - w * tmp) * ex;
+      this.moveTo(this.target + (x + tmp) * ex);
+      if (Math.abs(this.y - this.target) < 0.5 && Math.abs(this.svel) < 8) {
+        this.mode = 0;
+        this.svel = 0;
+        this.moveTo(this.target);
+      }
     }
     return this.mode !== 0;
   }
@@ -109,33 +157,52 @@ export class ScrollView implements Handler, Animator {
     const ty = y + ((h - thumbH) * this.y) / Math.max(1, this.max);
     this.by = y;
     this.bh = h;
-    const recent = performance.now() - this.lastActivity < 1200;
-    if (hover || recent || this.mode !== 0) {
+    const active = hover || this.mode !== 0 || performance.now() - this.lastActivity < IDLE_MS;
+    clearTimeout(this.fadeTimer);
+    if (active) {
+      this.barA.to(1, 90);
+      this.fadeTimer = window.setTimeout(invalidate, IDLE_MS + 60);
+    } else this.barA.to(0, 220);
+    // dezente Grundlinie bleibt immer sichtbar
+    r.fillRect(x - 2, ty, 2, thumbH, th.line);
+    const a = this.barA.value;
+    if (a > 0.01) {
+      r.pushAlpha(a);
       if (hover) r.fillRect(x - w, y, w, h, th.bgHover);
       r.fillRect(x - w, ty, w, thumbH, ui.isActive(this, THUMB) ? th.textMuted : hover ? th.textFaint : th.lineStrong);
-    } else {
-      r.fillRect(x - 2, ty, 2, thumbH, th.line);
+      r.popAlpha();
     }
     ui.hit(x - 10, y, 10, h, this, TRACK, 'default');
     ui.hit(x - 10, ty, 10, thumbH, this, THUMB, 'default');
-    if (recent && this.mode === 0) {
-      // Ausblenden nach Inaktivität einmal neu zeichnen
-      clearTimeout(this.fadeTimer);
-      this.fadeTimer = window.setTimeout(invalidate, 1250);
-    }
   }
 
   ev(e: UIEvent, arg: unknown): boolean {
     if (e.type === 'wheel') {
       if (this.contentH <= this.viewH) return false;
-      this.mode = 0;
-      this.setY(this.y + e.dy);
+      // Mausrad: Zeilen-Deltas bzw. große diskrete Sprünge → weich animiert.
+      // Touchpad: kleine Pixel-Deltas → direkt, nur leicht geglättet.
+      const discrete = e.deltaMode !== 0 || Math.abs(e.dy) >= 100;
+      if (reducedMotion()) {
+        this.mode = 0;
+        this.svel = 0;
+        this.moveTo(this.y + e.dy);
+        return true;
+      }
+      if (this.mode !== 2) {
+        this.svel = this.mode === 1 ? this.vel * 1000 : 0; // aus der Trägheit heraus weiterlaufen
+        this.target = this.y;
+      }
+      this.target = Math.round(Math.max(0, Math.min(this.max, this.target + e.dy)));
+      this.omega = discrete ? W_WHEEL : W_TRACKPAD;
+      this.mode = 2;
+      this.lastT = performance.now();
+      sched.animate(this);
       return true;
     }
     if (arg === AREA) {
       if (!e.touch) return false;
       if (e.type === 'down') {
-        this.mode = 0;
+        this.stop();
         this.touchStartY = e.y;
         this.touchStartScroll = this.y;
         this.sampN = 0;
@@ -143,7 +210,7 @@ export class ScrollView implements Handler, Animator {
         return true;
       }
       if (e.type === 'move') {
-        this.setY(this.touchStartScroll - (e.y - this.touchStartY));
+        this.moveTo(this.touchStartScroll - (e.y - this.touchStartY));
         this.sample(e.y);
         return true;
       }
@@ -164,7 +231,7 @@ export class ScrollView implements Handler, Animator {
     const travel = Math.max(1, this.bh - thumbH);
     if (arg === THUMB) {
       if (e.type === 'down') {
-        this.mode = 0;
+        this.stop();
         this.dragOffset = e.y - (this.by + (travel * this.y) / Math.max(1, this.max));
       } else if (e.type === 'move') {
         this.setY(((e.y - this.dragOffset - this.by) / travel) * this.max);
