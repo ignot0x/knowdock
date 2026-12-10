@@ -1,0 +1,142 @@
+//! Bild-Assets: Upload (multipart) und Auslieferung. Dateien liegen unter `<data>/assets/<id>`.
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::multipart::MultipartError;
+use axum::extract::{Multipart, Path, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::Response;
+use rusqlite::OptionalExtension;
+use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
+
+use crate::AppState;
+use crate::db::now_ms;
+use crate::error::{ApiError, ApiResult};
+
+pub const MAX_ASSET_BYTES: usize = 20 * 1024 * 1024;
+
+fn mp_err(e: MultipartError) -> ApiError {
+    let status = e.status();
+    let code = if status == StatusCode::PAYLOAD_TOO_LARGE { "too_large" } else { "bad_request" };
+    ApiError::new(status, code, e.body_text())
+}
+
+fn too_large() -> ApiError {
+    ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "Datei größer als 20 MB")
+}
+
+fn valid_mime(m: &str) -> bool {
+    m.len() <= 100
+        && m.starts_with("image/")
+        && m.len() > 6
+        && m.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'+' | b'-'))
+}
+
+/// Dateiendung für einen Bild-MIME-Typ (Export).
+pub fn mime_ext(mime: &str) -> &str {
+    match mime {
+        "image/jpeg" | "image/jpg" | "image/pjpeg" => "jpg",
+        "image/svg+xml" => "svg",
+        "image/x-icon" | "image/vnd.microsoft.icon" => "ico",
+        "image/tiff" => "tif",
+        m => {
+            let sub = m.strip_prefix("image/").unwrap_or("bin");
+            let sub = sub.split(['+', ';']).next().unwrap_or("bin");
+            if sub.is_empty() || sub.len() > 10 || !sub.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                "bin"
+            } else {
+                sub
+            }
+        }
+    }
+}
+
+pub async fn upload(State(st): State<AppState>, mut mp: Multipart) -> ApiResult<(StatusCode, Json<Value>)> {
+    while let Some(mut field) = mp.next_field().await.map_err(mp_err)? {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let mime = field.content_type().unwrap_or("").trim().to_ascii_lowercase();
+        if !valid_mime(&mime) {
+            return Err(ApiError::new(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                "Nur Bilder (image/*) erlaubt",
+            ));
+        }
+        let id = uuid::Uuid::now_v7().to_string();
+        let path = st.assets_dir.join(&id);
+        let tmp = st.assets_dir.join(format!("{id}.part"));
+        let mut file = tokio::fs::File::create(&tmp).await?;
+        let mut size = 0usize;
+        let res: ApiResult<()> = async {
+            while let Some(chunk) = field.chunk().await.map_err(mp_err)? {
+                size += chunk.len();
+                if size > MAX_ASSET_BYTES {
+                    return Err(too_large());
+                }
+                file.write_all(&chunk).await?;
+            }
+            file.flush().await?;
+            file.sync_data().await?;
+            Ok(())
+        }
+        .await;
+        drop(file);
+        if let Err(e) = res {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e);
+        }
+        if size == 0 {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(ApiError::bad_request("empty_file", "Leere Datei"));
+        }
+        tokio::fs::rename(&tmp, &path).await?;
+        let (id2, mime2) = (id.clone(), mime.clone());
+        st.db
+            .write(move |c| {
+                c.execute(
+                    "INSERT INTO assets (id, mime, size, created) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![id2, mime2, size as i64, now_ms()],
+                )?;
+                Ok(())
+            })
+            .await?;
+        let url = format!("/api/assets/{id}");
+        return Ok((StatusCode::CREATED, Json(json!({ "id": id, "url": url, "mime": mime }))));
+    }
+    Err(ApiError::bad_request("missing_file", "Feld 'file' fehlt"))
+}
+
+pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let id = uuid::Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?.hyphenated().to_string();
+    let id2 = id.clone();
+    let mime: String = st
+        .db
+        .read(move |c| {
+            c.query_row("SELECT mime FROM assets WHERE id = ?1", [id2], |r| r.get(0))
+                .optional()?
+                .ok_or_else(ApiError::not_found)
+        })
+        .await?;
+    let bytes = match tokio::fs::read(st.assets_dir.join(&id)).await {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(ApiError::not_found()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut res = Response::new(Body::from(bytes));
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    // SVGs dürfen beim direkten Öffnen kein Script ausführen.
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+    );
+    Ok(res)
+}
