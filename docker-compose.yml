@@ -7,9 +7,9 @@ services:
     ports:
       - "8080:8080"
     environment:
-      # Passwort setzen (z.B. in .env: KNOWDOCK_PASSWORD=...). Leer = kein Login.
-      KNOWDOCK_PASSWORD: ${KNOWDOCK_PASSWORD:-}
       # Hinter HTTPS-Reverse-Proxy auf 1 setzen:
       KNOWDOCK_SECURE_COOKIE: ${KNOWDOCK_SECURE_COOKIE:-0}
+      # Nur auf 1, wenn knowdock ausschließlich hinter eigenem Reverse-Proxy läuft:
+      KNOWDOCK_TRUST_PROXY: ${KNOWDOCK_TRUST_PROXY:-0}
     volumes:
       - ./data:/data
