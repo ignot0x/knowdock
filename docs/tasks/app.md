@@ -1,0 +1,23 @@
+# Auftrag: Agent `app`
+
+Du bist einer von drei parallelen Agents (Koordinator + `backend` + `gfx`). Lies zuerst `CLAUDE.md`, `docs/API.md`, `web/src/contracts.ts` (Vertrag – nicht ändern, Wünsche an Koordinator) und `web/src/ui/theme.ts` (darfst du erweitern). Du bearbeitest NUR `web/src/core/**`, `web/src/ui/**`, `web/src/main.ts`, `web/public/**`, `web/index.html`. Keine git-Commits, keine neuen npm-Pakete, kein UI-Framework.
+
+Die GESAMTE App-UI wird über das `Renderer`-Interface in einen Canvas gezeichnet (Agent `gfx` baut `web/src/gfx` parallel; bis er `createRenderer` aus `web/src/gfx/index.ts` liefert, kannst du übergangsweise lokal eine Mini-Canvas2D-Implementierung in `web/src/ui/devRenderer.ts` nutzen – später entfernen). Einzige DOM-Ausnahmen: Login-Formular (schlichtes HTML/CSS, eckig, gleiche Farben), eine versteckte `<textarea>` für Tastatur/IME/Clipboard/Mobile-Tastatur, eine versteckte ARIA-Live-Region, `<input type=file>` für Bild-Upload.
+
+Umzusetzen (in dieser Reihenfolge, jeweils lauffähig halten):
+1. **Kern**: `main.ts` (Login-Check via `/api/me`, dann App), Frame-Scheduler (rendern nur bei dirty, rAF), Resize/DPR, Immediate-Mode-UI-Schicht (Hit-Regions, Hover, Fokus, Cursor-Style auf dem Canvas setzen), Scroll-Container mit Wheel + Touch-Trägheit + Scrollbar (eckig), Animations-Interpolation.
+2. **Store/Sync** (`core/`): API-Client (mit `X-Client-Id`), Seitenbaum aus `/api/tree`, Seiten-Cache in IndexedDB, debounced Autosave 300 ms mit `rev`, 409 → Konfliktdialog (Meine/Server-Version), SSE `/api/events` mit Reconnect, Offline-Queue.
+3. **Markdown-Editor**: inkrementeller Block-Parser (Heading 1-4, Absatz, Bullet/Nummer-Listen verschachtelt, Checkbox `- [ ]`, Zitat, Callout `> [!note]`, Codeblock mit Sprache, HR, Bild, GFM-Tabelle) + Inline (fett, kursiv, durchgestrichen, Code, Link, Wikilink `[[…]]`). Live-Preview wie Obsidian: formatiert, Syntax nur in der Cursor-Zeile/Block gedimmt sichtbar. Cursor, Selektion (Maus, Shift+Pfeile, Doppel-/Dreifachklick, Strg+A, Touch), Caret-Blinken (nur dann rendern!), Undo/Redo gruppiert, Shortcuts (Strg+B/I/E/K, Strg+Enter Checkbox toggeln, Tab/Shift+Tab Einrückung, Enter setzt Listen fort), Copy/Cut/Paste (Markdown + text/plain), Checkbox per Klick, Links per Strg+Klick, Wikilink-Klick öffnet Seite, `[[` öffnet Seiten-Autocomplete. Virtualisierung: nur sichtbare Blöcke layouten/zeichnen, Layout pro Block cachen und bei Änderung nur betroffene Blöcke neu berechnen. Eigene Suche Strg+F.
+4. **Tabellen**: Grid-Darstellung, Zelle anklicken & editieren, Tab/Shift+Tab/Enter, Hover-Buttons „+ Zeile“/„+ Spalte“, Kontextmenü (Zeile/Spalte löschen, Ausrichtung), Spaltenbreiten auto; Serialisierung als ausgerichtete GFM-Tabelle. Slash-Befehl `/tabelle`.
+5. **Shell-UI**: Sidebar mit Seitenbaum (Unterseiten, auf/zu, Hover „+“ und „⋯“-Menü: Unterseite, Umbenennen, Icon, Löschen), Drag&Drop (vor/nach/hinein, mit Linien-Indikator), Breiten-Resize, Papierkorb. Topbar mit Breadcrumbs, Seiten-Titel editierbar als großer Titel über dem Inhalt. Slash-Menü `/`. Cmd/Ctrl+K-Palette (Fuzzy über Titel + `/api/search` mit Snippet-Highlights + Befehle: Neue Seite, Theme umschalten, Graph, Export, Abmelden). Backlinks unter dem Inhalt. Graph-Ansicht (Force-Layout in Web Worker, Zoom/Pan, Klick öffnet Seite). Bild per Paste/Drop/Slash hochladen. Dark/Light (persistiert in localStorage, Default = System). Statusanzeige Speichern/Offline (eckiges Badge). Toasts.
+6. **Responsive/Mobile**: < 768 px Sidebar als Overlay-Drawer (Wischen vom Rand), größere Touch-Ziele, Long-Press = Kontextmenü, Tastatur-Toolbar (Fett, Liste, Checkbox, Tabelle, Einrücken) über der Mobile-Tastatur (visualViewport).
+7. **PWA**: `public/manifest.webmanifest`, Icons (SVG, eckig, Akzentfarbe), `public/sw.js` (App-Shell cachen, `/api` network-first ohne Cache außer GET-Seiten optional), Registrierung in main.ts.
+8. **Debug-Overlay** F2: FrameStats vom Renderer.
+
+Design: eckig (0 Radius), Hairlines, harte Versatz-Schatten, Tokens aus theme.ts, Monospace-Großbuchstaben-Labels für Metadaten. Wirkt präzise und modern, nicht „Bootstrap“.
+Performance: keine Allokationen im Frame-Hot-Path wo vermeidbar, 5000-Zeilen-Dokument muss flüssig tippen lassen (< 8 ms/Frame).
+Tests (vitest) für reine Logik: Parser, Tabellen-Roundtrip, Undo-Gruppierung, Fuzzy-Match, Listen-Fortsetzung.
+
+Für lokales Testen: `cd web && npm run dev`; der Koordinator lässt den Server auf :8080 laufen, sobald `backend` ihn liefert (bis dahin kannst du gegen einen kleinen In-Memory-Mock in `core/` entwickeln, aktivierbar mit `?mock`).
+
+Fertig, wenn `npm run typecheck`, `npm test` und `npm run build` grün sind. Melde am Ende kurz: Struktur, erledigte/offene Punkte, Abweichungen.
