@@ -130,6 +130,48 @@ export interface PageMeta {
   rev: number;
   updated: number;
   hasChildren: boolean;
+  ownerId: string;
+  /** effektive Rolle des aktuellen Benutzers */
+  role: 'owner' | 'edit' | 'read';
+  /** Seite oder Vorfahr ist geteilt (für Owner) */
+  shared: boolean;
+  /** Name des letzten Bearbeiters */
+  updatedBy: string | null;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  isAdmin: boolean;
+  totpEnabled: boolean;
+  created: number;
+}
+
+export interface Me {
+  setup: boolean;
+  user: User | null;
+}
+
+export interface SharedRoot {
+  id: string;
+  role: 'edit' | 'read';
+  ownerName: string;
+}
+
+export interface Share {
+  userId: string;
+  email: string;
+  name: string;
+  role: 'edit' | 'read';
+}
+
+export interface ApiToken {
+  id: string;
+  name: string;
+  scope: 'read' | 'write';
+  created: number;
+  lastUsed: number | null;
 }
 
 export interface Page extends PageMeta {
@@ -152,4 +194,5 @@ export interface GraphData {
 export type ServerEvent =
   | { type: 'page'; page: PageMeta; origin?: string }
   | { type: 'deleted'; ids: string[]; origin?: string }
-  | { type: 'restored'; ids: string[]; origin?: string };
+  | { type: 'restored'; ids: string[]; origin?: string }
+  | { type: 'access'; origin?: string };

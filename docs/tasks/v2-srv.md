@@ -1,0 +1,15 @@
+# Auftrag v2: Agent `srv` (Server)
+
+Lies `CLAUDE.md` und `docs/API.md` (Vertrag, Abschnitte „Auth … v2“, „Datentypen“, „Bereiche & Teilen“, „MCP-Schnittstelle“ und `access`-Event sind NEU). Du bearbeitest NUR `server/**`. Keine git-Commits. Bei echten Widersprüchen im Vertrag: sinnvoll entscheiden und im Abschlussbericht nennen.
+
+Umsetzen, in dieser Reihenfolge, jeweils mit Tests (`server/tests/`) und lauffähig:
+1. **Migration v2**: Tabellen `users`, `sessions` (neu: user_id, token_hash), `invites`, `password_resets`, `totp_backup_codes`, `shares(page_id, user_id, role)`, `api_tokens`; `pages.owner_id`, `pages.updated_by`; `assets.owner_id`. Bestehende Daten (v1) werden beim Setup dem ersten Admin zugeordnet. Alte Single-User-Sessions + `KNOWDOCK_PASSWORD`-Logik entfernen (Warnung, falls env gesetzt).
+2. **Auth**: setup, register (Invite), login (+TOTP-Ticket), logout, account, password, TOTP setup/enable/disable mit Backup-Codes, Admin-Endpunkte, Reset-Links. Argon2id-Parameter laut Vertrag, Dummy-Hash bei unbekannter E-Mail, Rate-Limits pro IP und pro E-Mail, CSRF-Regel (`X-Requested-With: knowdock` + Content-Type) für Cookie-Requests, Secret-Key-Datei + Verschlüsselung des TOTP-Secrets (Crate `chacha20poly1305` oder `aes-gcm`; TOTP selbst mit `hmac`+`sha1` implementieren oder `totp-rs`; reine Rust-Crates, musl-tauglich). Liste häufiger Passwörter (z.B. Top 1000) als eingebettete Datei.
+3. **Zugriffskontrolle** zentral als Funktion `effective_role(conn, user_id, page_id) -> Option<Role>` (rekursive CTE über Vorfahren + shares). ALLE Seiten-, Such-, Backlink-, Graph-, Asset-, Export-, Papierkorb-Endpunkte damit absichern (Vertrag: fremde/unberechtigte → 404). `/api/tree` mit `sharedRoots`. Wikilink-Auflösung nur über für den Schreibenden zugängliche Seiten. SSE: Events nur an berechtigte Benutzer (Broadcast mit Filter pro Verbindung), `access`-Event bei Freigabeänderungen an den betroffenen Benutzer.
+4. **Freigaben**: shares-Endpunkte, Regeln für `edit` (siehe Vertrag), Move nicht aus dem geteilten Teilbaum heraus/hinein (für Nicht-Owner).
+5. **API-Tokens** (Bearer, Scope read/write, lastUsed aktualisieren max. 1×/Minute).
+6. **MCP** unter `POST /mcp` laut Vertrag (JSON-RPC 2.0, Streamable-HTTP-kompatibel, zustandslos; Protokollversionen `2025-06-18` und `2025-03-26` akzeptieren, sonst die neueste eigene zurückgeben). Tools mit JSON-Schema. Gute Tool-Beschreibungen, die einem AI-Agent erklären, wie knowdock organisiert ist (Seitenbaum, Markdown, `[[Wikilinks]]`). Integrationstest: initialize → tools/list (read vs write) → create/get/update/search über MCP.
+7. Seed beim Setup: die Willkommensseiten dem neuen Admin zuordnen (bzw. beim ersten Setup erzeugen), Seite „Tastenkürzel“ ergänzen um: Text markieren → Formatierungsleiste; Strg+U unterstreichen.
+
+Sicherheit gründlich: keine Timing-Lecks bei Token-/Hash-Vergleichen (constant time), Session-Fixation verhindern, Limits auf Body-Größen, keine sensiblen Daten in Logs.
+Fertig, wenn `cargo test` und `cargo clippy -- -D warnings` grün sind. Antworte am Ende mit kurzer Zusammenfassung + Abweichungen.
