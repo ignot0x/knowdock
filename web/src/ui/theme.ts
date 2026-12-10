@@ -27,6 +27,10 @@ export interface Theme {
   graphNode: Color;
   graphEdge: Color;
   shadow: Color;      // harter Versatz-Schatten (kein Blur) für Overlays
+  warn: Color;        // Callout „warning“, Offline-Badge
+  ok: Color;          // Callout „tip“, Gespeichert-Badge
+  searchHit: Color;   // Suchtreffer im Editor
+  searchCur: Color;   // aktueller Suchtreffer
 }
 
 export const dark: Theme = {
@@ -52,6 +56,10 @@ export const dark: Theme = {
   graphNode: 0xe8eaedff,
   graphEdge: 0x3a3f46ff,
   shadow: 0x000000ff,
+  warn: 0xffb020ff,
+  ok: 0x3ddc84ff,
+  searchHit: 0xffb02040,
+  searchCur: 0xffb020a0,
 };
 
 export const light: Theme = {
@@ -77,6 +85,10 @@ export const light: Theme = {
   graphNode: 0x111214ff,
   graphEdge: 0xa8a8a0ff,
   shadow: 0x111214ff,
+  warn: 0xb86e00ff,
+  ok: 0x0a8f4aff,
+  searchHit: 0xffb02060,
+  searchCur: 0xffb020c0,
 };
 
 /** Abstände (4px-Raster) */
@@ -119,3 +131,36 @@ export const fonts = {
 
 /** Zeilenhöhen-Faktoren */
 export const leading = { body: 1.6, heading: 1.25, ui: 1.4, code: 1.5 } as const;
+
+// ---------------------------------------------------------------------------
+// Erweiterungen (Agent app)
+// ---------------------------------------------------------------------------
+
+/** Ersetzt den Alpha-Kanal (0..1) */
+export function withAlpha(c: Color, a: number): Color {
+  return ((c & 0xffffff00) | Math.max(0, Math.min(255, Math.round(a * 255)))) >>> 0;
+}
+
+/** Lineare Mischung zweier Farben */
+export function mix(a: Color, b: Color, t: number): Color {
+  const ch = (c: Color, s: number) => (c >>> s) & 255;
+  const m = (s: number) => Math.round(ch(a, s) + (ch(b, s) - ch(a, s)) * t) & 255;
+  return ((m(24) << 24) | (m(16) << 16) | (m(8) << 8) | m(0)) >>> 0;
+}
+
+/** Farbe als CSS-String (für DOM-Teile wie das Login-Formular) */
+export function css(c: Color): string {
+  return `rgba(${(c >>> 24) & 255},${(c >>> 16) & 255},${(c >>> 8) & 255},${((c & 255) / 255).toFixed(3)})`;
+}
+
+export const themes = { dark, light } as const;
+
+/** Zusätzliche Schriften der App */
+export const fontsX = {
+  uiBold: f('sans', 13, 600),
+  uiLarge: f('sans', 15, 500),
+  uiLabelBold: f('mono', 11, 700),
+  codeSmall: f('mono', 12, 400),
+  icon: f('sans', 16, 400),
+  iconLarge: f('sans', 32, 400),
+} as const;

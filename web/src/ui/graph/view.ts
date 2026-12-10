@@ -16,6 +16,9 @@ export type GraphPointer = {
   dy?: number;
   deltaY?: number;
   button?: number;
+  /** Optional: für Mehrfinger-Gesten (Pinch/Pan). Ohne pointerId: Ein-Zeiger-Verhalten wie bisher. */
+  pointerId?: number;
+  pointerType?: string;
 };
 
 interface SimClient {
@@ -54,6 +57,7 @@ const enum Mode {
   None,
   Pan,
   Node,
+  Pinch,
 }
 
 /**
@@ -107,6 +111,14 @@ export class GraphView {
   private dragIdx = -1;
   private dragX = 0;
   private dragY = 0;
+  // Mehrfinger
+  private pointers = new Map<number, { x: number; y: number }>();
+  private pinchDist = 1;
+  private pinchCx = 0;
+  private pinchCy = 0;
+  private pinchScale = 1;
+  private pinchTx = 0;
+  private pinchTy = 0;
   private hud = '';
   private hudN = -1;
   private hudRunning = false;
@@ -500,7 +512,98 @@ export class GraphView {
     return x >= this.rx && y >= this.ry && x < this.rx + this.rw && y < this.ry + this.rh;
   }
 
+  /**
+   * Zeiger-Ereignisse in CSS-px (gleiches Koordinatensystem wie layout()).
+   * Mit pointerId werden mehrere Zeiger verfolgt: zwei Finger = Pinch-Zoom + Pan
+   * (Weltpunkt unter dem Fingermittelpunkt bleibt fix). Hebt einer ab, geht es als Pan weiter.
+   */
   onPointer(e: GraphPointer): boolean {
+    const id = e.pointerId;
+    if (id === undefined || e.type === 'wheel') return this.single(e);
+    const ptrs = this.pointers;
+    switch (e.type) {
+      case 'down': {
+        if (!this.inside(e.x, e.y) || (e.button !== undefined && e.button !== 0)) return false;
+        ptrs.set(id, { x: e.x, y: e.y });
+        if (ptrs.size === 1) return this.single(e);
+        if (ptrs.size === 2) this.startPinch();
+        return true;
+      }
+      case 'move': {
+        const p = ptrs.get(id);
+        if (p === undefined) {
+          // Zeiger ohne Druck: nur Hover (Maus/Stift), nicht während einer Geste
+          return ptrs.size === 0 && e.pointerType !== 'touch' ? this.single(e) : false;
+        }
+        p.x = e.x;
+        p.y = e.y;
+        if (this.mode === Mode.Pinch) {
+          this.updatePinch();
+          return true;
+        }
+        return ptrs.size === 1 ? this.single(e) : true;
+      }
+      case 'up': {
+        if (!ptrs.delete(id)) return false;
+        if (this.mode === Mode.Pinch) {
+          if (ptrs.size >= 2) this.startPinch();
+          else if (ptrs.size === 1) {
+            // mit dem verbleibenden Finger weiter schieben – kein Klick mehr
+            const rest = ptrs.values().next().value!;
+            this.mode = Mode.Pan;
+            this.downX = this.lastX = rest.x;
+            this.downY = this.lastY = rest.y;
+            this.moved = true;
+          } else this.mode = Mode.None;
+          this.host.requestFrame();
+          return true;
+        }
+        if (ptrs.size > 0) return true;
+        const r = this.single(e);
+        if (e.pointerType === 'touch') this.setHover(-1); // kein „klebendes" Hover nach Tap
+        return r;
+      }
+    }
+    return false;
+  }
+
+  private startPinch(): void {
+    if (this.mode === Mode.Node && this.moved && this.dragIdx >= 0) this.client.send({ type: 'release', i: this.dragIdx });
+    this.dragIdx = -1;
+    this.mode = Mode.Pinch;
+    this.moved = true;
+    const it = this.pointers.values();
+    const a = it.next().value!;
+    const b = it.next().value!;
+    this.pinchDist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+    this.pinchCx = (a.x + b.x) / 2 - this.rx;
+    this.pinchCy = (a.y + b.y) / 2 - this.ry;
+    this.pinchScale = this.scale;
+    this.pinchTx = this.tx;
+    this.pinchTy = this.ty;
+    this.userCam = true;
+    this.setHover(-1);
+  }
+
+  private updatePinch(): void {
+    const it = this.pointers.values();
+    const a = it.next().value!;
+    const b = it.next().value!;
+    const d = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+    const cx = (a.x + b.x) / 2 - this.rx;
+    const cy = (a.y + b.y) / 2 - this.ry;
+    const ns = clamp((this.pinchScale * d) / this.pinchDist, MIN_SCALE, MAX_SCALE);
+    // Weltpunkt unter dem Start-Mittelpunkt wandert mit dem aktuellen Mittelpunkt
+    const wx = (this.pinchCx - this.pinchTx) / this.pinchScale;
+    const wy = (this.pinchCy - this.pinchTy) / this.pinchScale;
+    this.scale = ns;
+    this.tx = cx - wx * ns;
+    this.ty = cy - wy * ns;
+    this.host.requestFrame();
+  }
+
+  /** Ein-Zeiger-Logik (Maus bzw. erster Finger). */
+  private single(e: GraphPointer): boolean {
     switch (e.type) {
       case 'wheel': {
         if (!this.inside(e.x, e.y)) return false;

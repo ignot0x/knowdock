@@ -1,0 +1,1834 @@
+/**
+ * Markdown-Editor im Canvas: virtualisierte Blöcke mit gecachtem Layout, Caret/Selektion,
+ * Undo/Redo, Shortcuts, Listen-Logik, Tabellen-Bearbeitung, Slash-Menü, Wikilink-Autocomplete,
+ * Suche (Strg+F), Backlinks und Seitentitel.
+ */
+import type { ImageHandle, Page, Renderer, SearchResult } from '../../contracts';
+import { Doc, cmpPos, cursor, endOf, eqPos, pos, selEmpty, selFrom, selTo, wordStep, charStep, type Pos, type Sel } from '../../core/editor/doc';
+import { History, type Change, type EditKind } from '../../core/editor/history';
+import { listContinuation, outdent, toggleTask, toggleWrap, linePrefixLen } from '../../core/editor/commands';
+import { findBlock, isListType, parseBlocks, reparse, type Block } from '../../core/md/blocks';
+import { splitRow, parseTable, serializeTable, emptyTable, insertRow, deleteRow, insertCol, deleteCol, type Align } from '../../core/md/table';
+import { fuzzyFilter } from '../../core/fuzzy';
+import { invalidate, sched, type Animator } from '../../core/scheduler';
+import type { Store } from '../../core/store';
+import { baseline, fit, icon, iconButton, label, panel, snippet } from '../draw';
+import type { Input, Key, TextTarget } from '../input';
+import { Menu, type MenuItem } from '../menu';
+import { ScrollView } from '../scroll';
+import { TextField } from '../textfield';
+import { fonts, fontsX, layout as L_, type Theme } from '../theme';
+import type { Handler, UI, UIEvent } from '../ui';
+import { K_IMAGE, K_LINE, K_RECT, K_STROKE, K_TEXT, estimateHeight, layoutBlock, type BlockLayout, type Hot, type Item, type LCtx, type TBox } from './layout';
+
+export interface EditorHost {
+  r: Renderer;
+  ui: UI;
+  input: Input;
+  store: Store;
+  theme(): Theme;
+  themeId(): number;
+  mobile(): boolean;
+  image(url: string): ImageHandle;
+  openMenu(m: Menu): void;
+  closeMenu(m?: Menu): void;
+  openPage(id: string): void;
+  openByTitle(title: string): void;
+  toast(msg: string, kind?: 'info' | 'error'): void;
+  uploadImage(file: File): Promise<string | null>;
+  pickImages(): Promise<File[]>;
+}
+
+interface Popup {
+  kind: 'slash' | 'wiki';
+  line: number;
+  /** Spalte des Auslösers ('/' bzw. erstes '[') */
+  col: number;
+  menu: Menu;
+}
+
+interface SlashCmd {
+  id: string;
+  label: string;
+  hint: string;
+  keys: string;
+}
+
+const SLASH: SlashCmd[] = [
+  { id: 'text', label: 'Text', hint: '', keys: 'text absatz paragraph' },
+  { id: 'h1', label: 'Überschrift 1', hint: '#', keys: 'h1 heading titel' },
+  { id: 'h2', label: 'Überschrift 2', hint: '##', keys: 'h2 heading' },
+  { id: 'h3', label: 'Überschrift 3', hint: '###', keys: 'h3 heading' },
+  { id: 'bullet', label: 'Aufzählung', hint: '-', keys: 'liste bullet list' },
+  { id: 'ordered', label: 'Nummerierte Liste', hint: '1.', keys: 'nummer ordered list' },
+  { id: 'task', label: 'Checkliste', hint: '[ ]', keys: 'todo aufgabe checkbox task' },
+  { id: 'table', label: 'Tabelle', hint: '', keys: 'tabelle table grid' },
+  { id: 'quote', label: 'Zitat', hint: '>', keys: 'quote zitat' },
+  { id: 'callout', label: 'Callout', hint: '[!note]', keys: 'callout hinweis note' },
+  { id: 'code', label: 'Codeblock', hint: '```', keys: 'code' },
+  { id: 'hr', label: 'Trennlinie', hint: '---', keys: 'hr trenner divider linie' },
+  { id: 'image', label: 'Bild', hint: '', keys: 'bild image upload foto' },
+  { id: 'link', label: 'Seitenlink', hint: '[[', keys: 'link wikilink seite' },
+];
+
+const BLINK = 530;
+
+export class EditorView implements TextTarget, Handler, Animator {
+  pageId: string | null = null;
+  doc = new Doc('');
+  blocks: Block[] = [];
+  sel: Sel = cursor(pos(0, 0));
+  history = new History();
+  scroll = new ScrollView();
+  title: TextField;
+  backlinks: SearchResult[] = [];
+  private backlinksFor = '';
+  /** Editor hat den Text-Fokus */
+  hasFocus = false;
+  readOnly = false;
+
+  private tops = new Float64Array(1);
+  private topsValid = false;
+  private goalX = -1;
+  private selKey = 0;
+  private blinkOn = true;
+  private blinkTimer = 0;
+  private composing: string | null = null;
+  private tx: Change[] | null = null;
+  private txSel: Sel | null = null;
+  private txKind: EditKind = 'other';
+  private popup: Popup | null = null;
+  private revealPending = false;
+  private revealAnimate = false;
+  private lastTableBlock: Block | null = null;
+  private hoverTable = -1;
+  private drag: 'none' | 'select' = 'none';
+  private dragWord: [Pos, Pos] | null = null;
+  private dragLineMode = false;
+  private autoDy = 0;
+  private pendingHot: Hot | null = null;
+  private pendingHotLine = -1;
+  private ctx: LCtx;
+  private themeIdSeen = -1;
+  private dateCache = { t: -1, s: '' };
+  layoutMs = 0;
+  visibleBlocks = 0;
+
+  // Geometrie
+  vx = 0;
+  vy = 0;
+  vw = 0;
+  vh = 0;
+  private cx = 0; // Inhalt links (Bildschirm)
+  W = 0;
+  private titleY = 0;
+  private blocksY = 0;
+  private backY = 0;
+
+  // Suche
+  searchOpen = false;
+  searchField: TextField;
+  private matches: number[] = []; // [line, col]*
+  private matchLen = 0;
+  private matchVersion = -1;
+  private matchQuery = '';
+  private matchCur = -1;
+
+  constructor(private host: EditorHost) {
+    const r = host.r;
+    this.ctx = { r, th: host.theme(), themeId: host.themeId(), lines: this.doc.lines, image: (u) => host.image(u) };
+    this.title = new TextField(r, host.input, {
+      font: fonts.title,
+      placeholder: 'Ohne Titel',
+      wrap: true,
+      lineHeight: Math.round(fonts.title.size * 1.2),
+      maxLength: 300,
+      onChange: (v) => { if (this.pageId) host.store.edit(this.pageId, { title: v }); },
+      onSubmit: () => { this.setSel(cursor(pos(0, 0))); this.focus(); },
+      onKey: (k) => {
+        if (k.key === 'ArrowDown' || (k.key === 'Tab' && !k.shift)) { this.setSel(cursor(pos(0, 0))); this.focus(); return true; }
+        return false;
+      },
+    });
+    this.searchField = new TextField(r, host.input, {
+      font: fonts.ui,
+      placeholder: 'In Seite suchen',
+      onChange: () => { this.matchVersion = -1; this.matchCur = -1; this.computeMatches(); this.gotoMatch(0, true); },
+      onSubmit: (_v, k) => this.gotoMatch(k.shift ? -1 : 1, false),
+      onCancel: () => this.closeSearch(),
+    });
+    this.scroll.onScroll = () => { if (this.popup) this.closePopup(); };
+  }
+
+  // ================================================================ Laden
+
+  load(page: Page, remote: boolean): void {
+    const same = page.id === this.pageId;
+    const keepSel = same && remote ? this.sel : null;
+    const keepScroll = same ? this.scroll.y : 0;
+    this.pageId = page.id;
+    this.doc = new Doc(page.content);
+    this.ctx.lines = this.doc.lines;
+    this.blocks = parseBlocks(this.doc.lines);
+    this.topsValid = false;
+    this.history.clear();
+    this.closePopup();
+    this.lastTableBlock = null;
+    if (keepSel) {
+      this.sel = { anchor: this.doc.clamp(keepSel.anchor), head: this.doc.clamp(keepSel.head) };
+    } else {
+      this.sel = cursor(pos(0, 0));
+    }
+    this.selKey++;
+    this.matchVersion = -1;
+    if (!same || !this.title.focused) this.title.set(page.title);
+    if (!same) {
+      this.scroll.stop();
+      this.scroll.y = 0;
+      this.backlinks = [];
+      this.backlinksFor = '';
+      this.loadBacklinks();
+    } else this.scroll.y = keepScroll;
+    invalidate();
+  }
+
+  clear(): void {
+    this.pageId = null;
+    this.doc = new Doc('');
+    this.ctx.lines = this.doc.lines;
+    this.blocks = parseBlocks(this.doc.lines);
+    this.topsValid = false;
+    this.title.set('');
+    this.backlinks = [];
+  }
+
+  loadBacklinks(): void {
+    const id = this.pageId;
+    if (!id) return;
+    this.backlinksFor = id;
+    this.host.store.api.backlinks(id).then((b) => {
+      if (this.backlinksFor === id) { this.backlinks = b; this.topsValid = false; invalidate(); }
+    }).catch(() => undefined);
+  }
+
+  // ================================================================ Fokus / Caret-Blinken
+
+  focus(openKeyboard = true): void {
+    this.hasFocus = true;
+    this.host.input.focus(this, openKeyboard);
+    this.kick();
+  }
+
+  blur(): void {
+    if (!this.hasFocus) return;
+    this.hasFocus = false;
+    clearInterval(this.blinkTimer);
+    this.closePopup();
+    this.realignLeftTable(null);
+    this.lastTableBlock = null;
+    invalidate();
+  }
+
+  private kick(): void {
+    this.blinkOn = true;
+    clearInterval(this.blinkTimer);
+    this.blinkTimer = window.setInterval(() => {
+      if (!this.hasFocus) { clearInterval(this.blinkTimer); return; }
+      this.blinkOn = !this.blinkOn;
+      invalidate();
+    }, BLINK);
+    invalidate();
+  }
+
+  // ================================================================ Bearbeiten
+
+  private beginTx(kind: EditKind): boolean {
+    if (this.tx) return false;
+    this.tx = [];
+    this.txSel = { anchor: { ...this.sel.anchor }, head: { ...this.sel.head } };
+    this.txKind = kind;
+    return true;
+  }
+
+  private endTx(): void {
+    const ch = this.tx!;
+    this.tx = null;
+    if (ch.length) {
+      this.history.record(ch, this.txSel!, this.sel, this.txKind, performance.now());
+      this.changed();
+    }
+  }
+
+  /** Führt fn als eine Undo-Einheit aus. */
+  transact(kind: EditKind, fn: () => void): void {
+    const outer = this.beginTx(kind);
+    try { fn(); } finally { if (outer) this.endTx(); }
+  }
+
+  /** Ersetzt [from, to) durch text, gibt Endposition zurück. Nur innerhalb von transact()! */
+  private rep(from: Pos, to: Pos, text: string): Pos {
+    if (this.readOnly) return from;
+    const info = this.doc.replace(from, to, text);
+    this.tx?.push({ from: { ...from }, removed: info.removed, inserted: text });
+    this.afterReplace(info.from.line, info.oldTo.line, info.newTo.line);
+    return info.newTo;
+  }
+
+  private afterReplace(a: number, oldEnd: number, newEnd: number): void {
+    const res = reparse(this.blocks, this.doc.lines, a, oldEnd, newEnd);
+    for (let k = res.from; k < res.from + res.added; k++) {
+      const b = this.blocks[k];
+      // Layout neu, falls Inhalt betroffen
+      if (b.start <= newEnd && b.start + b.count > a) b.lay = null;
+      if (b.height < 0) b.height = estimateHeight(b, this.doc.lines, this.W || 600);
+    }
+    this.topsValid = false;
+  }
+
+  private changed(): void {
+    if (this.pageId) {
+      const d = this.doc;
+      this.host.store.edit(this.pageId, { contentFn: () => d.text() });
+    }
+    this.selKey++;
+    this.revealPending = true;
+    this.kick();
+    this.updatePopup();
+    invalidate();
+  }
+
+  setSel(s: Sel, keepGoal = false): void {
+    this.sel = { anchor: this.doc.clamp(s.anchor), head: this.doc.clamp(s.head) };
+    if (!keepGoal) this.goalX = -1;
+    this.selKey++;
+    this.revealPending = true;
+    this.history.breakGroup();
+    this.kick();
+    this.updatePopup();
+    if (!this.tx) this.realignLeftTable(this.sel.head);
+  }
+
+  private insertText(text: string, kind: EditKind = 'type'): void {
+    const from = selFrom(this.sel);
+    const to = selTo(this.sel);
+    this.transact(kind, () => {
+      const end = this.rep(from, to, text);
+      this.sel = cursor(end);
+    });
+  }
+
+  onText(text: string): void {
+    if (this.readOnly) return;
+    if (text.includes('\n')) {
+      // Zeilenumbrüche aus IME/Android: einzeln über Enter-Logik
+      const parts = text.split('\n');
+      this.transact('other', () => {
+        parts.forEach((p, i) => {
+          if (i > 0) this.enter(false);
+          if (p) this.typeChars(p);
+        });
+      });
+      return;
+    }
+    this.typeChars(text);
+  }
+
+  private typeChars(text: string): void {
+    const cell = this.cellAt(this.sel.head);
+    if (cell) text = text.replace(/\|/g, '\\|');
+    // Auto-Paare für Markdown-Zeichen bei Selektion
+    if (!selEmpty(this.sel) && (text === '*' || text === '_' || text === '`' || text === '~' || text === '=')) {
+      const a = selFrom(this.sel), b = selTo(this.sel);
+      if (a.line === b.line) {
+        const m = text === '~' ? '~~' : text;
+        this.transact('other', () => {
+          this.rep(b, b, m);
+          this.rep(a, a, m);
+          this.sel = { anchor: pos(a.line, a.col + m.length), head: pos(b.line, b.col + m.length) };
+        });
+        return;
+      }
+    }
+    this.insertText(text, text === ' ' ? 'type' : 'type');
+    // Trigger
+    const h = this.sel.head;
+    const line = this.doc.lines[h.line];
+    if (text === '/' && !cell) {
+      const before = line.slice(0, h.col - 1);
+      const pre = linePrefixLen(line);
+      if (before.length === pre || /\s$/.test(before)) this.openPopup('slash', h.line, h.col - 1);
+    } else if (text === '[' && line.slice(h.col - 2, h.col) === '[[') {
+      // ]] automatisch ergänzen
+      if (line.slice(h.col, h.col + 2) !== ']]') {
+        this.transact('other', () => { this.rep(h, h, ']]'); this.sel = cursor(h); });
+      }
+      this.openPopup('wiki', h.line, h.col - 2);
+    }
+  }
+
+  // ================================================================ Tastatur
+
+  onKey(k: Key): boolean {
+    if (this.popup && this.popup.menu.onKey(k)) return true;
+    const mod = k.mod;
+    const key = k.key;
+    if (mod && !k.alt) {
+      switch (key.toLowerCase()) {
+        case 'z': if (k.shift) this.redo(); else this.undo(); return true;
+        case 'y': this.redo(); return true;
+        case 'a': this.selectAll(); return true;
+        case 'b': this.wrapSel('**'); return true;
+        case 'i': this.wrapSel('*'); return true;
+        case 'e': this.wrapSel('`'); return true;
+        case 'k': if (!selEmpty(this.sel)) { this.makeLink(); return true; } return false;
+        case 'd': if (k.shift) { this.wrapSel('~~'); return true; } return false;
+        case 'f': this.openSearch(); return true;
+        case 's': this.host.store.flush(); return true;
+        case 'enter': this.toggleTaskAtCaret(); return true;
+      }
+      if (key === 'Enter') { this.toggleTaskAtCaret(); return true; }
+    }
+    switch (key) {
+      case 'ArrowLeft': this.moveH(-1, k.shift, mod); return true;
+      case 'ArrowRight': this.moveH(1, k.shift, mod); return true;
+      case 'ArrowUp': if (k.alt) { this.moveLines(-1); return true; } this.moveV(-1, k.shift); return true;
+      case 'ArrowDown': if (k.alt) { this.moveLines(1); return true; } this.moveV(1, k.shift); return true;
+      case 'Home': this.home(k.shift, mod); return true;
+      case 'End': this.end(k.shift, mod); return true;
+      case 'PageUp': this.moveV(-1, k.shift, this.vh - 60); return true;
+      case 'PageDown': this.moveV(1, k.shift, this.vh - 60); return true;
+      case 'Backspace': this.backspace(mod); return true;
+      case 'Delete': this.del(mod); return true;
+      case 'Enter': this.enter(k.shift); return true;
+      case 'Tab': this.tab(k.shift); return true;
+      case 'Escape':
+        if (this.searchOpen) { this.closeSearch(); return true; }
+        if (!selEmpty(this.sel)) { this.setSel(cursor(this.sel.head)); return true; }
+        return false;
+    }
+    return false;
+  }
+
+  private moveTo(p: Pos, extend: boolean, keepGoal = false): void {
+    this.setSel(extend ? { anchor: this.sel.anchor, head: p } : cursor(p), keepGoal);
+  }
+
+  private minCol(line: number): number {
+    // Listen-Präfix ist nicht editierbar per Caret
+    const b = this.blocks[findBlock(this.blocks, line)];
+    if (b && isListType(b.type) && b.start === line) return b.prefix;
+    return 0;
+  }
+
+  moveH(dir: 1 | -1, extend: boolean, word: boolean): void {
+    if (!extend && !selEmpty(this.sel)) {
+      this.moveTo(dir < 0 ? selFrom(this.sel) : selTo(this.sel), false);
+      return;
+    }
+    const h = this.sel.head;
+    const s = this.doc.lines[h.line];
+    let c = word ? wordStep(s, h.col, dir) : charStep(s, h.col, dir);
+    let p: Pos;
+    if (c < this.minCol(h.line) && dir < 0) {
+      if (h.line === 0) p = pos(0, this.minCol(0));
+      else p = pos(h.line - 1, this.doc.lines[h.line - 1].length);
+    } else if (c > s.length) {
+      if (h.line >= this.doc.lineCount - 1) p = h;
+      else p = pos(h.line + 1, this.minCol(h.line + 1));
+    } else p = pos(h.line, c);
+    // in Tabellen über Pipes springen
+    p = this.snapTable(p, dir);
+    this.moveTo(p, extend);
+  }
+
+  private snapTable(p: Pos, dir: number): Pos {
+    const bi = findBlock(this.blocks, p.line);
+    const b = this.blocks[bi];
+    if (!b || b.type !== 'table') return p;
+    const rel = p.line - b.start;
+    if (rel === 1) {
+      // Trennzeile überspringen
+      const l = dir < 0 ? b.start : b.start + 2;
+      const cells = splitRow(this.doc.lines[l] ?? '');
+      if (!cells.length) return p;
+      return dir < 0 ? pos(l, cells[cells.length - 1].end) : pos(l, cells[0].start);
+    }
+    const cells = splitRow(this.doc.lines[p.line]);
+    for (const c of cells) if (p.col >= c.start && p.col <= c.end) return p;
+    // zwischen Zellen → nächste Zelle in Richtung
+    if (dir > 0) {
+      for (const c of cells) if (c.start >= p.col) return pos(p.line, c.start);
+      return p.line + 1 < b.start + b.count ? this.snapTable(pos(p.line + 1, 0), 1) : pos(Math.min(this.doc.lineCount - 1, b.start + b.count), 0);
+    }
+    for (let i = cells.length - 1; i >= 0; i--) if (cells[i].end <= p.col) return pos(p.line, cells[i].end);
+    return p.line - 1 >= b.start ? this.snapTable(pos(p.line - 1, this.doc.lines[p.line - 1].length), -1) : b.start > 0 ? pos(b.start - 1, this.doc.lines[b.start - 1].length) : p;
+  }
+
+  moveV(dir: 1 | -1, extend: boolean, dist = 0): void {
+    const c = this.caretCoords(this.sel.head);
+    if (!c) return;
+    if (this.goalX < 0) this.goalX = c.x;
+    let y = dir < 0 ? c.y - 2 - dist : c.y + c.h + 2 + dist;
+    let p: Pos;
+    if (y < 0) p = pos(0, this.minCol(0));
+    else if (y >= this.tops[this.blocks.length]) p = this.doc.end();
+    else {
+      // Trennzeile/Abstände überspringen: Treffer muss eine andere visuelle Zeile sein
+      p = this.posAt(this.goalX, y);
+      let guard = 0;
+      while (eqPos(p, this.sel.head) && guard++ < 20) {
+        y += dir * 8;
+        if (y < 0 || y >= this.tops[this.blocks.length]) break;
+        p = this.posAt(this.goalX, y);
+      }
+    }
+    this.moveTo(p, extend, true);
+  }
+
+  private home(extend: boolean, doc: boolean): void {
+    if (doc) { this.moveTo(pos(0, this.minCol(0)), extend); return; }
+    const h = this.sel.head;
+    const cell = this.cellAt(h);
+    if (cell) { this.moveTo(pos(h.line, cell.cells[cell.c].start), extend); return; }
+    // visuelle Zeile zuerst
+    const vr = this.visualRowBounds(h);
+    let target = vr ? vr[0] : 0;
+    const min = Math.max(this.minCol(h.line), linePrefixLen(this.doc.lines[h.line]));
+    if (target === h.col || target < min) target = h.col === min ? 0 : min;
+    target = Math.max(this.minCol(h.line), target);
+    this.moveTo(pos(h.line, target), extend);
+  }
+
+  private end(extend: boolean, doc: boolean): void {
+    if (doc) { this.moveTo(this.doc.end(), extend); return; }
+    const h = this.sel.head;
+    const cell = this.cellAt(h);
+    if (cell) { this.moveTo(pos(h.line, cell.cells[cell.c].end), extend); return; }
+    const vr = this.visualRowBounds(h);
+    let target = vr ? vr[1] : this.doc.lines[h.line].length;
+    if (target === h.col) target = this.doc.lines[h.line].length;
+    this.moveTo(pos(h.line, target), extend);
+  }
+
+  private visualRowBounds(p: Pos): [number, number] | null {
+    const f = this.findBoxRow(p);
+    if (!f) return null;
+    const { box, row } = f;
+    let endD = row.dEnd;
+    if (row !== box.rows[box.rows.length - 1]) {
+      // vor Leerzeichen am Umbruch
+      endD = Math.max(row.dStart, row.dEnd - 1);
+    }
+    return [box.d2s[row.dStart], box.d2s[endD]];
+  }
+
+  selectAll(): void {
+    this.setSel({ anchor: pos(0, 0), head: this.doc.end() });
+  }
+
+  undo(): void {
+    const e = this.history.popUndo();
+    if (!e) return;
+    for (let i = e.changes.length - 1; i >= 0; i--) {
+      const c = e.changes[i];
+      const info = this.doc.replace(c.from, endOf(c.from, c.inserted), c.removed);
+      this.afterReplace(info.from.line, info.oldTo.line, info.newTo.line);
+    }
+    this.sel = { anchor: this.doc.clamp(e.selBefore.anchor), head: this.doc.clamp(e.selBefore.head) };
+    this.changed();
+  }
+
+  redo(): void {
+    const e = this.history.popRedo();
+    if (!e) return;
+    for (const c of e.changes) {
+      const info = this.doc.replace(c.from, endOf(c.from, c.removed), c.inserted);
+      this.afterReplace(info.from.line, info.oldTo.line, info.newTo.line);
+    }
+    this.sel = { anchor: this.doc.clamp(e.selAfter.anchor), head: this.doc.clamp(e.selAfter.head) };
+    this.changed();
+  }
+
+  private backspace(word: boolean): void {
+    if (!selEmpty(this.sel)) { this.insertText('', 'del'); return; }
+    const h = this.sel.head;
+    const line = this.doc.lines[h.line];
+    const bi = findBlock(this.blocks, h.line);
+    const b = this.blocks[bi];
+    // Tabelle: nicht über Zellgrenzen löschen
+    const cell = this.cellAt(h);
+    if (cell) {
+      if (h.col <= cell.cells[cell.c].start) {
+        if (cell.c > 0 || cell.row > 0) this.tableMove(-1);
+        return;
+      }
+    }
+    // Listen-/Zitat-/Überschrift-Präfix am Inhaltsanfang entfernen bzw. ausrücken
+    if (b && b.start === h.line && h.col > 0 && h.col === b.prefix && (isListType(b.type) || b.type === 'heading' || b.type === 'quote' || b.type === 'callout')) {
+      this.transact('other', () => {
+        if (isListType(b.type) && b.indent > 0) {
+          const nl = outdent(line);
+          const d = line.length - nl.length;
+          this.rep(pos(h.line, 0), pos(h.line, d), '');
+          this.sel = cursor(pos(h.line, h.col - d));
+        } else {
+          this.rep(pos(h.line, 0), pos(h.line, b.prefix), '');
+          this.sel = cursor(pos(h.line, 0));
+        }
+      });
+      return;
+    }
+    let from: Pos;
+    if (h.col === 0) {
+      if (h.line === 0) return;
+      from = pos(h.line - 1, this.doc.lines[h.line - 1].length);
+    } else {
+      const c = word ? wordStep(line, h.col, -1) : charStep(line, h.col, -1);
+      from = pos(h.line, Math.max(0, c));
+    }
+    this.transact('del', () => { this.rep(from, h, ''); this.sel = cursor(from); });
+  }
+
+  private del(word: boolean): void {
+    if (!selEmpty(this.sel)) { this.insertText('', 'del'); return; }
+    const h = this.sel.head;
+    const line = this.doc.lines[h.line];
+    const cell = this.cellAt(h);
+    if (cell && h.col >= cell.cells[cell.c].end) return;
+    let to: Pos;
+    if (h.col >= line.length) {
+      if (h.line >= this.doc.lineCount - 1) return;
+      to = pos(h.line + 1, 0);
+    } else {
+      const c = word ? wordStep(line, h.col, 1) : charStep(line, h.col, 1);
+      to = pos(h.line, Math.min(line.length, c));
+    }
+    this.transact('del', () => { this.rep(h, to, ''); this.sel = cursor(h); });
+  }
+
+  private enter(shift: boolean): void {
+    const cell = this.cellAt(this.sel.head);
+    if (cell) { this.tableEnter(cell, shift); return; }
+    const h0 = selFrom(this.sel);
+    const bi = findBlock(this.blocks, h0.line);
+    const b = this.blocks[bi];
+    this.transact('other', () => {
+      if (!selEmpty(this.sel)) {
+        const e = this.rep(selFrom(this.sel), selTo(this.sel), '');
+        this.sel = cursor(e);
+      }
+      const h = this.sel.head;
+      const line = this.doc.lines[h.line];
+      if (b && b.type === 'code') {
+        const ind = /^[ \t]*/.exec(line)![0];
+        const e = this.rep(h, h, '\n' + (h.line === b.start ? '' : ind));
+        this.sel = cursor(e);
+        return;
+      }
+      if (!shift) {
+        const c = listContinuation(line, h.col);
+        if (c && c.kind === 'exit') {
+          this.rep(pos(h.line, 0), pos(h.line, line.length), c.replaceWith);
+          this.sel = cursor(pos(h.line, c.replaceWith.length));
+          return;
+        }
+        if (c && c.kind === 'continue') {
+          const e = this.rep(h, h, '\n' + c.prefix);
+          this.sel = cursor(e);
+          return;
+        }
+      }
+      const e = this.rep(h, h, '\n');
+      this.sel = cursor(e);
+    });
+  }
+
+  private tab(shift: boolean): void {
+    const cell = this.cellAt(this.sel.head);
+    if (cell) { this.tableMove(shift ? -1 : 1); return; }
+    const a = selFrom(this.sel);
+    const z = selTo(this.sel);
+    const bi = findBlock(this.blocks, a.line);
+    const b = this.blocks[bi];
+    if (b && b.type === 'code' && selEmpty(this.sel) && !shift) { this.insertText('\t', 'type'); return; }
+    let anyList = false;
+    for (let l = a.line; l <= z.line; l++) {
+      const bb = this.blocks[findBlock(this.blocks, l)];
+      if (bb && isListType(bb.type)) anyList = true;
+    }
+    if (!anyList && selEmpty(this.sel) && !shift) { this.insertText('\t', 'type'); return; }
+    this.indentLines(shift ? -1 : 1);
+  }
+
+  indentLines(dir: 1 | -1): void {
+    const a = selFrom(this.sel);
+    const z = selTo(this.sel);
+    const anchor = { ...this.sel.anchor };
+    const head = { ...this.sel.head };
+    this.transact('other', () => {
+      for (let l = a.line; l <= z.line; l++) {
+        const line = this.doc.lines[l];
+        let d = 0;
+        if (dir > 0) { this.rep(pos(l, 0), pos(l, 0), '\t'); d = 1; }
+        else {
+          const nl = outdent(line);
+          d = nl.length - line.length;
+          if (d) this.rep(pos(l, 0), pos(l, -d), '');
+        }
+        if (anchor.line === l) anchor.col = Math.max(0, anchor.col + d);
+        if (head.line === l) head.col = Math.max(0, head.col + d);
+      }
+      this.sel = { anchor, head };
+    });
+  }
+
+  private moveLines(dir: 1 | -1): void {
+    const a = selFrom(this.sel).line;
+    const z = selTo(this.sel).line;
+    if ((dir < 0 && a === 0) || (dir > 0 && z >= this.doc.lineCount - 1)) return;
+    this.transact('other', () => {
+      const block = this.doc.lines.slice(a, z + 1).join('\n');
+      if (dir < 0) {
+        const prev = this.doc.lines[a - 1];
+        this.rep(pos(a - 1, 0), pos(z, this.doc.lines[z].length), block + '\n' + prev);
+      } else {
+        const next = this.doc.lines[z + 1];
+        this.rep(pos(a, 0), pos(z + 1, next.length), next + '\n' + block);
+      }
+      const s = this.sel;
+      this.sel = { anchor: pos(s.anchor.line + dir, s.anchor.col), head: pos(s.head.line + dir, s.head.col) };
+    });
+  }
+
+  wrapSel(mark: string): void {
+    const a = selFrom(this.sel);
+    const z = selTo(this.sel);
+    if (a.line !== z.line) return;
+    const line = this.doc.lines[a.line];
+    let s = a.col, e = z.col;
+    if (s === e) {
+      // Wort unter Caret oder leeres Paar
+      const [ws, we] = this.doc.wordAt(a);
+      if (we > ws && /[\p{L}\p{N}]/u.test(line.slice(ws, we))) { s = ws; e = we; }
+    }
+    const res = toggleWrap(line, s, e, mark);
+    this.transact('other', () => {
+      this.rep(pos(a.line, 0), pos(a.line, line.length), res.line);
+      if (s === e) this.sel = cursor(pos(a.line, res.a));
+      else this.sel = { anchor: pos(a.line, res.a), head: pos(a.line, res.b) };
+    });
+  }
+
+  private makeLink(): void {
+    const a = selFrom(this.sel);
+    const z = selTo(this.sel);
+    if (a.line !== z.line) return;
+    const text = this.doc.getRange(a, z);
+    const isUrl = /^https?:\/\//.test(text);
+    this.transact('other', () => {
+      const ins = isUrl ? `[](${text})` : `[${text}](url)`;
+      this.rep(a, z, ins);
+      if (isUrl) this.sel = cursor(pos(a.line, a.col + 1));
+      else this.sel = { anchor: pos(a.line, a.col + text.length + 3), head: pos(a.line, a.col + text.length + 6) };
+    });
+  }
+
+  toggleTaskAtCaret(line = this.sel.head.line): void {
+    const l = this.doc.lines[line];
+    const res = toggleTask(l);
+    this.transact('other', () => {
+      this.rep(pos(line, 0), pos(line, l.length), res.line);
+      if (line === this.sel.head.line) {
+        const h = this.sel.head;
+        this.sel = cursor(pos(line, Math.max(0, h.col + res.delta)));
+      }
+    });
+  }
+
+  /** Zeilen-Präfix setzen (Toolbar/Slash): 'bullet' | 'ordered' | 'task' | 'quote' | 'h1'.. | 'text' */
+  setLineKind(kind: string, line = this.sel.head.line): void {
+    const l = this.doc.lines[line];
+    const pl = linePrefixLen(l);
+    const ws = /^[ \t]*/.exec(l)![0];
+    const isList = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/.test(l);
+    const indent = isList ? ws : '';
+    let p = '';
+    switch (kind) {
+      case 'h1': p = '# '; break;
+      case 'h2': p = '## '; break;
+      case 'h3': p = '### '; break;
+      case 'bullet': p = indent + '- '; break;
+      case 'ordered': p = indent + '1. '; break;
+      case 'task': p = indent + '- [ ] '; break;
+      case 'quote': p = '> '; break;
+      case 'text': p = ''; break;
+    }
+    const cur = l.slice(0, pl);
+    if (cur === p && kind !== 'text') p = indent; // erneut = entfernen
+    this.transact('other', () => {
+      this.rep(pos(line, 0), pos(line, pl), p);
+      const h = this.sel.head;
+      if (h.line === line) this.sel = cursor(pos(line, Math.max(p.length, h.col - pl + p.length)));
+    });
+  }
+
+  /** Mehrzeiligen Block einfügen (ersetzt leere Zeile oder kommt danach). Caret relativ zum Einfügeanfang. */
+  insertBlock(lines: string[], caretLine: number, caretCol: number): void {
+    const h = this.sel.head;
+    const cur = this.doc.lines[h.line];
+    this.transact('other', () => {
+      let startLine: number;
+      if (cur.slice(linePrefixLen(cur)).trim() === '') {
+        this.rep(pos(h.line, 0), pos(h.line, cur.length), lines.join('\n'));
+        startLine = h.line;
+      } else {
+        this.rep(pos(h.line, cur.length), pos(h.line, cur.length), '\n' + lines.join('\n'));
+        startLine = h.line + 1;
+      }
+      // Leerzeile nach dem Block, falls am Dokumentende
+      const after = startLine + lines.length;
+      if (after >= this.doc.lineCount) this.rep(pos(after - 1, this.doc.lines[after - 1].length), pos(after - 1, this.doc.lines[after - 1].length), '\n');
+      this.sel = cursor(pos(startLine + caretLine, caretCol));
+    });
+  }
+
+  insertTable(): void {
+    const t = serializeTable(emptyTable(3, 2));
+    const cells = splitRow(t[0]);
+    this.insertBlock(t, 0, cells[0].end);
+    const h = this.sel.head;
+    this.setSel({ anchor: pos(h.line, cells[0].start), head: pos(h.line, cells[0].end) });
+  }
+
+  async insertImages(files: File[], at?: Pos): Promise<void> {
+    if (!files.length) return;
+    if (at) this.setSel(cursor(at));
+    for (const f of files) {
+      if (!f.type.startsWith('image/')) continue;
+      this.host.toast('Bild wird hochgeladen …');
+      const url = await this.host.uploadImage(f);
+      if (!url) continue;
+      const alt = f.name.replace(/\.[^.]+$/, '').replace(/[[\]]/g, '') || 'Bild';
+      this.insertBlock([`![${alt}](${url})`], 0, 0);
+      const h = this.sel.head;
+      this.setSel(cursor(pos(h.line, this.doc.lines[h.line].length)));
+    }
+  }
+
+  // ================================================================ Tabellen
+
+  /** Zelle unter dem Caret */
+  cellAt(p: Pos): { bi: number; b: Block; row: number; c: number; cells: ReturnType<typeof splitRow> } | null {
+    if (!this.blocks.length) return null;
+    const bi = findBlock(this.blocks, p.line);
+    const b = this.blocks[bi];
+    if (!b || b.type !== 'table') return null;
+    const rel = p.line - b.start;
+    if (rel === 1 || rel < 0 || rel >= b.count) return null;
+    const cells = splitRow(this.doc.lines[p.line]);
+    for (let c = 0; c < cells.length; c++) {
+      if (p.col >= cells[c].from && p.col <= cells[c].to) return { bi, b, row: rel === 0 ? 0 : rel - 1, c, cells };
+    }
+    return null;
+  }
+
+  private cellPos(b: Block, row: number, c: number, offset = Infinity): Pos {
+    const line = b.start + (row === 0 ? 0 : row + 1);
+    const cells = splitRow(this.doc.lines[line]);
+    const cell = cells[Math.min(c, cells.length - 1)];
+    if (!cell) return pos(line, 0);
+    return pos(line, cell.start + Math.min(offset, cell.end - cell.start));
+  }
+
+  /** Tabelle als ausgerichtete GFM-Tabelle neu schreiben; Caret bleibt in (row, c, offset). */
+  private rewriteTable(b: Block, mutate: ((t: ReturnType<typeof parseTable>) => void) | null, caret: { row: number; c: number; off: number } | null): void {
+    const lines = this.doc.lines.slice(b.start, b.start + b.count);
+    const t = parseTable(lines);
+    mutate?.(t);
+    const out = serializeTable(t);
+    const start = b.start;
+    if (out.join('\n') !== lines.join('\n')) {
+      this.transact('other', () => {
+        const last = start + b.count - 1;
+        this.rep(pos(start, 0), pos(last, this.doc.lines[last].length), out.join('\n'));
+      });
+    }
+    if (caret) {
+      const nb = this.blocks[findBlock(this.blocks, start)];
+      const rows = nb.count - 1;
+      const row = Math.max(0, Math.min(rows - 1, caret.row));
+      const p = this.cellPos(nb, row, Math.max(0, Math.min(t.header.length - 1, caret.c)), caret.off);
+      this.sel = cursor(p);
+      this.selKey++;
+      this.revealPending = true;
+      this.lastTableBlock = nb;
+    }
+  }
+
+  private realignLeftTable(head: Pos | null): void {
+    const tb = this.lastTableBlock;
+    if (!head) { this.lastTableBlock = null; }
+    if (tb && this.blocks.includes(tb) && tb.type === 'table') {
+      const inside = head && head.line >= tb.start && head.line < tb.start + tb.count;
+      if (!inside) {
+        const lines = this.doc.lines.slice(tb.start, tb.start + tb.count);
+        const out = serializeTable(parseTable(lines));
+        if (out.join('\n') !== lines.join('\n')) {
+          const sel = this.sel;
+          this.transact('other', () => {
+            const last = tb.start + tb.count - 1;
+            this.rep(pos(tb.start, 0), pos(last, this.doc.lines[last].length), out.join('\n'));
+            this.sel = sel;
+          });
+        }
+      }
+    }
+    if (head) {
+      const c = this.cellAt(head);
+      this.lastTableBlock = c ? c.b : null;
+    }
+  }
+
+  private tableMove(dir: 1 | -1): void {
+    const cell = this.cellAt(this.sel.head);
+    if (!cell) return;
+    const cols = splitRow(this.doc.lines[cell.b.start]).length;
+    const rows = cell.b.count - 1;
+    let row = cell.row;
+    let c = cell.c + dir;
+    let addRow = false;
+    if (c >= cols) { c = 0; row++; if (row >= rows) addRow = true; }
+    if (c < 0) { c = cols - 1; row--; if (row < 0) { row = 0; c = 0; } }
+    this.rewriteTable(cell.b, addRow ? (t) => insertRow(t, t.rows.length) : null, { row, c, off: Infinity });
+    // ganze Zelle markieren (wie Tab in Tabellenkalkulationen)
+    const h = this.sel.head;
+    const cc = this.cellAt(h);
+    if (cc) this.setSel({ anchor: pos(h.line, cc.cells[cc.c].start), head: pos(h.line, cc.cells[cc.c].end) });
+  }
+
+  private tableEnter(cell: NonNullable<ReturnType<EditorView['cellAt']>>, shift: boolean): void {
+    const rows = cell.b.count - 1;
+    let row = cell.row + (shift ? -1 : 1);
+    if (row < 0) row = 0;
+    const add = row >= rows;
+    this.rewriteTable(cell.b, add ? (t) => insertRow(t, t.rows.length) : null, { row, c: cell.c, off: Infinity });
+    this.changed();
+  }
+
+  tableOp(op: string, bi: number, row: number, col: number): void {
+    const b = this.blocks[bi];
+    if (!b || b.type !== 'table') return;
+    const dataRow = row - 1; // Kopf = 0
+    let caret = { row, c: col, off: Infinity };
+    this.rewriteTable(b, (t) => {
+      switch (op) {
+        case 'rowAbove': if (dataRow >= 0) insertRow(t, dataRow); else insertRow(t, 0); caret = { row: Math.max(1, row), c: col, off: 0 }; break;
+        case 'rowBelow': insertRow(t, dataRow + 1); caret = { row: row + 1, c: col, off: 0 }; break;
+        case 'rowEnd': insertRow(t, t.rows.length); caret = { row: t.rows.length, c: 0, off: 0 }; break;
+        case 'rowDel': if (dataRow >= 0) deleteRow(t, dataRow); caret = { row: Math.max(0, row - 1), c: col, off: Infinity }; break;
+        case 'colLeft': insertCol(t, col); caret = { row, c: col, off: 0 }; break;
+        case 'colRight': insertCol(t, col + 1); caret = { row, c: col + 1, off: 0 }; break;
+        case 'colEnd': insertCol(t, t.header.length); caret = { row: 0, c: t.header.length - 1, off: 0 }; break;
+        case 'colDel': deleteCol(t, col); caret = { row, c: Math.max(0, col - 1), off: Infinity }; break;
+        case 'alignLeft': case 'alignCenter': case 'alignRight': case 'alignNone':
+          t.align[col] = (op === 'alignLeft' ? 'left' : op === 'alignCenter' ? 'center' : op === 'alignRight' ? 'right' : null) as Align;
+          break;
+      }
+    }, null);
+    const nb = this.blocks[findBlock(this.blocks, b.start)];
+    if (nb.type === 'table') {
+      const rows = nb.count - 1;
+      const p = this.cellPos(nb, Math.max(0, Math.min(rows - 1, caret.row)), caret.c, caret.off);
+      this.setSel(cursor(p));
+      this.lastTableBlock = nb;
+    }
+    this.focus();
+  }
+
+  private tableMenu(bi: number, row: number, col: number, x: number, y: number): void {
+    const it = (label: string, op: string, icon?: MenuItem['icon'], danger = false): MenuItem => ({ label, icon, danger, action: () => this.tableOp(op, bi, row, col) });
+    const items: MenuItem[] = [
+      { label: 'Zeile', header: true },
+      it('Zeile oberhalb einfügen', 'rowAbove', 'up'),
+      it('Zeile unterhalb einfügen', 'rowBelow', 'down'),
+      ...(row > 0 ? [it('Zeile löschen', 'rowDel', 'trash', true)] : []),
+      { label: 'Spalte', header: true },
+      it('Spalte links einfügen', 'colLeft', 'plus'),
+      it('Spalte rechts einfügen', 'colRight', 'plus'),
+      it('Spalte löschen', 'colDel', 'trash', true),
+      { label: 'Ausrichtung', header: true },
+      it('Links', 'alignLeft'),
+      it('Zentriert', 'alignCenter'),
+      it('Rechts', 'alignRight'),
+    ];
+    this.openContext(items, x, y);
+  }
+
+  // ================================================================ Popups (Slash, Wikilink)
+
+  private openPopup(kind: 'slash' | 'wiki', line: number, col: number): void {
+    this.closePopup();
+    const m = new Menu([], 0, 0);
+    m.passthrough = true;
+    m.touch = this.host.mobile();
+    m.title = kind === 'slash' ? 'Blöcke' : 'Seite verlinken';
+    const p: Popup = { kind, line, col, menu: m };
+    m.onClose = () => { if (this.popup === p) this.popup = null; this.host.closeMenu(m); };
+    this.popup = p;
+    this.host.openMenu(m);
+    this.updatePopup();
+  }
+
+  closePopup(): void {
+    const p = this.popup;
+    if (!p) return;
+    this.popup = null;
+    p.menu.onClose = null;
+    this.host.closeMenu(p.menu);
+  }
+
+  private updatePopup(): void {
+    const p = this.popup;
+    if (!p) return;
+    const h = this.sel.head;
+    const line = this.doc.lines[h.line];
+    if (h.line !== p.line || !selEmpty(this.sel)) { this.closePopup(); return; }
+    if (p.kind === 'slash') {
+      if (h.col <= p.col || line[p.col] !== '/') { this.closePopup(); return; }
+      const q = line.slice(p.col + 1, h.col);
+      if (/\s/.test(q) || q.length > 24) { this.closePopup(); return; }
+      const res = fuzzyFilter(q, SLASH, (c) => c.label + ' ' + c.keys, 20);
+      if (!res.length) { this.closePopup(); return; }
+      p.menu.setItems(res.map(({ item, match }) => ({
+        label: item.label, hint: item.hint, matches: match.indices.filter((i) => i < item.label.length),
+        action: () => this.applySlash(item.id, p),
+      })));
+    } else {
+      if (h.col < p.col + 2 || line.slice(p.col, p.col + 2) !== '[[') { this.closePopup(); return; }
+      const q = line.slice(p.col + 2, h.col);
+      if (q.includes(']') || q.includes('|') || q.length > 120) { this.closePopup(); return; }
+      const pages = [...this.host.store.pages.values()].filter((x) => x.id !== this.pageId);
+      const res = fuzzyFilter(q, pages, (x) => x.title || 'Ohne Titel', 8);
+      const items: MenuItem[] = res.map(({ item, match }) => ({
+        label: item.title || 'Ohne Titel', glyph: item.icon ?? undefined, icon: item.icon ? undefined : 'page',
+        matches: match.indices, action: () => this.applyWiki(item.title, p),
+      }));
+      if (q.trim() && !res.some((r) => r.item.title.toLowerCase() === q.trim().toLowerCase())) {
+        items.push({ label: `Neue Seite „${q.trim()}“`, icon: 'plus', action: () => { this.applyWiki(q.trim(), p); void this.host.store.create(null, null, q.trim()); } });
+      }
+      if (!items.length) items.push({ label: 'Keine Seiten', header: true });
+      p.menu.setItems(items);
+    }
+    const c = this.caretCoords(pos(p.line, p.col));
+    if (c) p.menu.moveTo(this.cx + c.x, this.screenY(c.y), c.h + 4);
+  }
+
+  private applyWiki(title: string, p: Popup): void {
+    const h = this.sel.head;
+    const line = this.doc.lines[p.line];
+    let end = h.col;
+    if (line.slice(end, end + 2) === ']]') end += 2;
+    this.transact('other', () => {
+      const e = this.rep(pos(p.line, p.col), pos(p.line, end), `[[${title}]]`);
+      this.sel = cursor(e);
+    });
+  }
+
+  private applySlash(id: string, p: Popup): void {
+    const h = this.sel.head;
+    this.transact('other', () => {
+      this.rep(pos(p.line, p.col), pos(p.line, h.col), '');
+      this.sel = cursor(pos(p.line, p.col));
+    });
+    const line = this.doc.lines[p.line];
+    const empty = line.slice(linePrefixLen(line)).trim() === '';
+    switch (id) {
+      case 'text': case 'h1': case 'h2': case 'h3': case 'bullet': case 'ordered': case 'task': case 'quote':
+        this.setLineKind(id);
+        break;
+      case 'callout':
+        if (empty) this.insertBlock(['> [!note] Hinweis', '> '], 1, 2);
+        else this.setLineKind('quote');
+        break;
+      case 'code':
+        this.insertBlock(['```', '', '```'], 1, 0);
+        break;
+      case 'table':
+        this.insertTable();
+        break;
+      case 'hr':
+        this.insertBlock(['---', ''], 1, 0);
+        break;
+      case 'image':
+        void this.host.pickImages().then((files) => this.insertImages(files));
+        break;
+      case 'link': {
+        const hh = this.sel.head;
+        this.transact('other', () => { this.rep(hh, hh, '[[]]'); this.sel = cursor(pos(hh.line, hh.col + 2)); });
+        this.openPopup('wiki', hh.line, hh.col);
+        break;
+      }
+    }
+    this.focus();
+  }
+
+  // ================================================================ Clipboard
+
+  copyText(): string | null {
+    if (selEmpty(this.sel)) return null;
+    return this.doc.getRange(selFrom(this.sel), selTo(this.sel));
+  }
+
+  cut(): void {
+    if (!selEmpty(this.sel)) this.insertText('', 'other');
+  }
+
+  paste(dt: DataTransfer): void {
+    const files: File[] = [];
+    for (let i = 0; i < dt.files.length; i++) if (dt.files[i].type.startsWith('image/')) files.push(dt.files[i]);
+    if (files.length) { void this.insertImages(files); return; }
+    let t = dt.getData('text/markdown') || dt.getData('text/plain');
+    if (!t) return;
+    t = t.replace(/\r\n?/g, '\n');
+    if (this.cellAt(this.sel.head)) t = t.replace(/\n/g, ' ').replace(/\|/g, '\\|');
+    this.insertText(t, 'other');
+  }
+
+  async pasteFromClipboard(): Promise<void> {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (t) this.insertText(t.replace(/\r\n?/g, '\n'), 'other');
+    } catch {
+      this.host.toast('Einfügen nicht erlaubt – bitte Strg+V nutzen', 'error');
+    }
+  }
+
+  composition(text: string | null): void {
+    this.composing = text;
+    if (text && !selEmpty(this.sel)) this.insertText('', 'other');
+  }
+
+  selectionKey(): number {
+    return this.selKey;
+  }
+
+  caretRect(): { x: number; y: number; h: number } | null {
+    const c = this.caretCoords(this.sel.head);
+    if (!c) return null;
+    return { x: this.cx + c.x, y: this.screenY(c.y), h: c.h };
+  }
+
+  // ================================================================ Suche
+
+  openSearch(): void {
+    this.searchOpen = true;
+    const s = this.copyText();
+    if (s && !s.includes('\n') && s.length < 100) this.searchField.set(s);
+    this.searchField.focus(true);
+    this.matchVersion = -1;
+    this.computeMatches();
+    this.searchField.opts.onChange?.(this.searchField.value);
+  }
+
+  closeSearch(): void {
+    this.searchOpen = false;
+    this.matches.length = 0;
+    this.focus();
+  }
+
+  private computeMatches(): void {
+    const q = this.searchField.value.toLowerCase();
+    if (this.matchVersion === this.doc.version && q === this.matchQuery) return;
+    this.matchVersion = this.doc.version;
+    this.matchQuery = q;
+    this.matches.length = 0;
+    this.matchLen = q.length;
+    if (!q) return;
+    const lines = this.doc.lines;
+    for (let l = 0; l < lines.length; l++) {
+      const s = lines[l].toLowerCase();
+      let i = s.indexOf(q);
+      while (i >= 0) {
+        this.matches.push(l, i);
+        if (this.matches.length > 20000) return;
+        i = s.indexOf(q, i + Math.max(1, q.length));
+      }
+    }
+  }
+
+  private gotoMatch(dir: number, fromCaret: boolean): void {
+    this.computeMatches();
+    const n = this.matches.length / 2;
+    if (!n) { this.matchCur = -1; return; }
+    if (fromCaret || this.matchCur < 0) {
+      const h = selFrom(this.sel);
+      let k = 0;
+      while (k < n && cmpPos(pos(this.matches[k * 2], this.matches[k * 2 + 1]), h) < 0) k++;
+      this.matchCur = k % n;
+    } else this.matchCur = (this.matchCur + dir + n) % n;
+    const l = this.matches[this.matchCur * 2];
+    const c = this.matches[this.matchCur * 2 + 1];
+    this.sel = { anchor: pos(l, c), head: pos(l, c + this.matchLen) };
+    this.selKey++;
+    this.revealPending = true;
+    this.revealAnimate = true;
+    invalidate();
+  }
+
+  // ================================================================ Geometrie / Layout
+
+  private screenY(contentY: number): number {
+    return this.vy + this.blocksY + contentY - this.scroll.y;
+  }
+
+  private activeKey(i: number): number {
+    if (!this.hasFocus) return -1;
+    const b = this.blocks[i];
+    const h = this.sel.head;
+    if (h.line < b.start || h.line >= b.start + b.count) {
+      // Selektion über mehrere Blöcke: alle betroffenen Blöcke roh zeigen
+      if (!selEmpty(this.sel)) {
+        const a = selFrom(this.sel).line, z = selTo(this.sel).line;
+        if (b.start <= z && b.start + b.count - 1 >= a && b.type !== 'table') return 0;
+      }
+      return -1;
+    }
+    if (b.type === 'table') {
+      const c = this.cellAt(h);
+      return c ? c.row * 1000 + c.c + 1 : 0;
+    }
+    return 0;
+  }
+
+  layoutOf(i: number): BlockLayout {
+    const b = this.blocks[i];
+    const key = this.activeKey(i);
+    let lay = b.lay as BlockLayout | null;
+    if (!lay || lay.width !== this.W || lay.key !== key || lay.themeId !== this.ctx.themeId || (lay.img && !lay.imgReady && (lay.img.ready || lay.img.failed))) {
+      const t0 = performance.now();
+      lay = layoutBlock(this.ctx, b, this.W, key);
+      this.layoutMs += performance.now() - t0;
+      b.lay = lay;
+      if (b.height !== lay.height) {
+        if (this.topsValid && this.blocksY + this.tops[i] + Math.max(0, b.height) <= this.scroll.y + 0.5 && b.height >= 0) {
+          this.scroll.y += lay.height - b.height; // Anker halten
+        }
+        b.height = lay.height;
+        this.topsValid = false;
+      }
+    }
+    return lay;
+  }
+
+  private ensureTops(): void {
+    if (this.topsValid) return;
+    const n = this.blocks.length;
+    if (this.tops.length < n + 1) this.tops = new Float64Array(Math.max(n + 1, this.tops.length * 2));
+    let y = 0;
+    for (let i = 0; i < n; i++) {
+      this.tops[i] = y;
+      const b = this.blocks[i];
+      if (b.height < 0) b.height = estimateHeight(b, this.doc.lines, this.W || 600);
+      y += b.height;
+    }
+    this.tops[n] = y;
+    this.topsValid = true;
+  }
+
+  private blockAtY(y: number): number {
+    this.ensureTops();
+    let lo = 0;
+    let hi = this.blocks.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.tops[mid] <= y) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+
+  private findBoxRow(p: Pos): { box: TBox; row: TBox['rows'][number]; d: number; bi: number } | null {
+    const bi = findBlock(this.blocks, p.line);
+    const b = this.blocks[bi];
+    if (!b) return null;
+    const lay = this.layoutOf(bi);
+    const rel = p.line - b.start;
+    let box: TBox | null = null;
+    let fallback: TBox | null = null;
+    for (const bx of lay.boxes) {
+      if (bx.line !== rel) continue;
+      if (!fallback) fallback = bx;
+      if (p.col >= bx.sStart && p.col <= bx.sEnd) { box = bx; break; }
+      if (p.col > bx.sEnd) fallback = bx;
+    }
+    box = box ?? fallback;
+    if (!box) return null;
+    const col = Math.max(box.sStart, Math.min(box.sEnd, p.col));
+    const d = box.s2d[col - box.sStart];
+    let row = box.rows[box.rows.length - 1];
+    for (let k = 0; k < box.rows.length; k++) {
+      const rw = box.rows[k];
+      if (d >= rw.dStart && (d < rw.dEnd || k === box.rows.length - 1)) { row = rw; break; }
+    }
+    return { box, row, d, bi };
+  }
+
+  /** Caret-Koordinaten relativ zu Inhalt-links / Blöcke-oben */
+  caretCoords(p: Pos): { x: number; y: number; h: number } | null {
+    if (!this.blocks.length || this.W <= 0) return null;
+    this.ensureTops();
+    const f = this.findBoxRow(p);
+    this.ensureTops();
+    if (!f) {
+      const bi = findBlock(this.blocks, p.line);
+      return { x: 0, y: this.tops[bi], h: 24 };
+    }
+    const { box, row, d, bi } = f;
+    const x = box.x + row.x0 + row.xs[Math.max(0, Math.min(row.xs.length - 1, d - row.dStart))];
+    return { x, y: this.tops[bi] + row.y, h: row.h };
+  }
+
+  /** Position aus Inhalt-Koordinaten (x rel. Inhalt-links, y rel. Blöcke-oben) */
+  posAt(x: number, y: number): Pos {
+    this.ensureTops();
+    if (y < 0) return pos(0, this.minCol(0));
+    if (y >= this.tops[this.blocks.length]) return this.doc.end();
+    const bi = this.blockAtY(y);
+    const b = this.blocks[bi];
+    const lay = this.layoutOf(bi);
+    this.ensureTops();
+    const ly = y - this.tops[bi];
+    let best: TBox | null = null;
+    let bestRow = 0;
+    let bestScore = Infinity;
+    for (const bx of lay.boxes) {
+      for (let k = 0; k < bx.rows.length; k++) {
+        const rw = bx.rows[k];
+        const dy = ly < rw.y ? rw.y - ly : ly >= rw.y + rw.h ? ly - rw.y - rw.h + 1 : 0;
+        const dx = bx.cell >= 0 ? (x < bx.x - 10 ? bx.x - 10 - x : x > bx.x + bx.w + 10 ? x - bx.x - bx.w - 10 : 0) : 0;
+        const score = dy * 1000 + dx;
+        if (score < bestScore) { bestScore = score; best = bx; bestRow = k; }
+      }
+    }
+    if (!best) return pos(b.start, 0);
+    const rw = best.rows[bestRow];
+    const rx = x - best.x - rw.x0;
+    const n = rw.dEnd - rw.dStart;
+    let di = 0;
+    for (let k = 1; k <= n; k++) {
+      if (Math.abs(rw.xs[k] - rx) < Math.abs(rw.xs[di] - rx)) di = k;
+      else if (rw.xs[k] > rx) break;
+    }
+    // am Umbruch: Caret nicht hinter das Leerzeichen am Zeilenende setzen
+    if (di === n && bestRow < best.rows.length - 1 && n > 0) di = n - 1;
+    const col = best.d2s[rw.dStart + di];
+    return pos(b.start + best.line, col);
+  }
+
+  private hotAt(x: number, y: number): { hot: Hot; bi: number } | null {
+    if (!this.blocks.length) return null;
+    this.ensureTops();
+    if (y < 0 || y >= this.tops[this.blocks.length]) return null;
+    const bi = this.blockAtY(y);
+    const lay = this.blocks[bi].lay as BlockLayout | null;
+    if (!lay) return null;
+    const ly = y - this.tops[bi];
+    for (const h of lay.hots) if (x >= h.x && x < h.x + h.w && ly >= h.y && ly < h.y + h.h) return { hot: h, bi };
+    return null;
+  }
+
+  // ================================================================ Zeichnen
+
+  draw(ui: UI, th: Theme, x: number, y: number, w: number, h: number): void {
+    const r = this.host.r;
+    this.layoutMs = 0;
+    if (this.ctx.th !== th || this.themeIdSeen !== this.host.themeId()) {
+      this.ctx.th = th;
+      this.ctx.themeId = this.host.themeId();
+      this.themeIdSeen = this.ctx.themeId;
+    }
+    const mobile = this.host.mobile();
+    const pad = mobile ? 20 : 56;
+    const W = Math.max(120, Math.min(L_.contentMaxWidth, w - pad * 2));
+    if (W !== this.W) {
+      this.W = W;
+      this.topsValid = false;
+    }
+    this.vx = x;
+    this.vy = y;
+    this.vw = w;
+    this.vh = h;
+    this.cx = Math.round(x + (w - W) / 2);
+    this.titleY = mobile ? 28 : 64;
+    const titleH = this.title.measureHeight(W);
+    this.blocksY = this.titleY + titleH + 48;
+
+    // sichtbare Blöcke layouten (bis stabil)
+    this.ensureTops();
+    for (let pass = 0; pass < 3; pass++) {
+      const before = this.scroll.y;
+      this.ensureTops();
+      const top = this.scroll.y - this.blocksY;
+      const n = this.blocks.length;
+      let i = this.blockAtY(Math.max(0, top));
+      for (; i < n && this.tops[i] < top + h; i++) this.layoutOf(i);
+      this.ensureTops();
+      if (this.topsValid && before === this.scroll.y) break;
+    }
+    // Caret ins Bild
+    if (this.revealPending) {
+      this.revealPending = false;
+      const c = this.caretCoords(this.sel.head);
+      if (c) {
+        this.scroll.contentH = this.blocksY + this.tops[this.blocks.length] + h;
+        this.scroll.viewH = h;
+        this.scroll.reveal(this.blocksY + c.y, this.blocksY + c.y + c.h, Math.min(80, h / 4), this.revealAnimate);
+        this.revealAnimate = false;
+        this.ensureTops();
+        const top = this.scroll.y - this.blocksY;
+        let i = this.blockAtY(Math.max(0, top));
+        for (; i < this.blocks.length && this.tops[i] < top + h; i++) this.layoutOf(i);
+        this.ensureTops();
+      }
+    }
+    const blocksH = this.tops[this.blocks.length];
+    this.backY = this.blocksY + blocksH + 56;
+    const backH = this.backlinks.length ? 36 + this.backlinks.length * 52 : 0;
+    this.scroll.contentH = this.backY + backH + Math.max(120, h * 0.4);
+    this.scroll.area(ui, x, y, w, h);
+    ui.hit(x, y, w, h, this, 'doc', 'text');
+
+    ui.pushClip(x, y, w, h);
+    const sy = y - this.scroll.y;
+    // Titel
+    const ty = sy + this.titleY;
+    if (ty + titleH > y && ty < y + h) this.title.draw(ui, th, this.cx, ty, W, th.text, th.textFaint);
+    // Meta-Zeile
+    const metaY = ty + titleH + 22;
+    const cur = this.host.store.current;
+    if (cur && cur.id === this.pageId && metaY > y - 20 && metaY < y + h + 20) {
+      if (this.dateCache.t !== cur.updated) {
+        this.dateCache.t = cur.updated;
+        this.dateCache.s = 'Geändert ' + new Date(cur.updated).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+      }
+      label(r, this.dateCache.s, this.cx, metaY, th.textFaint);
+      r.fillRect(this.cx, metaY + 12, W, 1, th.line);
+    }
+
+    // Blöcke
+    const by0 = sy + this.blocksY;
+    const top = this.scroll.y - this.blocksY;
+    const n = this.blocks.length;
+    let i = this.blockAtY(Math.max(0, top));
+    let vis = 0;
+    const sa = selFrom(this.sel);
+    const sz = selTo(this.sel);
+    const hasSel = !selEmpty(this.sel);
+    if (this.searchOpen) this.computeMatches();
+    this.hoverTable = -1;
+    for (; i < n && this.tops[i] < top + h; i++) {
+      const b = this.blocks[i];
+      const lay = this.layoutOf(i);
+      const bx = this.cx;
+      const byy = by0 + this.tops[i];
+      vis++;
+      this.drawItems(lay.bg, bx, byy);
+      if (this.searchOpen && this.matches.length) this.drawMatches(i, lay, bx, byy, th);
+      if (hasSel && sa.line < b.start + b.count && sz.line >= b.start) this.drawRange(i, lay, sa, sz, bx, byy, th.selection, true);
+      this.drawItems(lay.fg, bx, byy);
+      if (lay.table) this.drawTableControls(ui, th, i, lay, bx, byy);
+    }
+    this.visibleBlocks = vis;
+
+    // Caret
+    if (this.hasFocus && this.host.input.target === this) {
+      const c = this.caretCoords(this.sel.head);
+      if (c) {
+        const cx = this.cx + c.x;
+        const cy = by0 + c.y;
+        if (this.composing) {
+          const f = fonts.body;
+          const cw = r.measure(this.composing, f);
+          r.fillRect(cx, cy, cw + 2, c.h, th.bg);
+          r.text(this.composing, cx, cy + Math.round(c.h * 0.7), f, th.text);
+          r.fillRect(cx, cy + c.h - 3, cw, 1, th.accent);
+        } else if (this.blinkOn && this.host.input.focused) {
+          r.fillRect(Math.round(cx), cy + 2, 2, c.h - 4, th.accent);
+        }
+      }
+    }
+
+    // Backlinks
+    if (this.backlinks.length) {
+      let yy = sy + this.backY;
+      r.fillRect(this.cx, yy, W, 1, th.line);
+      label(r, `Backlinks · ${this.backlinks.length}`, this.cx, yy + 22, th.textFaint);
+      yy += 36;
+      for (let k = 0; k < this.backlinks.length; k++) {
+        const bl = this.backlinks[k];
+        if (yy > y + h) break;
+        if (yy + 52 > y) {
+          const hov = ui.isHover(this, bl);
+          if (hov) r.fillRect(this.cx - 8, yy, W + 16, 48, th.bgHover);
+          r.fillRect(this.cx - 8, yy, 2, 48, hov ? th.accent : th.line);
+          r.text(fit(r, bl.title || 'Ohne Titel', fontsX.uiBold, W), this.cx + 4, yy + 18, fontsX.uiBold, th.text);
+          snippet(r, th, bl.snippet, this.cx + 4, yy + 38, W - 8, fonts.uiSmall, th.textMuted);
+          ui.hit(this.cx - 8, yy, W + 16, 48, this, bl, 'pointer');
+        }
+        yy += 52;
+      }
+    }
+    ui.popClip();
+    this.scroll.bar(r, ui, th, x + w, y, h);
+    if (this.searchOpen) this.drawSearch(ui, th);
+    if (this.popup) this.updatePopupPosition();
+  }
+
+  private updatePopupPosition(): void {
+    const p = this.popup!;
+    const c = this.caretCoords(pos(p.line, p.col));
+    if (c) p.menu.moveTo(this.cx + c.x, this.screenY(c.y), c.h + 4);
+  }
+
+  private drawItems(items: Item[], ox: number, oy: number): void {
+    const r = this.host.r;
+    const top = this.vy - 40;
+    const bot = this.vy + this.vh + 40;
+    for (let k = 0; k < items.length; k++) {
+      const it = items[k];
+      const y = oy + it.y;
+      if (it.k === K_TEXT) {
+        if (y < top || y - 40 > bot) continue;
+        r.text(it.s, ox + it.x, y, it.f!, it.c);
+      } else if (it.k === K_RECT) {
+        if (y > bot || y + it.h < top) continue;
+        r.fillRect(ox + it.x, y, it.w, it.h, it.c);
+      } else if (it.k === K_STROKE) {
+        r.strokeRect(ox + it.x, y, it.w, it.h, it.c, 1);
+      } else if (it.k === K_LINE) {
+        r.line(ox + it.x, y, ox + it.x + it.w, y + it.h, it.c, it.h === 0 ? 1.5 : 2);
+      } else if (it.k === K_IMAGE) {
+        if (it.img && it.img.ready) r.image(it.img, ox + it.x, y, it.w, it.h);
+      }
+    }
+  }
+
+  /** Bereich [a, z] in einem Block hinterlegen (Selektion) */
+  private drawRange(_i: number, lay: BlockLayout, a: Pos, z: Pos, ox: number, oy: number, color: number, eol: boolean): void {
+    const r = this.host.r;
+    const b = this.blocks[_i];
+    for (const box of lay.boxes) {
+      const line = b.start + box.line;
+      if (line < a.line || line > z.line) continue;
+      const c0 = line === a.line ? Math.max(box.sStart, Math.min(box.sEnd, a.col)) : box.sStart;
+      const c1 = line === z.line ? Math.max(box.sStart, Math.min(box.sEnd, z.col)) : box.sEnd;
+      if (line === a.line && a.col > box.sEnd) continue;
+      if (line === z.line && z.col < box.sStart) continue;
+      const d0 = box.s2d[c0 - box.sStart];
+      const d1 = box.s2d[c1 - box.sStart];
+      const lastRow = box.rows.length - 1;
+      for (let k = 0; k <= lastRow; k++) {
+        const rw = box.rows[k];
+        const s = Math.max(d0, rw.dStart);
+        const e = Math.min(d1, rw.dEnd);
+        const cont = eol && line < z.line && k === lastRow && box.cell < 0;
+        if (e < s || (e === s && !cont && !(d0 < rw.dStart && d1 > rw.dEnd))) continue;
+        const x0 = rw.xs[s - rw.dStart];
+        const x1 = rw.xs[e - rw.dStart];
+        r.fillRect(ox + box.x + rw.x0 + x0, oy + rw.y, Math.max(1, x1 - x0) + (cont ? 6 : 0), rw.h, color);
+      }
+    }
+  }
+
+  private drawMatches(i: number, lay: BlockLayout, ox: number, oy: number, th: Theme): void {
+    const b = this.blocks[i];
+    const m = this.matches;
+    const n = m.length / 2;
+    let lo = 0, hi = n;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (m[mid * 2] < b.start) lo = mid + 1; else hi = mid; }
+    for (let k = lo; k < n && m[k * 2] < b.start + b.count; k++) {
+      const l = m[k * 2], c = m[k * 2 + 1];
+      this.drawRange(i, lay, pos(l, c), pos(l, c + this.matchLen), ox, oy, k === this.matchCur ? th.searchCur : th.searchHit, false);
+    }
+  }
+
+  private drawTableControls(ui: UI, th: Theme, i: number, lay: BlockLayout, ox: number, oy: number): void {
+    const t = lay.table!;
+    const r = this.host.r;
+    const tx = ox + t.x;
+    const ty = oy + t.y;
+    const hovering = ui.pointerIn(tx - 4, ty - 4, Math.max(t.w, this.W) + 40, t.h + 32) || ui.isHover(this, 'addRow') || ui.isHover(this, 'addCol');
+    if (!hovering && !this.host.mobile()) return;
+    this.hoverTable = i;
+    // + Zeile
+    const ry = ty + t.h + 4;
+    const hr = ui.isHover(this, 'addRow');
+    r.fillRect(tx, ry, t.w, 20, hr ? th.bgHover : th.bg);
+    r.strokeRect(tx, ry, t.w, 20, hr ? th.lineStrong : th.line, 1);
+    label(r, '+ Zeile', tx + t.w / 2 - 28, ry + 14, hr ? th.text : th.textFaint);
+    ui.hit(tx, ry, t.w, 20, this, 'addRow', 'pointer');
+    // + Spalte
+    const cxx = tx + t.w + 4;
+    if (cxx + 20 <= ox + this.W + 40) {
+      const hc = ui.isHover(this, 'addCol');
+      r.fillRect(cxx, ty, 20, t.h, hc ? th.bgHover : th.bg);
+      r.strokeRect(cxx, ty, 20, t.h, hc ? th.lineStrong : th.line, 1);
+      icon(r, 'plus', cxx + 2, ty + t.h / 2 - 8, hc ? th.text : th.textFaint);
+      ui.hit(cxx, ty, 20, t.h, this, 'addCol', 'pointer');
+    }
+  }
+
+  private drawSearch(ui: UI, th: Theme): void {
+    const r = this.host.r;
+    const w = Math.min(380, this.vw - 16);
+    const x = this.vx + this.vw - w - 12;
+    const y = this.vy + 8;
+    const h = 40;
+    panel(r, th, x, y, w, h);
+    const n = this.matches.length / 2;
+    const info = this.searchField.value ? (n ? `${this.matchCur + 1}/${n}` : '0') : '';
+    const iw = info ? r.measure(info, fonts.uiLabel) + 12 : 0;
+    const fw = w - 24 - 3 * 28 - iw;
+    icon(r, 'search', x + 10, y + 12, th.textFaint);
+    this.searchField.draw(ui, th, x + 32, y + 10, fw - 20, th.text, th.textFaint);
+    if (info) label(r, info, x + w - 3 * 28 - iw - 4, baseline(r, fonts.uiLabel, y, h), n ? th.textMuted : th.danger);
+    const bx = x + w - 3 * 28 - 6;
+    iconButton(r, th, 'up', bx, y + 6, ui.isHover(this, 'sPrev'));
+    iconButton(r, th, 'down', bx + 28, y + 6, ui.isHover(this, 'sNext'));
+    iconButton(r, th, 'close', bx + 56, y + 6, ui.isHover(this, 'sClose'));
+    ui.hit(x, y, w, h, this, 'sPanel');
+    ui.hit(x + 28, y, fw, h, this.searchField, null, 'text');
+    ui.hit(bx, y + 6, 28, 28, this, 'sPrev', 'pointer');
+    ui.hit(bx + 28, y + 6, 28, 28, this, 'sNext', 'pointer');
+    ui.hit(bx + 56, y + 6, 28, 28, this, 'sClose', 'pointer');
+  }
+
+  // ================================================================ Pointer
+
+  cursorAt(x: number, y: number, arg: unknown): string | null {
+    if (arg !== 'doc') return null;
+    const cx = x - this.cx;
+    const cy = y - this.vy - this.blocksY + this.scroll.y;
+    const h = this.hotAt(cx, cy);
+    if (h) {
+      if (h.hot.kind === 'check') return 'pointer';
+      const active = this.activeKey(h.bi) >= 0;
+      if (!active || this.host.ui.touch) return 'pointer';
+    }
+    return 'text';
+  }
+
+  ev(e: UIEvent, arg: unknown): boolean {
+    if (arg === 'addRow' || arg === 'addCol') {
+      if (e.type === 'click' && this.hoverTable >= 0) {
+        const b = this.blocks[this.hoverTable];
+        const cols = splitRow(this.doc.lines[b.start]).length;
+        this.tableOp(arg === 'addRow' ? 'rowEnd' : 'colEnd', this.hoverTable, arg === 'addRow' ? b.count - 1 : 0, cols - 1);
+      }
+      return true;
+    }
+    if (arg === 'sPrev' || arg === 'sNext' || arg === 'sClose' || arg === 'sPanel') {
+      if (e.type === 'click') {
+        if (arg === 'sPrev') this.gotoMatch(-1, false);
+        else if (arg === 'sNext') this.gotoMatch(1, false);
+        else if (arg === 'sClose') this.closeSearch();
+      }
+      return true;
+    }
+    if (arg && typeof arg === 'object' && 'snippet' in (arg as object)) {
+      if (e.type === 'click') this.host.openPage((arg as SearchResult).id);
+      return true;
+    }
+    if (arg !== 'doc') return false;
+    if (e.type === 'wheel' || e.type === 'hover') return false;
+    const cx = e.x - this.cx;
+    const cy = e.y - this.vy - this.blocksY + this.scroll.y;
+    switch (e.type) {
+      case 'down': {
+        if (e.y < this.vy + this.blocksY - this.scroll.y - 8 && cy < -8) {
+          // Klick über den Blöcken (Titelbereich-Rand) → Titel fokussieren
+          this.title.focus();
+          return true;
+        }
+        const hit = this.hotAt(cx, cy);
+        this.pendingHot = null;
+        if (hit) {
+          if (hit.hot.kind === 'check') {
+            this.pendingHot = hit.hot;
+            this.pendingHotLine = this.blocks[hit.bi].start + hit.hot.line;
+            return true;
+          }
+          const active = this.activeKey(hit.bi) >= 0;
+          if (e.mod || !active) {
+            this.pendingHot = hit.hot;
+            this.pendingHotLine = this.blocks[hit.bi].start + hit.hot.line;
+            if (!e.touch) return true;
+          }
+        }
+        if (e.touch) return true; // Caret erst beim Tap (kein Scroll)
+        const p = this.posAt(cx, cy);
+        if (e.clicks === 2) {
+          const [a, z] = this.doc.wordAt(p);
+          this.dragWord = [pos(p.line, a), pos(p.line, z)];
+          this.dragLineMode = false;
+          this.setSel({ anchor: pos(p.line, a), head: pos(p.line, z) });
+        } else if (e.clicks === 3) {
+          this.dragLineMode = true;
+          this.dragWord = null;
+          const endP = p.line + 1 < this.doc.lineCount ? pos(p.line + 1, 0) : pos(p.line, this.doc.lines[p.line].length);
+          this.setSel({ anchor: pos(p.line, 0), head: endP });
+        } else {
+          this.dragWord = null;
+          this.dragLineMode = false;
+          this.setSel(e.shift ? { anchor: this.sel.anchor, head: p } : cursor(p));
+        }
+        this.drag = 'select';
+        this.focus();
+        return true;
+      }
+      case 'move': {
+        if (this.drag !== 'select' || e.touch) return false;
+        this.autoDy = e.y < this.vy + 24 ? -(this.vy + 24 - e.y) : e.y > this.vy + this.vh - 24 ? e.y - (this.vy + this.vh - 24) : 0;
+        if (this.autoDy) sched.animate(this);
+        this.dragTo(e.x, e.y);
+        return true;
+      }
+      case 'up':
+      case 'cancel':
+        this.drag = 'none';
+        this.autoDy = 0;
+        return true;
+      case 'click': {
+        const ph = this.pendingHot;
+        this.pendingHot = null;
+        if (ph) {
+          if (ph.kind === 'check') { this.toggleTaskAtCaret(this.pendingHotLine); return true; }
+          if (ph.kind === 'wiki') { this.host.openByTitle(ph.href); return true; }
+          if (ph.kind === 'link') {
+            const href = ph.href;
+            if (/^https?:|^mailto:/.test(href)) window.open(href, '_blank', 'noopener');
+            else if (href.startsWith('/')) window.open(href, '_blank', 'noopener');
+            return true;
+          }
+        }
+        if (e.touch) {
+          const p = this.posAt(cx, cy);
+          if (e.clicks === 2) {
+            const [a, z] = this.doc.wordAt(p);
+            this.setSel({ anchor: pos(p.line, a), head: pos(p.line, z) });
+          } else this.setSel(cursor(p));
+          this.focus(true);
+        }
+        return true;
+      }
+      case 'long':
+      case 'context': {
+        const cell = this.cellAt(this.posAt(cx, cy));
+        if (e.type === 'long' || selEmpty(this.sel)) {
+          const p = this.posAt(cx, cy);
+          if (e.type === 'long') {
+            const [a, z] = this.doc.wordAt(p);
+            this.setSel(z > a ? { anchor: pos(p.line, a), head: pos(p.line, z) } : cursor(p));
+            this.focus(false);
+          } else {
+            const inside = cmpPos(p, selFrom(this.sel)) >= 0 && cmpPos(p, selTo(this.sel)) <= 0;
+            if (!inside) this.setSel(cursor(p));
+            this.focus();
+          }
+        }
+        if (cell) {
+          this.tableMenu(cell.bi, cell.row, cell.c, e.x, e.y);
+          return true;
+        }
+        const items: MenuItem[] = [];
+        const has = !selEmpty(this.sel);
+        if (has) {
+          items.push({ label: 'Kopieren', hint: 'Strg+C', action: () => void this.copyToClipboard(false) });
+          items.push({ label: 'Ausschneiden', hint: 'Strg+X', action: () => void this.copyToClipboard(true) });
+        }
+        items.push({ label: 'Einfügen', hint: 'Strg+V', action: () => void this.pasteFromClipboard() });
+        items.push({ label: 'Alles auswählen', hint: 'Strg+A', action: () => this.selectAll() });
+        if (has) {
+          items.push({ label: 'Format', header: true });
+          items.push({ label: 'Fett', hint: 'Strg+B', icon: 'bold', action: () => this.wrapSel('**') });
+          items.push({ label: 'Kursiv', hint: 'Strg+I', action: () => this.wrapSel('*') });
+          items.push({ label: 'Code', hint: 'Strg+E', action: () => this.wrapSel('`') });
+          items.push({ label: 'Link', hint: 'Strg+K', action: () => this.makeLink() });
+        }
+        this.openContext(items, e.x, e.y);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private openContext(items: MenuItem[], x: number, y: number): void {
+    const m = new Menu(items, x, y);
+    m.touch = this.host.mobile();
+    m.onClose = () => this.host.closeMenu(m);
+    this.host.openMenu(m);
+  }
+
+  async copyToClipboard(cut: boolean): Promise<void> {
+    const t = this.copyText();
+    if (t == null) return;
+    try {
+      await navigator.clipboard.writeText(t);
+      if (cut) this.insertText('', 'other');
+    } catch {
+      this.host.toast('Zwischenablage nicht verfügbar', 'error');
+    }
+  }
+
+  private dragTo(sx: number, sy: number): void {
+    const cy = Math.max(this.vy, Math.min(this.vy + this.vh - 1, sy));
+    const p = this.posAt(sx - this.cx, cy - this.vy - this.blocksY + this.scroll.y);
+    let anchor = this.sel.anchor;
+    let head = p;
+    if (this.dragWord) {
+      const [a, z] = this.dragWord;
+      const [wa, wz] = this.doc.wordAt(p);
+      if (cmpPos(p, a) < 0) { anchor = z; head = pos(p.line, wa); }
+      else { anchor = a; head = cmpPos(p, z) > 0 ? pos(p.line, wz) : z; }
+    } else if (this.dragLineMode) {
+      const a = this.sel.anchor;
+      if (p.line >= a.line) head = p.line + 1 < this.doc.lineCount ? pos(p.line + 1, 0) : pos(p.line, this.doc.lines[p.line].length);
+      else head = pos(p.line, 0);
+    }
+    this.sel = { anchor, head };
+    this.selKey++;
+    this.goalX = -1;
+    invalidate();
+  }
+
+  /** Auto-Scroll beim Ziehen über den Rand */
+  step(): boolean {
+    if (this.drag !== 'select' || !this.autoDy) return false;
+    this.scroll.setY(this.scroll.y + Math.sign(this.autoDy) * Math.min(30, Math.abs(this.autoDy) / 2 + 2));
+    this.dragTo(this.host.ui.px, this.host.ui.py);
+    return true;
+  }
+
+  /** Wird beim Wechsel/Neuladen der Theme aufgerufen */
+  invalidateLayout(): void {
+    for (const b of this.blocks) b.lay = null;
+    this.topsValid = false;
+  }
+
+  /** Position im Dokument unter einem Bildschirmpunkt (für Drop) */
+  posAtScreen(x: number, y: number): Pos {
+    return this.posAt(x - this.cx, y - this.vy - this.blocksY + this.scroll.y);
+  }
+
+  get currentBlock(): Block | null {
+    if (!this.blocks.length) return null;
+    return this.blocks[findBlock(this.blocks, this.sel.head.line)];
+  }
+
+  /** für Tests der Performance: Anzahl Zeilen */
+  get lineCount(): number {
+    return this.doc.lineCount;
+  }
+}
+
+export { selEmpty };
