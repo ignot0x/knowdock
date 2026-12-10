@@ -21,6 +21,8 @@ fn main() {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
     if let Err(e) = rt.block_on(run(cfg)) {
         tracing::error!("{e}");
+        // zusätzlich direkt auf stderr, falls Logs (stdout) gefiltert/umgeleitet werden
+        eprintln!("knowdock: FEHLER: {e}");
         std::process::exit(1);
     }
 }
@@ -32,9 +34,21 @@ async fn run(cfg: Config) -> Result<(), String> {
     let addr = cfg.addr.clone();
     tracing::info!(data = %cfg.data_dir.display(), "starte knowdock");
     let state = AppState::init(cfg)?;
+    let cleanup_state = state.clone();
+    tokio::spawn(async move {
+        if let Err(e) = knowdock::assets::cleanup(&cleanup_state, knowdock::assets::ORPHAN_MIN_AGE_MS).await {
+            tracing::warn!(error = %e.message, "asset-aufräumen beim start fehlgeschlagen");
+        }
+    });
     let app = router(state);
 
-    let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| format!("bind {addr}: {e}"))?;
+    let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AddrInUse => {
+            format!("Adresse {addr} ist bereits belegt – läuft schon eine knowdock-Instanz? (KNOWDOCK_ADDR ändern)")
+        }
+        std::io::ErrorKind::PermissionDenied => format!("Keine Berechtigung, {addr} zu binden: {e}"),
+        _ => format!("Konnte {addr} nicht binden: {e}"),
+    })?;
     tracing::info!("lausche auf http://{addr}");
 
     let stop = Arc::new(Notify::new());

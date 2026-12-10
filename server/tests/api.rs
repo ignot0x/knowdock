@@ -13,8 +13,9 @@ use tower::ServiceExt;
 
 struct App {
     router: Router,
+    state: AppState,
     cookie: Option<String>,
-    _dir: TempDir,
+    dir: std::sync::Arc<TempDir>,
 }
 
 struct Res {
@@ -29,16 +30,30 @@ impl Res {
     }
 }
 
-fn app(password: Option<&str>) -> App {
-    let dir = tempfile::tempdir().unwrap();
+/// Startet eine Instanz auf `dir` (ohne Entfernen der Seed-Inhalte).
+fn open(dir: std::sync::Arc<TempDir>, password: Option<&str>, trust_proxy: bool) -> App {
     let cfg = Config {
         addr: "127.0.0.1:0".into(),
         data_dir: dir.path().to_path_buf(),
         password: password.map(str::to_owned),
         secure_cookie: false,
+        trust_proxy,
     };
     let state = AppState::init(cfg).unwrap();
-    App { router: router(state), cookie: None, _dir: dir }
+    App { router: router(state.clone()), state, cookie: None, dir }
+}
+
+/// Frische Instanz mit leerer Datenbank (Seed-Inhalte entfernt).
+fn app(password: Option<&str>) -> App {
+    let a = open(std::sync::Arc::new(tempfile::tempdir().unwrap()), password, false);
+    a.state
+        .db
+        .blocking_write(|c| {
+            c.execute_batch("DELETE FROM pages; DELETE FROM links;")?;
+            Ok(())
+        })
+        .unwrap();
+    a
 }
 
 impl App {
@@ -479,4 +494,146 @@ async fn events_stream_delivers_page_event() {
     assert_eq!(ev["type"], "page");
     assert_eq!(ev["page"]["title"], "Live");
     assert_eq!(ev["origin"], "tab-1");
+}
+
+#[tokio::test]
+async fn seed_on_first_start_only() {
+    let dir = std::sync::Arc::new(tempfile::tempdir().unwrap());
+    let a = open(dir.clone(), None, false);
+    let tree = a.tree().await;
+    assert_eq!(tree.len(), 2);
+    assert_eq!(a.children(None).await, ["Willkommen bei knowdock"]);
+    let welcome = tree.iter().find(|p| p["parentId"].is_null()).unwrap();
+    let wid = id(welcome);
+    assert_eq!(a.children(Some(&wid)).await, ["Tastenkürzel"]);
+    let content =
+        a.call("GET", &format!("/api/pages/{wid}"), None).await.json()["content"].as_str().unwrap().to_string();
+    for needle in ["# ", "- [ ]", "| ", "```", "> [!note]", "[[Tastenkürzel]]"] {
+        assert!(content.contains(needle), "fehlt: {needle}");
+    }
+    let sc = tree.iter().find(|p| p["parentId"] == wid.as_str()).unwrap();
+    let sc_content =
+        a.call("GET", &format!("/api/pages/{}", id(sc)), None).await.json()["content"].as_str().unwrap().to_string();
+    for needle in ["Strg+K", "`/`", "Strg+B", "Strg+I", "Strg+E", "Strg+F", "`[[`", "F2"] {
+        assert!(sc_content.contains(needle), "fehlt: {needle}");
+    }
+    let bl = a.call("GET", &format!("/api/pages/{}/backlinks", id(sc)), None).await.json();
+    assert_eq!(bl["pages"][0]["id"], wid.as_str());
+
+    // alles löschen → Neustart legt nichts neu an
+    a.call("DELETE", &format!("/api/pages/{wid}"), None).await;
+    a.call("DELETE", &format!("/api/pages/{wid}/purge"), None).await;
+    drop(a);
+    let b = open(dir, None, false);
+    assert!(b.tree().await.is_empty());
+}
+
+async fn login(a: &mut App, pw: &str) -> StatusCode {
+    let r = a.call("POST", "/api/login", Some(json!({ "password": pw }))).await;
+    if r.status == StatusCode::NO_CONTENT {
+        let c = r.headers[header::SET_COOKIE].to_str().unwrap();
+        a.cookie = Some(c.split(';').next().unwrap().to_string());
+    }
+    r.status
+}
+
+#[tokio::test]
+async fn password_change_invalidates_sessions() {
+    let dir = std::sync::Arc::new(tempfile::tempdir().unwrap());
+    let mut a = open(dir.clone(), Some("alt"), false);
+    assert_eq!(login(&mut a, "alt").await, StatusCode::NO_CONTENT);
+    let cookie = a.cookie.clone();
+    assert_eq!(a.call("GET", "/api/tree", None).await.status, StatusCode::OK);
+
+    // Neustart mit gleichem Passwort: Session bleibt gültig
+    let mut b = open(dir.clone(), Some("alt"), false);
+    b.cookie = cookie.clone();
+    assert_eq!(b.call("GET", "/api/tree", None).await.status, StatusCode::OK);
+
+    // Neustart mit neuem Passwort: Session ungültig, altes Passwort abgelehnt
+    let mut c = open(dir, Some("neu"), false);
+    c.cookie = cookie;
+    assert_eq!(c.call("GET", "/api/tree", None).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(c.call("GET", "/api/me", None).await.json(), json!({ "auth": true, "loggedIn": false }));
+    assert_eq!(login(&mut c, "alt").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(login(&mut c, "neu").await, StatusCode::NO_CONTENT);
+    assert_eq!(c.call("GET", "/api/tree", None).await.status, StatusCode::OK);
+}
+
+async fn login_from(a: &App, xff: &str, pw: &str) -> StatusCode {
+    let req = a
+        .req("POST", "/api/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("X-Forwarded-For", xff)
+        .body(Body::from(json!({ "password": pw }).to_string()))
+        .unwrap();
+    a.send(req).await.status
+}
+
+#[tokio::test]
+async fn rate_limit_trust_proxy() {
+    // mit Proxy-Vertrauen: letzte IP aus X-Forwarded-For zählt
+    let a = open(std::sync::Arc::new(tempfile::tempdir().unwrap()), Some("pw"), true);
+    for _ in 0..10 {
+        assert_eq!(login_from(&a, "6.6.6.6, 10.0.0.1", "x").await, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(login_from(&a, "7.7.7.7, 10.0.0.1", "x").await, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(login_from(&a, "10.0.0.1, 10.0.0.2", "pw").await, StatusCode::NO_CONTENT);
+
+    // ohne (Default): Header wird ignoriert
+    let b = app(Some("pw"));
+    for i in 0..10 {
+        assert_eq!(login_from(&b, &format!("10.0.0.{i}"), "x").await, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(login_from(&b, "10.0.0.99", "pw").await, StatusCode::TOO_MANY_REQUESTS);
+}
+
+async fn up(a: &App, data: &[u8]) -> String {
+    upload(a, "image/png", data).await.json()["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn asset_cleanup() {
+    let a = app(None);
+    let used = up(&a, b"used").await;
+    let unused = up(&a, b"unused").await;
+    let in_trash = up(&a, b"trash").await;
+    a.create(json!({ "title": "Nutzt", "content": format!("![](/api/assets/{used})") })).await;
+    let t = id(&a.create(json!({ "title": "Müll", "content": format!("![](/api/assets/{in_trash})") })).await);
+    a.call("DELETE", &format!("/api/pages/{t}"), None).await;
+    // verwaiste Datei ohne DB-Eintrag
+    let stray = a.dir.path().join("assets").join("stray.part");
+    std::fs::write(&stray, b"x").unwrap();
+
+    let status = |id: String| {
+        let a = &a;
+        async move { a.call("GET", &format!("/api/assets/{id}"), None).await.status }
+    };
+
+    // jünger als 24 h: nichts wird gelöscht
+    assert_eq!(knowdock::assets::cleanup(&a.state, knowdock::assets::ORPHAN_MIN_AGE_MS).await.unwrap(), 0);
+    assert_eq!(status(unused.clone()).await, StatusCode::OK);
+    assert!(stray.exists());
+
+    // ohne Mindestalter: nur das unreferenzierte Asset + verwaiste Datei
+    assert_eq!(knowdock::assets::cleanup(&a.state, 0).await.unwrap(), 1);
+    assert_eq!(status(unused.clone()).await, StatusCode::NOT_FOUND);
+    assert!(!a.dir.path().join("assets").join(&unused).exists());
+    assert!(!stray.exists());
+    assert_eq!(status(used.clone()).await, StatusCode::OK);
+    assert_eq!(status(in_trash.clone()).await, StatusCode::OK);
+
+    // Purge räumt alte, nicht mehr referenzierte Assets auf
+    a.state
+        .db
+        .write(|c| {
+            c.execute("UPDATE assets SET created = 0", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(a.call("DELETE", &format!("/api/pages/{t}/purge"), None).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(status(in_trash.clone()).await, StatusCode::NOT_FOUND);
+    assert!(!a.dir.path().join("assets").join(&in_trash).exists());
+    assert_eq!(status(used).await, StatusCode::OK);
 }

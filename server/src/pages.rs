@@ -185,6 +185,29 @@ pub struct CreateReq {
     icon: Option<String>,
 }
 
+/// Legt eine Seite an (Position hinter `after` bzw. am Ende), indiziert Links. Liefert die neue ID.
+pub fn insert_page(
+    c: &Connection,
+    parent: Option<&str>,
+    after: Option<&str>,
+    title: &str,
+    content: &str,
+    icon: Option<&str>,
+) -> ApiResult<String> {
+    let id = uuid::Uuid::now_v7().to_string();
+    let key = position_key(c, parent, after, None, &id)?;
+    let now = now_ms();
+    let title_norm = norm(title);
+    c.prepare_cached(
+        "INSERT INTO pages (id, parent_id, title, title_norm, icon, content, sort_key, rev, created, updated) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)",
+    )?
+    .execute(params![id, parent, title, title_norm, icon, content, key, now])?;
+    index_links(c, &id, content)?;
+    resolve_title(c, &title_norm)?;
+    Ok(id)
+}
+
 pub async fn create(
     State(st): State<AppState>,
     headers: HeaderMap,
@@ -202,18 +225,8 @@ pub async fn create(
             {
                 return Err(ApiError::bad_request("invalid_parent", "parentId existiert nicht"));
             }
-            let id = uuid::Uuid::now_v7().to_string();
-            let key = position_key(c, parent.as_deref(), req.after_id.as_deref(), None, &id)?;
-            let now = now_ms();
             let content = req.content.unwrap_or_default();
-            let title_norm = norm(&title);
-            c.prepare_cached(
-                "INSERT INTO pages (id, parent_id, title, title_norm, icon, content, sort_key, rev, created, updated) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)",
-            )?
-            .execute(params![id, parent, title, title_norm, req.icon, content, key, now])?;
-            index_links(c, &id, &content)?;
-            resolve_title(c, &title_norm)?;
+            let id = insert_page(c, parent.as_deref(), req.after_id.as_deref(), &title, &content, req.icon.as_deref())?;
             let page = load_page(c, &id)?.ok_or_else(ApiError::not_found)?;
             let parent_meta = match &parent {
                 Some(p) => load_meta(c, p)?,
@@ -479,5 +492,8 @@ pub async fn purge(State(st): State<AppState>, Path(id): Path<String>) -> ApiRes
             Ok(())
         })
         .await?;
+    if let Err(e) = crate::assets::cleanup(&st, crate::assets::ORPHAN_MIN_AGE_MS).await {
+        tracing::warn!(error = %e.message, "asset-aufräumen nach purge fehlgeschlagen");
+    }
     Ok(StatusCode::NO_CONTENT)
 }

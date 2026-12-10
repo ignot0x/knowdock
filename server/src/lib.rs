@@ -11,6 +11,7 @@ pub mod healthcheck;
 pub mod model;
 pub mod pages;
 pub mod search;
+pub mod seed;
 pub mod web;
 pub mod wikilink;
 
@@ -35,6 +36,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub password: Option<String>,
     pub secure_cookie: bool,
+    /// `KNOWDOCK_TRUST_PROXY=1`: Rate-Limit nach letzter IP aus `X-Forwarded-For`.
+    pub trust_proxy: bool,
 }
 
 impl Config {
@@ -47,37 +50,52 @@ impl Config {
             addr: env("KNOWDOCK_ADDR").unwrap_or_else(|| "0.0.0.0:8080".into()),
             data_dir,
             password: env("KNOWDOCK_PASSWORD"),
-            secure_cookie: env("KNOWDOCK_SECURE_COOKIE").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
+            secure_cookie: env("KNOWDOCK_SECURE_COOKIE").is_some_and(|v| flag(&v)),
+            trust_proxy: env("KNOWDOCK_TRUST_PROXY").is_some_and(|v| flag(&v)),
         }
     }
+}
+
+fn flag(v: &str) -> bool {
+    v == "1" || v.eq_ignore_ascii_case("true")
+}
+
+/// Aktive Passwort-Konfiguration.
+pub struct AuthCfg {
+    /// Installations-Salt für den Fingerprint
+    pub salt: String,
+    /// Fingerprint des aktuellen Passworts (Hex)
+    pub fp: String,
 }
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: Db,
     pub cfg: Arc<Config>,
-    /// Argon2-PHC-String des Passworts; `None` = Auth deaktiviert.
-    pub password_hash: Option<Arc<str>>,
+    /// `None` = Auth deaktiviert.
+    pub auth: Option<Arc<AuthCfg>>,
     pub events: Events,
     pub limiter: Arc<auth::RateLimiter>,
     pub assets_dir: Arc<PathBuf>,
 }
 
 impl AppState {
-    /// Legt Datenordner an, öffnet/migriert die DB und hasht das Passwort.
+    /// Legt Datenordner an, öffnet/migriert die DB, berechnet den Passwort-Fingerprint, legt ggf. Seed-Inhalte an.
     pub fn init(cfg: Config) -> Result<Self, String> {
         let assets_dir = cfg.data_dir.join("assets");
         std::fs::create_dir_all(&assets_dir)
             .map_err(|e| format!("Datenordner {} nicht anlegbar: {e}", cfg.data_dir.display()))?;
         let db = Db::open(&cfg.data_dir.join("knowdock.db")).map_err(|e| format!("Datenbank: {e}"))?;
-        let password_hash = match &cfg.password {
-            Some(pw) => Some(Arc::from(auth::hash_password(pw)?)),
+        let salt = db.blocking_write(auth::install_salt).map_err(|e| format!("Initialisierung: {}", e.message))?;
+        let auth = match &cfg.password {
+            Some(pw) => Some(Arc::new(AuthCfg { fp: auth::fingerprint(pw, &salt)?, salt })),
             None => None,
         };
+        db.blocking_write(seed::seed_if_empty).map_err(|e| format!("Seed: {}", e.message))?;
         Ok(Self {
             db,
             cfg: Arc::new(cfg),
-            password_hash,
+            auth,
             events: Events::default(),
             limiter: Arc::new(auth::RateLimiter::default()),
             assets_dir: Arc::new(assets_dir),

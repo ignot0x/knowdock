@@ -8,6 +8,8 @@ Fehlerformat: `{ "error": "code", "message": "text" }` mit passendem HTTP-Status
 Passwort aus env `KNOWDOCK_PASSWORD`. Ist es nicht gesetzt, ist Auth deaktiviert (`/api/me` liefert dann `{"auth":false}`) und es wird beim Start eine Warnung geloggt.
 Session: Cookie `kd_session` (HttpOnly, SameSite=Strict, Path=/, Secure wenn `KNOWDOCK_SECURE_COOKIE=1`), 30 Tage gültig, serverseitig in SQLite.
 Alle `/api/*` außer `/api/health`, `/api/login`, `/api/me` liefern ohne gültige Session `401 {"error":"unauthorized"}`.
+Sessions sind an einen Fingerprint des aktuellen Passworts gebunden: Nach einer Änderung von `KNOWDOCK_PASSWORD` (und Neustart) sind alle bestehenden Sessions ungültig.
+Login-Rate-Limit pro Client-IP (TCP-Gegenstelle). Mit `KNOWDOCK_TRUST_PROXY=1` (Default aus) wird stattdessen die letzte IP aus `X-Forwarded-For` verwendet – nur aktivieren, wenn knowdock ausschließlich über einen eigenen Reverse-Proxy erreichbar ist, der den Header setzt.
 
 | Methode | Pfad | Body | Antwort |
 |---|---|---|---|

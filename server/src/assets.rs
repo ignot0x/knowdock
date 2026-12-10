@@ -140,3 +140,69 @@ pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResul
     );
     Ok(res)
 }
+
+/// Mindestalter, ab dem unreferenzierte Uploads gelöscht werden (könnten gerade eingefügt werden).
+pub const ORPHAN_MIN_AGE_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Löscht Assets (DB + Datei), die in keinem Seiteninhalt (inkl. Papierkorb) vorkommen und
+/// älter als `min_age_ms` sind. Entfernt außerdem verwaiste Dateien ohne DB-Eintrag
+/// (z.B. abgebrochene Uploads) gleichen Mindestalters. Liefert die Anzahl gelöschter Assets.
+pub async fn cleanup(st: &AppState, min_age_ms: i64) -> ApiResult<usize> {
+    let cutoff = now_ms() - min_age_ms;
+    let (orphans, known) = st
+        .db
+        .write(move |c| {
+            let orphans: Vec<String> = {
+                let mut stmt = c.prepare(
+                    "SELECT a.id FROM assets a WHERE a.created <= ?1 \
+                     AND NOT EXISTS (SELECT 1 FROM pages p WHERE instr(p.content, a.id) > 0)",
+                )?;
+                let rows = stmt.query_map([cutoff], |r| r.get::<_, String>(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for id in &orphans {
+                c.execute("DELETE FROM assets WHERE id = ?1", [id])?;
+            }
+            let known: std::collections::HashSet<String> = {
+                let mut stmt = c.prepare("SELECT id FROM assets")?;
+                let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            Ok((orphans, known))
+        })
+        .await?;
+    for id in &orphans {
+        match tokio::fs::remove_file(st.assets_dir.join(id)).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!(%id, error = %e, "asset-datei nicht löschbar"),
+        }
+    }
+    // Dateien ohne DB-Eintrag
+    let mut dir = tokio::fs::read_dir(&*st.assets_dir).await?;
+    while let Some(entry) = dir.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if known.contains(&name) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata().await else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(i64::MAX);
+        if modified <= cutoff
+            && let Err(e) = tokio::fs::remove_file(entry.path()).await
+        {
+            tracing::warn!(file = %name, error = %e, "verwaiste datei nicht löschbar");
+        }
+    }
+    if !orphans.is_empty() {
+        tracing::info!(count = orphans.len(), "unreferenzierte assets gelöscht");
+    }
+    Ok(orphans.len())
+}

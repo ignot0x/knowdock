@@ -4,3 +4,4 @@ server/target/
 data/
 *.log
 .env
+server/target-run/

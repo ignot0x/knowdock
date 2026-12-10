@@ -54,6 +54,15 @@ impl Db {
         })
     }
 
+    /// Synchroner Schreibzugriff (nur für Start-Initialisierung, nicht im async-Kontext verwenden).
+    pub fn blocking_write<T>(&self, f: impl FnOnce(&Transaction) -> ApiResult<T>) -> ApiResult<T> {
+        let mut conn = lock(&self.inner.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let r = f(&tx)?;
+        tx.commit()?;
+        Ok(r)
+    }
+
     /// Lesezugriff in einer (konsistenten) Lese-Transaktion.
     pub async fn read<T, F>(&self, f: F) -> ApiResult<T>
     where
@@ -161,6 +170,14 @@ const MIGRATIONS: &[&str] = &[
         INSERT INTO pages_fts(pages_fts, rowid, title, content) VALUES ('delete', old.rid, old.title, old.content);
         INSERT INTO pages_fts(rowid, title, content) VALUES (new.rid, new.title, new.content);
     END;
+    "#,
+    // v2: Sessions an Passwort-Fingerprint binden, Metadaten (Installations-Salt, Seed-Flag)
+    r#"
+    ALTER TABLE sessions ADD COLUMN fp TEXT NOT NULL DEFAULT '';
+    CREATE TABLE meta (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) WITHOUT ROWID;
     "#,
 ];
 
