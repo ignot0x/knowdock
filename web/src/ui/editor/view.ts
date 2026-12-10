@@ -6,10 +6,12 @@
 import type { ImageHandle, Page, Renderer, SearchResult } from '../../contracts';
 import { Doc, cmpPos, cursor, endOf, eqPos, pos, selEmpty, selFrom, selTo, wordStep, charStep, type Pos, type Sel } from '../../core/editor/doc';
 import { History, type Change, type EditKind } from '../../core/editor/history';
-import { listContinuation, outdent, toggleTask, toggleWrap, linePrefixLen } from '../../core/editor/commands';
+import { adjustPaste, listContinuation, outdent, toggleTask, toggleWrap, linePrefixLen } from '../../core/editor/commands';
 import { findBlock, isListType, parseBlocks, reparse, type Block } from '../../core/md/blocks';
-import { splitRow, parseTable, serializeTable, emptyTable, insertRow, deleteRow, insertCol, deleteCol, type Align } from '../../core/md/table';
+import { splitRow, parseTable, serializeTable, emptyTable, insertRow, deleteRow, insertCol, deleteCol, escapeCell, type Align } from '../../core/md/table';
 import { fuzzyFilter } from '../../core/fuzzy';
+import { dataUrlToFile, domToMarkdown, htmlHasText, htmlIsSemantic } from '../../core/md/html';
+import { markdownToHtml } from '../../core/md/toHtml';
 import { invalidate, sched, type Animator } from '../../core/scheduler';
 import type { Store } from '../../core/store';
 import { baseline, fit, icon, iconButton, label, panel, snippet } from '../draw';
@@ -90,6 +92,10 @@ export class EditorView implements TextTarget, Handler, Animator {
   private tops = new Float64Array(1);
   private topsValid = false;
   private goalX = -1;
+  /** Caret-Affinität am weichen Umbruch: Caret am Ende der oberen visuellen Zeile anzeigen */
+  private upKey = -1;
+  /** von posAt gesetzt: Treffer lag hinter dem Ende einer umbrochenen Zeile */
+  private posUp = false;
   private selKey = 0;
   private blinkOn = true;
   private blinkTimer = 0;
@@ -106,6 +112,13 @@ export class EditorView implements TextTarget, Handler, Animator {
   private dragWord: [Pos, Pos] | null = null;
   private dragLineMode = false;
   private autoDy = 0;
+  /** Touch-Selektion: Griffe/Mini-Toolbar sichtbar, solange selKey === touchKey */
+  private touchKey = -1;
+  /** 0 = kein Griff, 1 = Anfangs-, 2 = End-Griff wird gezogen */
+  private hdrag = 0;
+  /** Versatz Finger ↔ Caret-Mitte beim Griff-Ziehen */
+  private dragOffY = 0;
+  private dragOffX = 0;
   private pendingHot: Hot | null = null;
   private pendingHotLine = -1;
   private ctx: LCtx;
@@ -226,6 +239,10 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.closePopup();
     this.realignLeftTable(null);
     this.lastTableBlock = null;
+    this.touchKey = -1;
+    this.hdrag = 0;
+    this.drag = 'none';
+    this.autoDy = 0;
     invalidate();
   }
 
@@ -482,7 +499,10 @@ export class EditorView implements TextTarget, Handler, Animator {
         p = this.posAt(this.goalX, y);
       }
     }
+    const up = this.posUp;
+    this.posUp = false;
     this.moveTo(p, extend, true);
+    if (up) this.upKey = this.selKey;
   }
 
   private home(extend: boolean, doc: boolean): void {
@@ -490,9 +510,9 @@ export class EditorView implements TextTarget, Handler, Animator {
     const h = this.sel.head;
     const cell = this.cellAt(h);
     if (cell) { this.moveTo(pos(h.line, cell.cells[cell.c].start), extend); return; }
-    // visuelle Zeile zuerst
-    const vr = this.visualRowBounds(h);
-    let target = vr ? vr[0] : 0;
+    // visuelle Zeile zuerst, beim zweiten Mal Zeilenanfang
+    const f = this.findBoxRow(h, this.upKey === this.selKey);
+    let target = f ? f.box.d2s[f.row.dStart] : 0;
     const min = Math.max(this.minCol(h.line), linePrefixLen(this.doc.lines[h.line]));
     if (target === h.col || target < min) target = h.col === min ? 0 : min;
     target = Math.max(this.minCol(h.line), target);
@@ -504,22 +524,17 @@ export class EditorView implements TextTarget, Handler, Animator {
     const h = this.sel.head;
     const cell = this.cellAt(h);
     if (cell) { this.moveTo(pos(h.line, cell.cells[cell.c].end), extend); return; }
-    const vr = this.visualRowBounds(h);
-    let target = vr ? vr[1] : this.doc.lines[h.line].length;
-    if (target === h.col) target = this.doc.lines[h.line].length;
-    this.moveTo(pos(h.line, target), extend);
-  }
-
-  private visualRowBounds(p: Pos): [number, number] | null {
-    const f = this.findBoxRow(p);
-    if (!f) return null;
-    const { box, row } = f;
-    let endD = row.dEnd;
-    if (row !== box.rows[box.rows.length - 1]) {
-      // vor Leerzeichen am Umbruch
-      endD = Math.max(row.dStart, row.dEnd - 1);
+    // Ende der visuellen Zeile: hinter das Leerzeichen am Umbruch, aber oben anzeigen
+    const f = this.findBoxRow(h, this.upKey === this.selKey);
+    if (f && f.row !== f.box.rows[f.box.rows.length - 1]) {
+      const c = f.box.d2s[f.row.dEnd];
+      if (c >= h.col) {
+        this.moveTo(pos(h.line, c), extend);
+        this.upKey = this.selKey;
+        return;
+      }
     }
-    return [box.d2s[row.dStart], box.d2s[endD]];
+    this.moveTo(pos(h.line, this.doc.lines[h.line].length), extend);
   }
 
   selectAll(): void {
@@ -1079,27 +1094,124 @@ export class EditorView implements TextTarget, Handler, Animator {
     return this.doc.getRange(selFrom(this.sel), selTo(this.sel));
   }
 
+  /** Auswahl als einfaches gerendertes HTML (für `text/html` in der Zwischenablage) */
+  copyHtml(): string | null {
+    const t = this.copyText();
+    return t == null ? null : markdownToHtml(t);
+  }
+
   cut(): void {
     if (!selEmpty(this.sel)) this.insertText('', 'other');
   }
 
   paste(dt: DataTransfer): void {
+    // Bild-Dateien in der Zwischenablage → Upload
     const files: File[] = [];
     for (let i = 0; i < dt.files.length; i++) if (dt.files[i].type.startsWith('image/')) files.push(dt.files[i]);
-    if (files.length) { void this.insertImages(files); return; }
-    let t = dt.getData('text/markdown') || dt.getData('text/plain');
-    if (!t) return;
+    if (!files.length) {
+      // manche Browser liefern Zwischenablage-Bilder nur über items
+      for (let i = 0; i < dt.items.length; i++) {
+        const it = dt.items[i];
+        if (it.kind !== 'file' || !it.type.startsWith('image/')) continue;
+        const f = it.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    const inCell = !!this.cellAt(this.sel.head);
+    const inCode = this.currentBlock?.type === 'code';
+    let t = dt.getData('text/markdown');
+    const html = !t && !inCode ? dt.getData('text/html') : '';
+    const useHtml = !!html && htmlIsSemantic(html);
+    // Office & Co. legen zusätzlich ein Vorschaubild des Textes in die Zwischenablage: HTML bevorzugen,
+    // wenn es echten Text oder eingebettete Bilder enthält (sonst ist das Bild der eigentliche Inhalt)
+    if (files.length && !(useHtml && (htmlHasText(html) || RE_DATA_IMG.test(html)))) { void this.insertImages(files); return; }
+    if (useHtml) {
+      if (RE_DATA_IMG.test(html)) { void this.pasteHtmlImages(html, dt.getData('text/plain'), inCell); return; }
+      t = domToMarkdown(html);
+    }
+    if (!t) t = dt.getData('text/plain');
+    if (t) this.pasteMarkdown(t, inCell, inCode);
+  }
+
+  /** fügt (konvertierten) Text ein; Block-Inhalt mitten in einer Zeile bekommt eigene Zeilen */
+  pasteMarkdown(t: string, inCell = false, inCode = false): void {
     t = t.replace(/\r\n?/g, '\n');
-    if (this.cellAt(this.sel.head)) t = t.replace(/\n/g, ' ').replace(/\|/g, '\\|');
+    if (inCell) {
+      this.insertText(escapeCell(t.replace(/\n+/g, ' ')), 'other');
+      return;
+    }
+    if (!inCode) {
+      const from = selFrom(this.sel);
+      const to = selTo(this.sel);
+      t = adjustPaste(this.doc.lines[from.line].slice(0, from.col), this.doc.lines[to.line].slice(to.col), t);
+    }
     this.insertText(t, 'other');
+  }
+
+  /** HTML mit eingebetteten data:-Bildern (Google Docs, Chat-Apps): hochladen, URLs einsetzen, konvertieren */
+  private async pasteHtmlImages(html: string, plain: string, inCell: boolean): Promise<void> {
+    const re = new RegExp(RE_DATA_IMG.source, 'gi');
+    const urls = new Map<string, string>();
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(html))) {
+      const src = m[1] ?? m[2];
+      if (urls.has(src)) continue;
+      urls.set(src, ''); // Platzhalter gegen doppelten Upload
+      const file = dataUrlToFile(src, `bild-${urls.size}`);
+      if (!file) continue;
+      this.host.toast('Bild wird hochgeladen …');
+      urls.set(src, (await this.host.uploadImage(file)) ?? '');
+    }
+    let out = '';
+    let last = 0;
+    re.lastIndex = 0;
+    while ((m = re.exec(html))) {
+      const src = m[1] ?? m[2];
+      out += html.slice(last, m.index);
+      const u = urls.get(src);
+      if (u) out += m[0].replace(src, u); // ohne URL (Upload fehlgeschlagen) fällt das Bild weg
+      last = m.index + m[0].length;
+    }
+    out += html.slice(last);
+    let t = domToMarkdown(out);
+    if (!t) t = plain;
+    if (t) this.pasteMarkdown(t, inCell, false);
   }
 
   async pasteFromClipboard(): Promise<void> {
     try {
-      const t = await navigator.clipboard.readText();
-      if (t) this.insertText(t.replace(/\r\n?/g, '\n'), 'other');
+      const inCell = !!this.cellAt(this.sel.head);
+      const inCode = this.currentBlock?.type === 'code';
+      let t = '';
+      const clip = navigator.clipboard as Clipboard | undefined;
+      if (clip?.read) {
+        try {
+          const items = await clip.read();
+          for (const it of items) {
+            const img = it.types.find((x) => x.startsWith('image/'));
+            if (it.types.includes('text/markdown')) {
+              try { t = await (await it.getType('text/markdown')).text(); } catch { /* Format nicht lesbar */ }
+              if (t) break;
+            }
+            const html = !inCode && it.types.includes('text/html') ? await (await it.getType('text/html')).text() : '';
+            const useHtml = !!html && htmlIsSemantic(html);
+            if (img && !(useHtml && (htmlHasText(html) || RE_DATA_IMG.test(html)))) {
+              await this.insertImages([imageFile(await it.getType(img), img)]);
+              return;
+            }
+            if (useHtml) {
+              if (RE_DATA_IMG.test(html)) { await this.pasteHtmlImages(html, '', inCell); return; }
+              t = domToMarkdown(html);
+              break;
+            }
+            if (it.types.includes('text/plain')) { t = await (await it.getType('text/plain')).text(); break; }
+          }
+        } catch { t = ''; }
+      }
+      if (!t) t = await navigator.clipboard.readText();
+      if (t) this.pasteMarkdown(t, inCell, inCode);
     } catch {
-      this.host.toast('Einfügen nicht erlaubt – bitte Strg+V nutzen', 'error');
+      this.host.toast('Einfügen aus der Zwischenablage nicht erlaubt', 'error');
     }
   }
 
@@ -1247,7 +1359,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return lo;
   }
 
-  private findBoxRow(p: Pos): { box: TBox; row: TBox['rows'][number]; d: number; bi: number } | null {
+  private findBoxRow(p: Pos, up = false): { box: TBox; row: TBox['rows'][number]; d: number; bi: number } | null {
     const bi = findBlock(this.blocks, p.line);
     const b = this.blocks[bi];
     if (!b) return null;
@@ -1268,7 +1380,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     let row = box.rows[box.rows.length - 1];
     for (let k = 0; k < box.rows.length; k++) {
       const rw = box.rows[k];
-      if (d >= rw.dStart && (d < rw.dEnd || k === box.rows.length - 1)) { row = rw; break; }
+      if (d >= rw.dStart && (d < rw.dEnd || (up && d === rw.dEnd && d > rw.dStart) || k === box.rows.length - 1)) { row = rw; break; }
     }
     return { box, row, d, bi };
   }
@@ -1277,7 +1389,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   caretCoords(p: Pos): { x: number; y: number; h: number } | null {
     if (!this.blocks.length || this.W <= 0) return null;
     this.ensureTops();
-    const f = this.findBoxRow(p);
+    const f = this.findBoxRow(p, this.upKey === this.selKey && eqPos(p, this.sel.head));
     this.ensureTops();
     if (!f) {
       const bi = findBlock(this.blocks, p.line);
@@ -1291,6 +1403,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   /** Position aus Inhalt-Koordinaten (x rel. Inhalt-links, y rel. Blöcke-oben) */
   posAt(x: number, y: number): Pos {
     this.ensureTops();
+    this.posUp = false;
     if (y < 0) return pos(0, this.minCol(0));
     if (y >= this.tops[this.blocks.length]) return this.doc.end();
     const bi = this.blockAtY(y);
@@ -1319,8 +1432,8 @@ export class EditorView implements TextTarget, Handler, Animator {
       if (Math.abs(rw.xs[k] - rx) < Math.abs(rw.xs[di] - rx)) di = k;
       else if (rw.xs[k] > rx) break;
     }
-    // am Umbruch: Caret nicht hinter das Leerzeichen am Zeilenende setzen
-    if (di === n && bestRow < best.rows.length - 1 && n > 0) di = n - 1;
+    // hinter dem Ende einer umbrochenen Zeile: Caret hinter das Leerzeichen, aber oben anzeigen
+    this.posUp = di === n && bestRow < best.rows.length - 1 && n > 0;
     const col = best.d2s[rw.dStart + di];
     return pos(b.start + best.line, col);
   }
@@ -1456,6 +1569,7 @@ export class EditorView implements TextTarget, Handler, Animator {
           r.fillRect(Math.round(cx), cy + 2, 2, c.h - 4, th.accent);
         }
       }
+      if (this.touchActive() && !selEmpty(this.sel)) this.drawHandles(ui, th, by0);
     }
 
     // Backlinks
@@ -1480,8 +1594,168 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
     ui.popClip();
     this.scroll.bar(r, ui, th, x + w, y, h);
+    if (this.hasFocus && this.touchActive() && !this.hdrag && !this.popup) this.drawTouchBar(ui, th, by0);
     if (this.searchOpen) this.drawSearch(ui, th);
     if (this.popup) this.updatePopupPosition();
+  }
+
+  // ================================================================ Touch-Selektion
+
+  private touchActive(): boolean {
+    return this.hdrag !== 0 || this.touchKey === this.selKey;
+  }
+
+  /** Touch-Selektionsmodus für die aktuelle Selektion aktivieren */
+  private touchMode(): void {
+    this.touchKey = this.selKey;
+    invalidate();
+  }
+
+  /** Griff: Stiel (Caret-Höhe) + Quadrat darunter, links- bzw. rechtsbündig zur Caret-Linie */
+  private drawHandle(ui: UI, th: Theme, c: { x: number; y: number; h: number }, by0: number, left: boolean): void {
+    const r = this.host.r;
+    const y = by0 + c.y;
+    if (y + c.h <= this.vy || y >= this.vy + this.vh) return;
+    const S = 12;
+    const x = Math.round(this.cx + c.x);
+    const sx = left ? x - S + 1 : x - 1;
+    const sy = y + c.h + 4;
+    r.fillRect(x - 1, y, 2, c.h + 4, th.accent);
+    r.strokeRect(sx - 1, sy - 1, S + 2, S + 2, th.bg, 1);
+    r.fillRect(sx, sy, S, S, th.accent);
+    // großzügiges Touch-Ziel, seitlich versetzt, damit sich beide Griffe nicht überdecken
+    ui.hit(left ? sx - 16 : sx - 4, sy - 14, S + 20, S + 28, this, left ? 'hA' : 'hB', 'grab');
+  }
+
+  private drawHandles(ui: UI, th: Theme, by0: number): void {
+    const a = this.caretCoords(selFrom(this.sel));
+    const z = this.caretCoords(selTo(this.sel));
+    if (a) this.drawHandle(ui, th, a, by0, true);
+    if (z) this.drawHandle(ui, th, z, by0, false);
+  }
+
+  private touchTools(): [string, string][] {
+    const has = !selEmpty(this.sel);
+    TB_ITEMS.length = 0;
+    if (has) { TB_ITEMS.push(TB_ALL[0], TB_ALL[1]); }
+    TB_ITEMS.push(TB_ALL[2]);
+    if (has) { TB_ITEMS.push(TB_ALL[3], TB_ALL[4]); }
+    if (this.cellAt(this.sel.head)) TB_ITEMS.push(TB_ALL[5]);
+    return TB_ITEMS;
+  }
+
+  private drawTouchBar(ui: UI, th: Theme, by0: number): void {
+    const r = this.host.r;
+    const a = this.caretCoords(selFrom(this.sel));
+    const z = this.caretCoords(selTo(this.sel));
+    if (!a || !z) return;
+    const items = this.touchTools();
+    const H = 40;
+    const f = fonts.ui;
+    // Innenabstand je Button: auf schmalen Bildschirmen enger
+    let pad = 24;
+    let w = items.length - 1;
+    for (const it of items) w += Math.ceil(r.measure(it[1], f)) + pad;
+    if (w > this.vw - 16) {
+      pad = 14;
+      w = items.length - 1;
+      for (const it of items) w += Math.ceil(r.measure(it[1], f)) + pad;
+    }
+    const topY = by0 + a.y;
+    const botY = by0 + z.y + z.h + 20;
+    let y = topY - H - 12;
+    if (y < this.vy + 4) y = Math.min(botY + 8, this.vy + this.vh - H - 8);
+    if (topY > this.vy + this.vh || botY < this.vy) return;
+    const mid = a.y === z.y ? (a.x + z.x) / 2 : a.x;
+    const x = Math.round(Math.max(this.vx + 8, Math.min(this.vx + this.vw - w - 8, this.cx + mid - w / 2)));
+    panel(r, th, x, y, w, H);
+    let xx = x;
+    for (let k = 0; k < items.length; k++) {
+      const [id, txt] = items[k];
+      const bw = Math.ceil(r.measure(txt, f)) + pad;
+      if (k > 0) { r.fillRect(xx, y + 8, 1, H - 16, th.line); xx += 1; }
+      if (ui.isActive(this, id)) r.fillRect(xx, y + 1, bw, H - 2, th.bgHover);
+      r.text(txt, xx + pad / 2, baseline(r, f, y, H), id === 'tb:bold' ? fontsX.uiBold : f, th.text);
+      ui.hit(xx, y, bw, H, this, id, 'pointer');
+      xx += bw;
+    }
+  }
+
+  private touchAction(id: string): void {
+    switch (id) {
+      // nach der Aktion bleibt die Mini-Toolbar aktiv (Auswahl bleibt, sonst nur „Einfügen“)
+      case 'tb:copy': void this.copyToClipboard(false).then(() => this.touchMode()); break;
+      case 'tb:cut': void this.copyToClipboard(true).then(() => this.touchMode()); break;
+      case 'tb:paste': void this.pasteFromClipboard().then(() => this.touchMode()); break;
+      case 'tb:bold': this.wrapSel('**'); this.touchMode(); break;
+      case 'tb:link': this.makeLink(); this.touchMode(); break;
+      case 'tb:table': {
+        this.touchKey = -1;
+        const cell = this.cellAt(this.sel.head);
+        const c = this.caretCoords(this.sel.head);
+        if (cell && c) this.tableMenu(cell.bi, cell.row, cell.c, this.cx + c.x, this.screenY(c.y) + c.h);
+        break;
+      }
+    }
+    invalidate();
+  }
+
+  /** Position ein Zeichen vor/nach p (auch über Zeilengrenzen); null = Dokumentende */
+  private stepPos(p: Pos, dir: 1 | -1): Pos | null {
+    const s = this.doc.lines[p.line];
+    if (dir > 0) {
+      if (p.col < s.length) return pos(p.line, charStep(s, p.col, 1));
+      return p.line + 1 < this.doc.lineCount ? pos(p.line + 1, 0) : null;
+    }
+    if (p.col > 0) return pos(p.line, charStep(s, p.col, -1));
+    return p.line > 0 ? pos(p.line - 1, this.doc.lines[p.line - 1].length) : null;
+  }
+
+  private handleEv(e: UIEvent, which: 'hA' | 'hB'): boolean {
+    switch (e.type) {
+      case 'down': {
+        const from = selFrom(this.sel);
+        const to = selTo(this.sel);
+        const moving = which === 'hA' ? from : to;
+        const c = this.caretCoords(moving);
+        // gezogener Griff = head, der andere bleibt Anker
+        this.sel = { anchor: which === 'hA' ? to : from, head: moving };
+        this.selKey++;
+        this.hdrag = which === 'hA' ? 1 : 2;
+        this.drag = 'select';
+        this.dragWord = null;
+        this.dragLineMode = false;
+        this.dragOffX = c ? e.x - (this.cx + c.x) : 0;
+        this.dragOffY = c ? e.y - (this.screenY(c.y) + c.h / 2) : 0;
+        invalidate();
+        return true;
+      }
+      case 'move': {
+        if (!this.hdrag) return true;
+        this.autoDy = e.y < this.vy + 24 ? -(this.vy + 24 - e.y) : e.y > this.vy + this.vh - 24 ? e.y - (this.vy + this.vh - 24) : 0;
+        if (this.autoDy) sched.animate(this);
+        this.dragTo(e.x, e.y);
+        // Griffe nicht überkreuzen lassen: der gezogene bleibt vor (A) bzw. hinter (B) dem festen Ende
+        const a = this.sel.anchor;
+        if (this.hdrag === 1 ? cmpPos(this.sel.head, a) >= 0 : cmpPos(this.sel.head, a) <= 0) {
+          const q = this.stepPos(a, this.hdrag === 1 ? -1 : 1);
+          if (q) this.sel = { anchor: a, head: q };
+        }
+        return true;
+      }
+      case 'up':
+      case 'cancel':
+        this.hdrag = 0;
+        this.drag = 'none';
+        this.autoDy = 0;
+        this.dragOffX = 0;
+        this.dragOffY = 0;
+        this.history.breakGroup();
+        this.host.input.sync();
+        this.touchMode();
+        return true;
+    }
+    return true;
   }
 
   private updatePopupPosition(): void {
@@ -1639,6 +1913,11 @@ export class EditorView implements TextTarget, Handler, Animator {
       if (e.type === 'click') this.host.openPage((arg as SearchResult).id);
       return true;
     }
+    if (arg === 'hA' || arg === 'hB') return this.handleEv(e, arg);
+    if (typeof arg === 'string' && arg.startsWith('tb:')) {
+      if (e.type === 'click') this.touchAction(arg);
+      return true;
+    }
     if (arg !== 'doc') return false;
     if (e.type === 'wheel' || e.type === 'hover') return false;
     const cx = e.x - this.cx;
@@ -1667,6 +1946,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         }
         if (e.touch) return true; // Caret erst beim Tap (kein Scroll)
         const p = this.posAt(cx, cy);
+        const up = this.posUp;
         if (e.clicks === 2) {
           const [a, z] = this.doc.wordAt(p);
           this.dragWord = [pos(p.line, a), pos(p.line, z)];
@@ -1681,6 +1961,7 @@ export class EditorView implements TextTarget, Handler, Animator {
           this.dragWord = null;
           this.dragLineMode = false;
           this.setSel(e.shift ? { anchor: this.sel.anchor, head: p } : cursor(p));
+          if (up) this.upKey = this.selKey;
         }
         this.drag = 'select';
         this.focus();
@@ -1713,28 +1994,38 @@ export class EditorView implements TextTarget, Handler, Animator {
         }
         if (e.touch) {
           const p = this.posAt(cx, cy);
+          const up = this.posUp;
           if (e.clicks === 2) {
             const [a, z] = this.doc.wordAt(p);
             this.setSel({ anchor: pos(p.line, a), head: pos(p.line, z) });
-          } else this.setSel(cursor(p));
-          this.focus(true);
+            this.touchMode();
+            this.focus(false); // Wortwahl: keine Tastatur
+          } else {
+            this.setSel(cursor(p));
+            if (up) this.upKey = this.selKey;
+            this.focus(true);
+          }
         }
         return true;
       }
       case 'long':
       case 'context': {
-        const cell = this.cellAt(this.posAt(cx, cy));
-        if (e.type === 'long' || selEmpty(this.sel)) {
+        if (e.type === 'long') {
+          // Touch: Wort unter dem Finger wählen + Mini-Toolbar (kein Kontextmenü)
           const p = this.posAt(cx, cy);
-          if (e.type === 'long') {
-            const [a, z] = this.doc.wordAt(p);
-            this.setSel(z > a ? { anchor: pos(p.line, a), head: pos(p.line, z) } : cursor(p));
-            this.focus(false);
-          } else {
-            const inside = cmpPos(p, selFrom(this.sel)) >= 0 && cmpPos(p, selTo(this.sel)) <= 0;
-            if (!inside) this.setSel(cursor(p));
-            this.focus();
-          }
+          const [a, z] = this.doc.wordAt(p);
+          const word = this.doc.lines[p.line].slice(a, z);
+          this.setSel(z > a && word.trim() ? { anchor: pos(p.line, a), head: pos(p.line, z) } : cursor(p));
+          this.focus(false);
+          this.touchMode();
+          return true;
+        }
+        const cell = this.cellAt(this.posAt(cx, cy));
+        if (selEmpty(this.sel)) {
+          const p = this.posAt(cx, cy);
+          const inside = cmpPos(p, selFrom(this.sel)) >= 0 && cmpPos(p, selTo(this.sel)) <= 0;
+          if (!inside) this.setSel(cursor(p));
+          this.focus();
         }
         if (cell) {
           this.tableMenu(cell.bi, cell.row, cell.c, e.x, e.y);
@@ -1769,11 +2060,23 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.host.openMenu(m);
   }
 
+  /** Kopieren/Ausschneiden über die asynchrone Clipboard-API (Menü, Mini-Toolbar): Markdown + HTML */
   async copyToClipboard(cut: boolean): Promise<void> {
     const t = this.copyText();
     if (t == null) return;
     try {
-      await navigator.clipboard.writeText(t);
+      const clip = navigator.clipboard;
+      let ok = false;
+      if (clip?.write && typeof ClipboardItem !== 'undefined') {
+        try {
+          await clip.write([new ClipboardItem({
+            'text/plain': new Blob([t], { type: 'text/plain' }),
+            'text/html': new Blob([markdownToHtml(t)], { type: 'text/html' }),
+          })]);
+          ok = true;
+        } catch { /* ältere Browser: nur Text */ }
+      }
+      if (!ok) await clip.writeText(t);
       if (cut) this.insertText('', 'other');
     } catch {
       this.host.toast('Zwischenablage nicht verfügbar', 'error');
@@ -1781,6 +2084,8 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   private dragTo(sx: number, sy: number): void {
+    sx -= this.dragOffX;
+    sy -= this.dragOffY;
     const cy = Math.max(this.vy, Math.min(this.vy + this.vh - 1, sy));
     const p = this.posAt(sx - this.cx, cy - this.vy - this.blocksY + this.scroll.y);
     let anchor = this.sel.anchor;
@@ -1795,8 +2100,10 @@ export class EditorView implements TextTarget, Handler, Animator {
       if (p.line >= a.line) head = p.line + 1 < this.doc.lineCount ? pos(p.line + 1, 0) : pos(p.line, this.doc.lines[p.line].length);
       else head = pos(p.line, 0);
     }
+    const up = this.posUp && !this.dragWord && !this.dragLineMode;
     this.sel = { anchor, head };
     this.selKey++;
+    if (up) this.upKey = this.selKey;
     this.goalX = -1;
     invalidate();
   }
@@ -1829,6 +2136,20 @@ export class EditorView implements TextTarget, Handler, Animator {
   get lineCount(): number {
     return this.doc.lineCount;
   }
+}
+
+const TB_ALL: [string, string][] = [
+  ['tb:copy', 'Kopieren'], ['tb:cut', 'Ausschneiden'], ['tb:paste', 'Einfügen'], ['tb:bold', 'Fett'], ['tb:link', 'Link'], ['tb:table', 'Tabelle'],
+];
+const TB_ITEMS: [string, string][] = [];
+
+/** <img> mit data:-URI (eingebettetes Bild aus Google Docs, Chat-Apps …) */
+const RE_DATA_IMG = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*?\bsrc\s*=\s*(?:"(data:image\/[^"]*)"|'(data:image\/[^']*)')(?:[^>"']|"[^"]*"|'[^']*')*>/i;
+
+/** Dateiname für ein Bild aus der Zwischenablage */
+function imageFile(b: Blob, mime: string): File {
+  const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/svg+xml' ? 'svg' : mime.slice(6).replace(/[^\w]/g, '') || 'png';
+  return new File([b], `bild.${ext}`, { type: mime });
 }
 
 export { selEmpty };

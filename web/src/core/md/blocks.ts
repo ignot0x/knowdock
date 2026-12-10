@@ -49,9 +49,15 @@ const RE_CALLOUT = /^ {0,3}> ?\[!([A-Za-z]+)\][+-]?[ \t]*/;
 const RE_IMAGE = /^[ \t]*!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)[ \t]*$/;
 const RE_DELIM = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const RE_BLANK = /^[ \t]*$/;
+const RE_BLOCK_START = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])[ \t]+|`{3,}|~{3,}|\||-{3,}[ \t]*$|\*{3,}[ \t]*$|_{3,}[ \t]*$)/;
 
 export function isListType(t: BlockType): boolean {
   return t === 'bullet' || t === 'ordered' || t === 'task';
+}
+
+/** Beginnt die Zeile mit einem Block-Marker (Überschrift, Liste, Zitat, Fence, Tabelle, HR)? */
+export function startsBlock(line: string): boolean {
+  return RE_BLOCK_START.test(line);
 }
 
 function mk(type: BlockType, start: number, count: number): Block {

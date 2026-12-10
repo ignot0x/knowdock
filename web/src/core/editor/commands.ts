@@ -1,4 +1,5 @@
 /** Reine Hilfsfunktionen für Editor-Befehle (zeilenbasiert, testbar). */
+import { startsBlock } from '../md/blocks';
 
 const RE_ITEM = /^([ \t]*)([-*+]|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/;
 const RE_ITEM_EMPTY_TASK = /^([ \t]*)([-*+]|(\d{1,9})([.)]))([ \t]+)\[[ xX]\]$/;
@@ -97,4 +98,23 @@ export function toggleWrap(line: string, a: number, b: number, mark: string): { 
 export function linePrefixLen(line: string): number {
   const m = /^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|#{1,6}[ \t]+|[ \t]*>[ \t]?)/.exec(line);
   return m ? m[0].length : 0;
+}
+
+/**
+ * Block-Inhalt beim Einfügen auf eigene Zeilen legen: beginnt der Text mit einem Block-Marker
+ * (Überschrift, Liste, Zitat, Codeblock, Tabelle, HR) oder enthält er eine Leerzeile, bekommt er
+ * vor und nach dem umgebenden Zeilentext jeweils eine eigene Zeile.
+ * @param before Text der Zeile vor dem Caret
+ * @param after Text der Zeile nach dem Caret
+ */
+export function adjustPaste(before: string, after: string, text: string): string {
+  const lines = text.split('\n');
+  let block = false;
+  for (let i = 0; i < lines.length; i++) {
+    if ((i > 0 && !lines[i].trim()) || startsBlock(lines[i])) { block = true; break; }
+  }
+  if (!block) return text;
+  if (before) text = '\n' + text;
+  if (after.trim()) text += '\n';
+  return text;
 }

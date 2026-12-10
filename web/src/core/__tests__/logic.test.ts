@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseTable, serializeTable, splitRow, insertCol, insertRow, deleteCol } from '../md/table';
 import { History, type Change } from '../editor/history';
 import { cursor, pos, Doc } from '../editor/doc';
-import { listContinuation, toggleTask, toggleWrap, outdent } from '../editor/commands';
+import { listContinuation, toggleTask, toggleWrap, outdent, adjustPaste } from '../editor/commands';
 import { fuzzy, fuzzyFilter } from '../fuzzy';
 
 describe('Tabellen', () => {
@@ -120,6 +120,20 @@ describe('Listen-Fortsetzung', () => {
     expect(toggleWrap('ab **cd**', 5, 7, '**')).toEqual({ line: 'ab cd', a: 3, b: 5 });
     expect(outdent('    x')).toBe('x');
     expect(outdent('\t\tx')).toBe('\tx');
+  });
+});
+
+describe('Paste', () => {
+  it('Block-Inhalt bekommt eigene Zeilen, Fließtext nicht', () => {
+    expect(adjustPaste('', '', '# Titel')).toBe('# Titel');
+    expect(adjustPaste('foo ', 'bar', '# Titel')).toBe('\n# Titel\n');
+    expect(adjustPaste('foo', '', '- a\n- b')).toBe('\n- a\n- b');
+    expect(adjustPaste('', 'bar', '- a\n- b')).toBe('- a\n- b\n');
+    expect(adjustPaste('foo', 'bar', 'a\n\nb')).toBe('\na\n\nb\n');
+    expect(adjustPaste('foo ', 'bar', 'nur Text')).toBe('nur Text');
+    expect(adjustPaste('foo ', 'bar', 'a\nb')).toBe('a\nb');
+    expect(adjustPaste('  ', '', '> q')).toBe('\n> q');
+    expect(adjustPaste('x', '  ', '| a | b |\n| --- | --- |')).toBe('\n| a | b |\n| --- | --- |');
   });
 });
 

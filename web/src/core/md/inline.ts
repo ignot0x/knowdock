@@ -228,6 +228,18 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
   push(out, textStart, end, flags, href);
 }
 
+/**
+ * URL für die Ausgabe entschärfen: nur http(s), mailto und relative URLs; sonst null.
+ * (Steuerzeichen entfernen, damit z.B. „java\nscript:“ nicht durchrutscht.)
+ */
+export function safeUrl(u: string): string | null {
+  const t = u.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!t) return null;
+  if (/^(https?:|mailto:)/i.test(t)) return t;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(t)) return null;
+  return t;
+}
+
 /** Parst [from, to) einer Zeile. */
 export function parseInline(s: string, from = 0, to = s.length): Span[] {
   const out: Span[] = [];

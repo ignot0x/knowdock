@@ -22,6 +22,8 @@ export interface TextTarget {
   copyText(): string | null;
   /** markierter Text als einfacher Text (optional, sonst copyText) */
   copyPlain?(): string | null;
+  /** markierter Text als einfaches gerendertes HTML (optional, für text/html) */
+  copyHtml?(): string | null;
   cut(): void;
   paste(dt: DataTransfer): void;
   /** Laufende IME-Komposition (null = beendet) */
@@ -222,9 +224,10 @@ export class Input {
     const md = t.copyText();
     if (md == null) return;
     e.preventDefault();
-    const plain = t.copyPlain?.() ?? md;
-    e.clipboardData.setData('text/plain', plain === md ? md : plain);
+    e.clipboardData.setData('text/plain', t.copyPlain?.() ?? md);
     e.clipboardData.setData('text/markdown', md);
+    const html = t.copyHtml?.();
+    if (html) e.clipboardData.setData('text/html', html);
     if (cut) {
       t.cut();
       invalidate();

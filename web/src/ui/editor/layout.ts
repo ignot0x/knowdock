@@ -7,6 +7,7 @@ import type { Color, FontSpec, ImageHandle, Renderer, TextRun } from '../../cont
 import { calloutPrefixLen, quotePrefixLen, type Block } from '../../core/md/blocks';
 import { BOLD, CODE, ITALIC, LINK, MARK, STRIKE, WIKI, parseInline, type Span } from '../../core/md/inline';
 import { splitRow, parseTable, type Align } from '../../core/md/table';
+import { TOK_KINDS, highlightLine, tokColors, type TokKind } from '../code/highlight';
 import { fonts, leading, withAlpha, type Theme } from '../theme';
 
 export const K_RECT = 0;
@@ -157,9 +158,61 @@ interface BoxOpts {
   extraFlags: number;
   align: Align;
   cell: number;
+  /** Syntax-Tokens der Zeile (Codeblock): Zeichnen pro Token-Lauf */
+  toks?: Uint32Array | null;
+  /** Farben je Token-Art */
+  tokCols?: Record<TokKind, Color> | null;
 }
 
 const RAW_SPAN: Span[] = [];
+
+// ------------------------------------------------------------------ Syntax-Tokens (pro Block gecacht)
+
+interface TokLine {
+  src: string;
+  /** Zustand am Zeilenanfang */
+  start: number;
+  toks: Uint32Array;
+  /** Zustand am Zeilenende */
+  end: number;
+}
+
+interface TokCache {
+  lang: string;
+  lines: TokLine[];
+}
+
+const tokCache = new WeakMap<Block, TokCache>();
+
+/**
+ * Tokens der Codezeilen [from, to) eines Blocks. Nur Zeilen, deren Text oder Eingangszustand sich
+ * geändert hat, werden neu zerlegt (der Cache hängt am Block-Objekt und wird am Quelltext geprüft).
+ */
+export function tokensFor(b: Block, lang: string, lines: string[], from: number, to: number): TokCache {
+  let c = tokCache.get(b);
+  if (!c) {
+    c = { lang, lines: [] };
+    tokCache.set(b, c);
+  } else if (c.lang !== lang) {
+    c.lang = lang;
+    c.lines.length = 0;
+  }
+  const n = to - from;
+  let state = 0;
+  for (let i = 0; i < n; i++) {
+    const src = lines[from + i];
+    const old = c.lines[i];
+    if (old && old.src === src && old.start === state) {
+      state = old.end;
+      continue;
+    }
+    const r = highlightLine(lang, src, state);
+    c.lines[i] = { src, start: state, toks: r.tokens, end: r.endState };
+    state = r.endState;
+  }
+  c.lines.length = n;
+  return c;
+}
 
 function colorFor(th: Theme, flags: number, base: Color): Color {
   if (flags & MARK) return th.textFaint;
@@ -241,6 +294,10 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
   const box: TBox = { line: relLine, sStart: s0, sEnd: s1, s2d, d2s, rows: [], x: o.x, y: o.y, w: o.maxW, h: 0, cell: o.cell };
   const bo = baseOff(r, o.font, o.lh);
   const fm = r.fontMetrics(o.font);
+  const toks = o.toks ?? null;
+  const tokCols = o.tokCols ?? null;
+  /** laufender Token-Index (Tokens sind aufsteigend, die Zeilen laufen in Anzeige-Reihenfolge) */
+  let ti = 0;
   for (let li = 0; li < wl.length; li++) {
     const dStart = li === 0 ? 0 : wl[li].start;
     const dEnd = li === wl.length - 1 ? disp.length : wl[li + 1].start;
@@ -263,8 +320,30 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
       // Text-Items vorerst relativ; x wird nach Ausrichtung gesetzt
       if (flags & CODE && !(flags & MARK)) textItems.push(item(K_RECT, acc - 2, rowY + 3, w + 4, o.lh - 6, th.codeBg));
       else if (flags & CODE && o.active) textItems.push(item(K_RECT, acc, rowY + 3, w, o.lh - 6, th.codeBg));
-      const trimmed = sub.trimEnd();
-      if (trimmed.length) textItems.push(item(K_TEXT, acc, rowY + bo, w, 0, col, trimmed, run.font));
+      if (toks && tokCols) {
+        // Zeichnen pro Token-Lauf
+        const nt = toks.length;
+        let k = a;
+        while (k < b) {
+          const s = d2s[k];
+          while (ti + 1 < nt && (toks[ti + 1] >>> 8) <= s) ti++;
+          const kind = toks[ti] & 0xff;
+          let e = k + 1;
+          while (e < b && (ti + 1 >= nt || (toks[ti + 1] >>> 8) > d2s[e])) e++;
+          // führenden Leerraum nicht mitzeichnen, aber seine Breite einrechnen
+          const seg = disp.slice(k, e);
+          const txt = seg.trimEnd();
+          const lead = seg.length - seg.trimStart().length;
+          if (txt.length > lead) {
+            const x = acc + cp[k + lead - a];
+            textItems.push(item(K_TEXT, x, rowY + bo, acc + cp[e - a] - x, 0, tokCols[TOK_KINDS[kind]] ?? col, txt.slice(lead), run.font));
+          }
+          k = e;
+        }
+      } else {
+        const trimmed = sub.trimEnd();
+        if (trimmed.length) textItems.push(item(K_TEXT, acc, rowY + bo, w, 0, col, trimmed, run.font));
+      }
       if (flags & STRIKE && !(flags & MARK)) textItems.push(item(K_LINE, acc, rowY + bo - Math.round(fm.ascent * 0.32), w, 0, col));
       if ((flags & (LINK | WIKI)) && !(flags & MARK)) {
         textItems.push(item(K_RECT, acc, rowY + bo + 2, w, 1, withAlpha(col, 0.5)));
@@ -429,11 +508,15 @@ export function layoutBlock(L: LCtx, b: Block, W: number, key: number): BlockLay
       let y = mt + pad;
       const from = active ? 0 : 1;
       const to = active || !b.closed ? b.count : b.count - 1;
+      // Tokens der Codezeilen (ohne Fences); ohne Sprache kein Highlighting
+      const toks = b.info ? tokensFor(b, b.info, lines, b.start + 1, b.start + b.count - (b.closed ? 1 : 0)) : null;
+      const tokCols = toks ? tokColors(th) : null;
       for (let i = from; i < to; i++) {
         const s = lines[b.start + i];
         const fence = (i === 0) || (b.closed && i === b.count - 1);
         const bx = buildBox(L, lay, i, s, 0, s.length, {
           ...base, raw: true, x: pad, y, maxW: W - pad * 2, font: fonts.code, lh: CODE_LH, color: fence ? th.textFaint : th.text, markTo: 0,
+          toks: toks && !fence ? toks.lines[i - 1].toks : null, tokCols,
         });
         y += bx.h;
       }
