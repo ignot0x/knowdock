@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>knowdock · gfx bench</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0e0f11; color: #e8eaed; font: 12px/1.4 ui-monospace, monospace; overflow: hidden; }
+    #bar { position: fixed; top: 0; left: 0; right: 0; height: 32px; display: flex; gap: 12px; align-items: center; padding: 0 8px; background: #15171a; border-bottom: 1px solid #3a3f46; z-index: 2; }
+    #bar button { background: #0e0f11; color: #e8eaed; border: 1px solid #3a3f46; border-radius: 0; padding: 4px 8px; font: inherit; cursor: pointer; }
+    #bar button.on { background: #c6ff3d; color: #0a0b0c; border-color: #c6ff3d; }
+    #stats { margin-left: auto; white-space: pre; }
+    #stage { position: fixed; top: 33px; left: 0; right: 0; bottom: 0; display: flex; }
+    #stage canvas { flex: 1 1 0; min-width: 0; height: 100%; display: block; }
+    #stage .sep { width: 1px; background: #3a3f46; }
+    .label { position: absolute; top: 37px; padding: 2px 6px; background: #c6ff3d; color: #0a0b0c; z-index: 2; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <button data-mode="stress">Stress (50k Glyphen + 10k Rechtecke)</button>
+    <button data-mode="compare">Vergleich WebGL2 | Canvas2D</button>
+    <button id="backend">Backend: auto</button>
+    <span id="stats"></span>
+  </div>
+  <div id="stage"></div>
+  <script type="module" src="/src/gfx/bench.ts"></script>
+</body>
+</html>
