@@ -28,8 +28,8 @@ fn main() {
 }
 
 async fn run(cfg: Config) -> Result<(), String> {
-    if cfg.password.is_none() {
-        tracing::warn!("KNOWDOCK_PASSWORD nicht gesetzt – Authentifizierung ist DEAKTIVIERT");
+    if knowdock::legacy_password_set() {
+        tracing::warn!("KNOWDOCK_PASSWORD wird ignoriert – knowdock nutzt Konten (siehe /api/setup)");
     }
     let addr = cfg.addr.clone();
     tracing::info!(data = %cfg.data_dir.display(), "starte knowdock");

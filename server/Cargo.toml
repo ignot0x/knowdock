@@ -7,12 +7,17 @@ edition = "2024"
 [dependencies]
 argon2 = "0.6.0"
 axum = { version = "0.8.9", features = ["multipart", "macros"] }
+chacha20poly1305 = "0.10.1"
 futures-util = { version = "0.3.34", default-features = false }
+getrandom = "0.4.4"
+hmac = "0.12.1"
 mime_guess = { version = "2.0.5", default-features = false }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 rust-embed = "8.14.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha1 = "0.10.6"
+sha2 = "0.10.9"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "fs", "io-util"] }
 tower-http = { version = "0.7.1", features = ["compression-br", "compression-gzip", "trace"] }
 tracing = "0.1.44"

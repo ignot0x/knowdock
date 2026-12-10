@@ -13,6 +13,7 @@ use zip::{CompressionMethod, ZipWriter};
 
 use crate::AppState;
 use crate::assets::mime_ext;
+use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 
 struct ExPage {
@@ -81,6 +82,20 @@ fn rewrite_assets(content: &str, depth: usize, exts: &HashMap<String, String>) -
     out
 }
 
+/// Sammelt alle in einem Inhalt referenzierten Asset-IDs.
+fn collect_asset_ids(content: &str, out: &mut HashSet<String>) {
+    const PREFIX: &str = "/api/assets/";
+    let mut rest = content;
+    while let Some(pos) = rest.find(PREFIX) {
+        let after = &rest[pos + PREFIX.len()..];
+        let id_len = after.bytes().take_while(|b| b.is_ascii_hexdigit() || *b == b'-').count();
+        if id_len > 0 {
+            out.insert(after[..id_len].to_string());
+        }
+        rest = &after[id_len..];
+    }
+}
+
 struct Ctx<'a> {
     zip: ZipWriter<Cursor<Vec<u8>>>,
     children: HashMap<Option<String>, Vec<&'a ExPage>>,
@@ -117,8 +132,11 @@ fn write_level(ctx: &mut Ctx, parent: Option<String>, prefix: &str, depth: usize
     Ok(())
 }
 
-pub async fn export(State(st): State<AppState>) -> ApiResult<Response> {
+/// Export: nur eigene Seiten; Assets nur, wenn sie dem Benutzer gehören oder in einer
+/// exportierten Seite referenziert sind.
+pub async fn export(State(st): State<AppState>, auth: AuthUser) -> ApiResult<Response> {
     let assets_dir: PathBuf = (*st.assets_dir).clone();
+    let uid = auth.id.clone();
     let bytes = st
         .db
         .read(move |c| {
@@ -126,21 +144,30 @@ pub async fn export(State(st): State<AppState>) -> ApiResult<Response> {
             let mut parents = Vec::new();
             {
                 let mut stmt = c.prepare(
-                    "SELECT id, parent_id, title, content FROM pages WHERE deleted_at IS NULL ORDER BY sort_key, id",
+                    "SELECT id, parent_id, title, content FROM pages \
+                     WHERE deleted_at IS NULL AND owner_id = ?1 ORDER BY sort_key, id",
                 )?;
-                let mut rows = stmt.query([])?;
+                let mut rows = stmt.query([&uid])?;
                 while let Some(r) = rows.next()? {
                     pages.push(ExPage { id: r.get(0)?, title: r.get(2)?, content: r.get(3)? });
                     parents.push(r.get::<_, Option<String>>(1)?);
                 }
             }
+            let mut referenced = HashSet::new();
+            for p in &pages {
+                collect_asset_ids(&p.content, &mut referenced);
+            }
             let mut exts = HashMap::new();
             {
-                let mut stmt = c.prepare("SELECT id, mime FROM assets ORDER BY id")?;
+                let mut stmt = c.prepare("SELECT id, mime, owner_id FROM assets ORDER BY id")?;
                 let mut rows = stmt.query([])?;
                 while let Some(r) = rows.next()? {
+                    let id: String = r.get(0)?;
                     let mime: String = r.get(1)?;
-                    exts.insert(r.get::<_, String>(0)?, mime_ext(&mime).to_string());
+                    let owner: Option<String> = r.get(2)?;
+                    if owner.as_deref() == Some(uid.as_str()) || referenced.contains(&id) {
+                        exts.insert(id, mime_ext(&mime).to_string());
+                    }
                 }
             }
             let alive: HashSet<&str> = pages.iter().map(|p| p.id.as_str()).collect();

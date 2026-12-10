@@ -1,173 +1,46 @@
-//! Integrationstests: echter Router gegen temporäre Datenbank.
+//! Integrationstests: Seiten, Baum, Suche, Graph, Assets, Export, Events – mit Konten.
+
+mod common;
 
 use std::io::Read;
+use std::sync::Arc;
 
-use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{StatusCode, header};
+use common::{ADMIN_PW, app, id, open, up, upload};
 use http_body_util::BodyExt;
-use knowdock::{AppState, Config, router};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 use tower::ServiceExt;
 
-struct App {
-    router: Router,
-    state: AppState,
-    cookie: Option<String>,
-    dir: std::sync::Arc<TempDir>,
-}
-
-struct Res {
-    status: StatusCode,
-    headers: axum::http::HeaderMap,
-    bytes: Vec<u8>,
-}
-
-impl Res {
-    fn json(&self) -> Value {
-        serde_json::from_slice(&self.bytes).unwrap_or(Value::Null)
-    }
-}
-
-/// Startet eine Instanz auf `dir` (ohne Entfernen der Seed-Inhalte).
-fn open(dir: std::sync::Arc<TempDir>, password: Option<&str>, trust_proxy: bool) -> App {
-    let cfg = Config {
-        addr: "127.0.0.1:0".into(),
-        data_dir: dir.path().to_path_buf(),
-        password: password.map(str::to_owned),
-        secure_cookie: false,
-        trust_proxy,
-    };
-    let state = AppState::init(cfg).unwrap();
-    App { router: router(state.clone()), state, cookie: None, dir }
-}
-
-/// Frische Instanz mit leerer Datenbank (Seed-Inhalte entfernt).
-fn app(password: Option<&str>) -> App {
-    let a = open(std::sync::Arc::new(tempfile::tempdir().unwrap()), password, false);
-    a.state
-        .db
-        .blocking_write(|c| {
-            c.execute_batch("DELETE FROM pages; DELETE FROM links;")?;
-            Ok(())
-        })
-        .unwrap();
-    a
-}
-
-impl App {
-    async fn send(&self, req: Request<Body>) -> Res {
-        let res = self.router.clone().oneshot(req).await.unwrap();
-        let status = res.status();
-        let headers = res.headers().clone();
-        let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
-        Res { status, headers, bytes }
-    }
-
-    fn req(&self, method: &str, uri: &str) -> axum::http::request::Builder {
-        let mut b = Request::builder().method(method).uri(uri);
-        if let Some(c) = &self.cookie {
-            b = b.header(header::COOKIE, c);
-        }
-        b
-    }
-
-    async fn call(&self, method: &str, uri: &str, body: Option<Value>) -> Res {
-        let b = self.req(method, uri);
-        let req = match body {
-            Some(v) => b.header(header::CONTENT_TYPE, "application/json").body(Body::from(v.to_string())),
-            None => b.body(Body::empty()),
-        }
-        .unwrap();
-        self.send(req).await
-    }
-
-    async fn create(&self, body: Value) -> Value {
-        let r = self.call("POST", "/api/pages", Some(body)).await;
-        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
-        r.json()
-    }
-
-    async fn tree(&self) -> Vec<Value> {
-        let r = self.call("GET", "/api/tree", None).await;
-        assert_eq!(r.status, StatusCode::OK);
-        r.json()["pages"].as_array().unwrap().clone()
-    }
-
-    /// Titel der Kinder von `parent` in sortKey-Reihenfolge.
-    async fn children(&self, parent: Option<&str>) -> Vec<String> {
-        let mut kids: Vec<Value> = self.tree().await.into_iter().filter(|p| p["parentId"].as_str() == parent).collect();
-        kids.sort_by(|a, b| a["sortKey"].as_str().cmp(&b["sortKey"].as_str()));
-        kids.iter().map(|p| p["title"].as_str().unwrap().to_string()).collect()
-    }
-}
-
-fn id(v: &Value) -> String {
-    v["id"].as_str().unwrap().to_string()
-}
-
 #[tokio::test]
-async fn health_and_auth_disabled() {
-    let a = app(None);
+async fn health_and_unauthenticated() {
+    let a = open(Arc::new(tempfile::tempdir().unwrap()), false);
     let r = a.call("GET", "/api/health", None).await;
     assert_eq!(r.json(), json!({ "ok": true }));
     let r = a.call("GET", "/api/me", None).await;
-    assert_eq!(r.json()["auth"], json!(false));
-    assert_eq!(a.call("GET", "/api/tree", None).await.status, StatusCode::OK);
-    assert_eq!(a.call("POST", "/api/login", Some(json!({ "password": "x" }))).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(r.json(), json!({ "setup": true, "user": null }));
+    for uri in ["/api/tree", "/api/pages/x", "/api/search?q=a", "/api/graph", "/api/trash", "/api/export"] {
+        let r = a.call("GET", uri, None).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{uri}");
+        assert_eq!(r.json()["error"], "unauthorized");
+    }
     let r = a.call("GET", "/api/nope", None).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert_eq!(r.json()["error"], "not_found");
 }
 
 #[tokio::test]
-async fn auth_enabled_flow() {
-    let mut a = app(Some("geheim"));
-    assert_eq!(a.call("GET", "/api/health", None).await.status, StatusCode::OK);
-    let r = a.call("GET", "/api/tree", None).await;
-    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(r.json()["error"], "unauthorized");
-    assert_eq!(a.call("GET", "/api/events", None).await.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(a.call("GET", "/api/me", None).await.json(), json!({ "auth": true, "loggedIn": false }));
-
-    let r = a.call("POST", "/api/login", Some(json!({ "password": "falsch" }))).await;
-    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
-
-    let r = a.call("POST", "/api/login", Some(json!({ "password": "geheim" }))).await;
-    assert_eq!(r.status, StatusCode::NO_CONTENT);
-    let set_cookie = r.headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().to_string();
-    assert!(set_cookie.starts_with("kd_session="));
-    assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("SameSite=Strict") && set_cookie.contains("Path=/"));
-    assert!(set_cookie.contains("Max-Age=2592000"));
-    assert!(!set_cookie.contains("Secure"));
-    a.cookie = Some(set_cookie.split(';').next().unwrap().to_string());
-
-    assert_eq!(a.call("GET", "/api/tree", None).await.status, StatusCode::OK);
-    assert_eq!(a.call("GET", "/api/me", None).await.json(), json!({ "auth": true, "loggedIn": true }));
-    assert_eq!(a.call("POST", "/api/logout", None).await.status, StatusCode::NO_CONTENT);
-    assert_eq!(a.call("GET", "/api/tree", None).await.status, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn login_rate_limit() {
-    let a = app(Some("pw"));
-    for _ in 0..10 {
-        let r = a.call("POST", "/api/login", Some(json!({ "password": "nein" }))).await;
-        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
-    }
-    let r = a.call("POST", "/api/login", Some(json!({ "password": "pw" }))).await;
-    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
-}
-
-#[tokio::test]
 async fn crud_and_conflict() {
-    let a = app(None);
+    let a = app().await;
     let p = a.create(json!({ "title": "Erste", "content": "# Hallo", "icon": "📄" })).await;
     assert_eq!(p["title"], "Erste");
     assert_eq!(p["rev"], 1);
     assert_eq!(p["parentId"], Value::Null);
     assert_eq!(p["hasChildren"], false);
+    assert_eq!(p["role"], "owner");
+    assert_eq!(p["shared"], false);
+    assert_eq!(p["updatedBy"], "Admin");
+    assert!(p["ownerId"].as_str().unwrap().len() > 10);
     assert!(p["created"].as_i64().unwrap() > 0);
     let pid = id(&p);
 
@@ -206,7 +79,7 @@ async fn crud_and_conflict() {
     // Fehlerfälle
     assert_eq!(a.call("GET", "/api/pages/unbekannt", None).await.status, StatusCode::NOT_FOUND);
     let r = a.call("POST", "/api/pages", Some(json!({ "parentId": "gibtsnicht" }))).await;
-    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
     let r = a.call("PUT", &format!("/api/pages/{pid}"), Some(json!({ "title": "ohne rev" }))).await;
     assert!(r.status.is_client_error());
     assert_eq!(r.json()["error"], "bad_request");
@@ -214,7 +87,7 @@ async fn crud_and_conflict() {
 
 #[tokio::test]
 async fn move_and_cycles() {
-    let a = app(None);
+    let a = app().await;
     let pa = id(&a.create(json!({ "title": "A" })).await);
     let pb = id(&a.create(json!({ "title": "B" })).await);
     let pc = id(&a.create(json!({ "title": "C" })).await);
@@ -263,7 +136,7 @@ async fn move_and_cycles() {
 
 #[tokio::test]
 async fn delete_restore_purge() {
-    let a = app(None);
+    let a = app().await;
     let pa = id(&a.create(json!({ "title": "A" })).await);
     let a1 = id(&a.create(json!({ "parentId": pa, "title": "A1" })).await);
     let a2 = id(&a.create(json!({ "parentId": pa, "title": "A2" })).await);
@@ -282,6 +155,7 @@ async fn delete_restore_purge() {
         trash["pages"].as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap()).collect();
     titles.sort();
     assert_eq!(titles, ["A", "A2"]);
+    assert!(trash["pages"][0]["role"] == "owner");
 
     // A2 wiederherstellen: Parent A ist gelöscht → Root, A21 kommt mit
     let r = a.call("POST", &format!("/api/pages/{a2}/restore"), None).await;
@@ -307,7 +181,7 @@ async fn delete_restore_purge() {
 
 #[tokio::test]
 async fn search_prefix_and_escaping() {
-    let a = app(None);
+    let a = app().await;
     a.create(json!({ "title": "Hunde", "content": "Das Hundefutter ist alle. Noch mehr Text hier." })).await;
     a.create(json!({ "title": "Katzen", "content": "Nichts über Hunde." })).await;
     let deleted = id(&a.create(json!({ "title": "Gelöscht", "content": "Hundehütte" })).await);
@@ -339,7 +213,7 @@ async fn search_prefix_and_escaping() {
 
 #[tokio::test]
 async fn backlinks_and_graph() {
-    let a = app(None);
+    let a = app().await;
     // Link auf noch nicht existierende Seite
     let src = a.create(json!({ "title": "Quelle", "content": "Siehe [[ziel|das Ziel]] und `[[Code]]`." })).await;
     let src_id = id(&src);
@@ -375,31 +249,13 @@ async fn backlinks_and_graph() {
     a.call("DELETE", &format!("/api/pages/{src_id}"), None).await;
     let r = a.call("GET", &format!("/api/pages/{ziel2}/backlinks"), None).await;
     assert!(r.json()["pages"].as_array().unwrap().is_empty());
-}
-
-fn multipart(mime: &str, data: &[u8]) -> (String, Vec<u8>) {
-    let boundary = "XkdBoundary";
-    let mut body = Vec::new();
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"bild\"\r\nContent-Type: {mime}\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(data);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    (format!("multipart/form-data; boundary={boundary}"), body)
-}
-
-async fn upload(a: &App, mime: &str, data: &[u8]) -> Res {
-    let (ct, body) = multipart(mime, data);
-    let req = a.req("POST", "/api/assets").header(header::CONTENT_TYPE, ct).body(Body::from(body)).unwrap();
-    a.send(req).await
+    // Backlinks auf fremde/unbekannte Seite → 404
+    assert_eq!(a.call("GET", "/api/pages/gibtsnicht/backlinks", None).await.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn asset_upload_and_get() {
-    let a = app(None);
+    let a = app().await;
     let png = b"\x89PNG\r\n\x1a\nfakebytes";
     let r = upload(&a, "image/png", png).await;
     assert_eq!(r.status, StatusCode::CREATED);
@@ -412,7 +268,7 @@ async fn asset_upload_and_get() {
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.bytes, png);
     assert_eq!(r.headers[header::CONTENT_TYPE], "image/png");
-    assert_eq!(r.headers[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+    assert_eq!(r.headers[header::CACHE_CONTROL], "private, max-age=31536000, immutable");
 
     let r = upload(&a, "text/html", b"<script>").await;
     assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -429,7 +285,7 @@ async fn asset_upload_and_get() {
 
 #[tokio::test]
 async fn export_zip_structure() {
-    let a = app(None);
+    let a = app().await;
     let aid = upload(&a, "image/jpeg", b"jpegdata").await.json()["id"].as_str().unwrap().to_string();
     let p = id(&a.create(json!({ "title": "Projekt", "content": "root" })).await);
     a.create(json!({ "title": "Projekt", "content": "dup" })).await;
@@ -473,7 +329,7 @@ async fn export_zip_structure() {
 
 #[tokio::test]
 async fn events_stream_delivers_page_event() {
-    let a = app(None);
+    let a = app().await;
     let res = a.router.clone().oneshot(a.req("GET", "/api/events").body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.headers()[header::CONTENT_TYPE], "text/event-stream");
@@ -493,13 +349,22 @@ async fn events_stream_delivers_page_event() {
     let ev: Value = serde_json::from_str(data).unwrap();
     assert_eq!(ev["type"], "page");
     assert_eq!(ev["page"]["title"], "Live");
+    assert_eq!(ev["page"]["role"], "owner");
     assert_eq!(ev["origin"], "tab-1");
 }
 
 #[tokio::test]
-async fn seed_on_first_start_only() {
-    let dir = std::sync::Arc::new(tempfile::tempdir().unwrap());
-    let a = open(dir.clone(), None, false);
+async fn seed_on_first_setup_only() {
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let mut a = open(dir.clone(), false);
+    assert_eq!(a.call("GET", "/api/me", None).await.json(), json!({ "setup": true, "user": null }));
+    let r = a.setup("admin@test.de", "Admin", ADMIN_PW).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
+    let user = r.json();
+    assert_eq!(user["email"], "admin@test.de");
+    assert_eq!(user["isAdmin"], true);
+    assert_eq!(user["totpEnabled"], false);
+
     let tree = a.tree().await;
     assert_eq!(tree.len(), 2);
     assert_eq!(a.children(None).await, ["Willkommen bei knowdock"]);
@@ -514,87 +379,59 @@ async fn seed_on_first_start_only() {
     let sc = tree.iter().find(|p| p["parentId"] == wid.as_str()).unwrap();
     let sc_content =
         a.call("GET", &format!("/api/pages/{}", id(sc)), None).await.json()["content"].as_str().unwrap().to_string();
-    for needle in ["Strg+K", "`/`", "Strg+B", "Strg+I", "Strg+E", "Strg+F", "`[[`", "F2"] {
+    for needle in ["Strg+K", "`/`", "Strg+B", "Strg+I", "Strg+U", "Strg+E", "Strg+F", "`[[`", "Text markieren", "F2"] {
         assert!(sc_content.contains(needle), "fehlt: {needle}");
     }
+    assert!(sc_content.contains("Formatierungsleiste"));
     let bl = a.call("GET", &format!("/api/pages/{}/backlinks", id(sc)), None).await.json();
     assert_eq!(bl["pages"][0]["id"], wid.as_str());
 
     // alles löschen → Neustart legt nichts neu an
     a.call("DELETE", &format!("/api/pages/{wid}"), None).await;
     a.call("DELETE", &format!("/api/pages/{wid}/purge"), None).await;
-    drop(a);
-    let b = open(dir, None, false);
+    let mut b = open(dir, false);
+    b.cookie = a.cookie.clone();
     assert!(b.tree().await.is_empty());
-}
-
-async fn login(a: &mut App, pw: &str) -> StatusCode {
-    let r = a.call("POST", "/api/login", Some(json!({ "password": pw }))).await;
-    if r.status == StatusCode::NO_CONTENT {
-        let c = r.headers[header::SET_COOKIE].to_str().unwrap();
-        a.cookie = Some(c.split(';').next().unwrap().to_string());
-    }
-    r.status
+    // zweites Setup ist nicht mehr möglich
+    assert_eq!(b.setup("x@y.de", "X", ADMIN_PW).await.status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]
-async fn password_change_invalidates_sessions() {
-    let dir = std::sync::Arc::new(tempfile::tempdir().unwrap());
-    let mut a = open(dir.clone(), Some("alt"), false);
-    assert_eq!(login(&mut a, "alt").await, StatusCode::NO_CONTENT);
-    let cookie = a.cookie.clone();
-    assert_eq!(a.call("GET", "/api/tree", None).await.status, StatusCode::OK);
-
-    // Neustart mit gleichem Passwort: Session bleibt gültig
-    let mut b = open(dir.clone(), Some("alt"), false);
-    b.cookie = cookie.clone();
-    assert_eq!(b.call("GET", "/api/tree", None).await.status, StatusCode::OK);
-
-    // Neustart mit neuem Passwort: Session ungültig, altes Passwort abgelehnt
-    let mut c = open(dir, Some("neu"), false);
-    c.cookie = cookie;
-    assert_eq!(c.call("GET", "/api/tree", None).await.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(c.call("GET", "/api/me", None).await.json(), json!({ "auth": true, "loggedIn": false }));
-    assert_eq!(login(&mut c, "alt").await, StatusCode::UNAUTHORIZED);
-    assert_eq!(login(&mut c, "neu").await, StatusCode::NO_CONTENT);
-    assert_eq!(c.call("GET", "/api/tree", None).await.status, StatusCode::OK);
-}
-
-async fn login_from(a: &App, xff: &str, pw: &str) -> StatusCode {
-    let req = a
-        .req("POST", "/api/login")
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("X-Forwarded-For", xff)
-        .body(Body::from(json!({ "password": pw }).to_string()))
+async fn v1_data_is_adopted_by_first_admin() {
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let a = open(dir, false);
+    // v1-Daten: Seiten und Assets ohne Besitzer
+    a.state
+        .db
+        .blocking_write(|c| {
+            c.execute_batch(
+                "INSERT INTO pages (id, parent_id, title, title_norm, content, sort_key, rev, created, updated) \
+                 VALUES ('p1', NULL, 'Alt', 'alt', 'alter Inhalt', 'a0', 1, 1, 1); \
+                 INSERT INTO assets (id, mime, size, created) VALUES ('01900000-0000-7000-8000-0000000000a1', 'image/png', 3, 1);",
+            )?;
+            Ok(())
+        })
         .unwrap();
-    a.send(req).await.status
-}
-
-#[tokio::test]
-async fn rate_limit_trust_proxy() {
-    // mit Proxy-Vertrauen: letzte IP aus X-Forwarded-For zählt
-    let a = open(std::sync::Arc::new(tempfile::tempdir().unwrap()), Some("pw"), true);
-    for _ in 0..10 {
-        assert_eq!(login_from(&a, "6.6.6.6, 10.0.0.1", "x").await, StatusCode::UNAUTHORIZED);
-    }
-    assert_eq!(login_from(&a, "7.7.7.7, 10.0.0.1", "x").await, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(login_from(&a, "10.0.0.1, 10.0.0.2", "pw").await, StatusCode::NO_CONTENT);
-
-    // ohne (Default): Header wird ignoriert
-    let b = app(Some("pw"));
-    for i in 0..10 {
-        assert_eq!(login_from(&b, &format!("10.0.0.{i}"), "x").await, StatusCode::UNAUTHORIZED);
-    }
-    assert_eq!(login_from(&b, "10.0.0.99", "pw").await, StatusCode::TOO_MANY_REQUESTS);
-}
-
-async fn up(a: &App, data: &[u8]) -> String {
-    upload(a, "image/png", data).await.json()["id"].as_str().unwrap().to_string()
+    std::fs::write(a.dir.path().join("assets").join("01900000-0000-7000-8000-0000000000a1"), b"png").unwrap();
+    // ohne Konto ist nichts sichtbar
+    assert_eq!(a.call("GET", "/api/tree", None).await.status, StatusCode::UNAUTHORIZED);
+    let mut a = a;
+    let r = a.setup("admin@test.de", "Admin", ADMIN_PW).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let tree = a.tree().await;
+    assert_eq!(tree.len(), 1, "keine zusätzlichen Startseiten, wenn schon Daten da sind");
+    assert_eq!(tree[0]["title"], "Alt");
+    assert_eq!(tree[0]["role"], "owner");
+    assert_eq!(tree[0]["ownerId"], r.json()["id"]);
+    // Asset gehört jetzt dem Admin (lesbar auch ohne Seitenreferenz)
+    let res = a.call("GET", "/api/assets/01900000-0000-7000-8000-0000000000a1", None).await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(res.bytes, b"png");
 }
 
 #[tokio::test]
 async fn asset_cleanup() {
-    let a = app(None);
+    let a = app().await;
     let used = up(&a, b"used").await;
     let unused = up(&a, b"unused").await;
     let in_trash = up(&a, b"trash").await;
@@ -636,4 +473,67 @@ async fn asset_cleanup() {
     assert_eq!(status(in_trash.clone()).await, StatusCode::NOT_FOUND);
     assert!(!a.dir.path().join("assets").join(&in_trash).exists());
     assert_eq!(status(used).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn body_limit_rejects_huge_json() {
+    let a = app().await;
+    let big = "x".repeat(5 * 1024 * 1024);
+    let r = a.call("POST", "/api/pages", Some(json!({ "title": "T", "content": big }))).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn shares_require_owner_and_existing_user() {
+    let a = app().await;
+    let p = id(&a.create(json!({ "title": "A" })).await);
+    let b = a.add_user("b@test.de").await;
+    let r = a.call("PUT", &format!("/api/pages/{p}/shares"), Some(json!({ "email": "b@test.de", "role": "read" }))).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json()["shares"][0]["email"], "b@test.de");
+    assert_eq!(r.json()["shares"][0]["role"], "read");
+
+    // Rolle ändern
+    let r = a.call("PUT", &format!("/api/pages/{p}/shares"), Some(json!({ "email": "b@test.de", "role": "edit" }))).await;
+    assert_eq!(r.json()["shares"].as_array().unwrap().len(), 1);
+    assert_eq!(r.json()["shares"][0]["role"], "edit");
+
+    // unbekannte E-Mail, sich selbst, ungültige Rolle
+    let r = a.call("PUT", &format!("/api/pages/{p}/shares"), Some(json!({ "email": "x@y.de", "role": "read" }))).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.json()["error"], "user_not_found");
+    let r = a.call("PUT", &format!("/api/pages/{p}/shares"), Some(json!({ "email": "admin@test.de", "role": "read" }))).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = a.call("PUT", &format!("/api/pages/{p}/shares"), Some(json!({ "email": "b@test.de", "role": "owner" }))).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+
+    // Nicht-Owner darf Freigaben weder sehen noch ändern
+    let r = b.call("GET", &format!("/api/pages/{p}/shares"), None).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = b.call("PUT", &format!("/api/pages/{p}/shares"), Some(json!({ "email": "b@test.de", "role": "read" }))).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+
+    // Entfernen
+    let bu = b.call("GET", "/api/me", None).await.json()["user"]["id"].as_str().unwrap().to_string();
+    let r = a.call("DELETE", &format!("/api/pages/{p}/shares/{bu}"), None).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert!(a.call("GET", &format!("/api/pages/{p}/shares"), None).await.json()["shares"].as_array().unwrap().is_empty());
+    assert_eq!(b.call("GET", &format!("/api/pages/{p}"), None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(a.call("DELETE", &format!("/api/pages/{p}/shares/{bu}"), None).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn me_reports_user_and_setup_state() {
+    let mut a = open(Arc::new(tempfile::tempdir().unwrap()), false);
+    assert_eq!(a.call("GET", "/api/me", None).await.json(), json!({ "setup": true, "user": null }));
+    a.setup("admin@test.de", "Admin", ADMIN_PW).await;
+    let me = a.call("GET", "/api/me", None).await.json();
+    assert_eq!(me["setup"], false);
+    assert_eq!(me["user"]["email"], "admin@test.de");
+    assert_eq!(me["user"]["name"], "Admin");
+    // ohne Cookie: kein Benutzer, aber nie 401
+    let anon = a.anon();
+    let r = anon.call("GET", "/api/me", None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json(), json!({ "setup": false, "user": null }));
 }

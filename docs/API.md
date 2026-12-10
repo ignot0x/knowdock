@@ -104,7 +104,7 @@ Wikilinks: `[[Titel]]` oder `[[Titel|Anzeigetext]]` im Content. Auflösung: exak
 | Methode | Pfad | Body | Antwort |
 |---|---|---|---|
 | POST | `/api/assets` | `multipart/form-data` Feld `file` (max 20 MB, nur `image/*`) | `201 { id, url: "/api/assets/<id>", mime }` |
-| GET | `/api/assets/:id` | – | Bytes, `Cache-Control: public, max-age=31536000, immutable` |
+| GET | `/api/assets/:id` | – | Bytes, `Cache-Control: private, max-age=31536000, immutable` |
 
 Markdown-Referenz: `![alt](/api/assets/<id>)`.
 

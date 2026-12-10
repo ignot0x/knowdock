@@ -111,7 +111,8 @@ impl Db {
     }
 }
 
-const MIGRATIONS: &[&str] = &[
+/// Schema-Migrationen (Index = `user_version`). Werden in der Reihenfolge angewendet.
+pub const MIGRATIONS: &[&str] = &[
     // v1
     r#"
     CREATE TABLE pages (
@@ -178,6 +179,86 @@ const MIGRATIONS: &[&str] = &[
         key   TEXT PRIMARY KEY,
         value TEXT NOT NULL
     ) WITHOUT ROWID;
+    "#,
+    // v3 (API v2): Mehrbenutzer – Benutzer, Sessions, Einladungen, Reset-Links, 2FA-Tickets,
+    // Backup-Codes, Freigaben, API-Tokens; Seiten/Assets bekommen einen Besitzer.
+    r#"
+    DROP TABLE sessions;
+    DELETE FROM meta WHERE key = 'salt';
+
+    CREATE TABLE users (
+        id             TEXT PRIMARY KEY,
+        email          TEXT NOT NULL UNIQUE,
+        name           TEXT NOT NULL,
+        pw_hash        TEXT NOT NULL,
+        is_admin       INTEGER NOT NULL DEFAULT 0,
+        totp_secret    TEXT,
+        totp_enabled   INTEGER NOT NULL DEFAULT 0,
+        totp_last_step INTEGER,
+        created        INTEGER NOT NULL
+    ) WITHOUT ROWID;
+
+    CREATE TABLE sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id    TEXT NOT NULL,
+        created    INTEGER NOT NULL,
+        expires    INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX idx_sessions_user ON sessions(user_id);
+
+    CREATE TABLE invites (
+        token      TEXT PRIMARY KEY,
+        email      TEXT,
+        created_by TEXT NOT NULL,
+        created    INTEGER NOT NULL,
+        expires    INTEGER NOT NULL
+    ) WITHOUT ROWID;
+
+    CREATE TABLE password_resets (
+        token_hash TEXT PRIMARY KEY,
+        user_id    TEXT NOT NULL,
+        expires    INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX idx_resets_user ON password_resets(user_id);
+
+    CREATE TABLE login_tickets (
+        ticket_hash TEXT PRIMARY KEY,
+        user_id     TEXT NOT NULL,
+        expires     INTEGER NOT NULL,
+        attempts    INTEGER NOT NULL DEFAULT 0
+    ) WITHOUT ROWID;
+
+    CREATE TABLE totp_backup_codes (
+        user_id   TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        PRIMARY KEY (user_id, code_hash)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE shares (
+        page_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        role    TEXT NOT NULL CHECK (role IN ('read','edit')),
+        created INTEGER NOT NULL,
+        PRIMARY KEY (page_id, user_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX idx_shares_user ON shares(user_id);
+
+    CREATE TABLE api_tokens (
+        id         TEXT PRIMARY KEY,
+        user_id    TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        scope      TEXT NOT NULL CHECK (scope IN ('read','write')),
+        token_hash TEXT NOT NULL UNIQUE,
+        created    INTEGER NOT NULL,
+        last_used  INTEGER
+    ) WITHOUT ROWID;
+    CREATE INDEX idx_api_tokens_user ON api_tokens(user_id);
+
+    ALTER TABLE pages ADD COLUMN owner_id TEXT;
+    ALTER TABLE pages ADD COLUMN updated_by TEXT;
+    CREATE INDEX idx_pages_owner ON pages(owner_id, parent_id, sort_key);
+
+    ALTER TABLE assets ADD COLUMN owner_id TEXT;
     "#,
 ];
 

@@ -1,4 +1,4 @@
-//! Startinhalte für eine frische Installation.
+//! Startinhalte: werden beim ersten Setup dem neuen Admin zugeordnet bzw. neu erzeugt.
 
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -56,9 +56,11 @@ const SHORTCUTS: &str = r#"# Tastenkürzel
 | `/` | Slash-Menü am Zeilenanfang |
 | `Strg+B` | Fett |
 | `Strg+I` | Kursiv |
+| `Strg+U` | Unterstreichen |
 | `Strg+E` | Inline-Code |
 | `Strg+F` | In Seite suchen |
 | `[[` | Seitenlink einfügen |
+| Text markieren | Formatierungsleiste |
 | `F2` | Debug-Overlay |
 
 Auf dem Mac gilt `Cmd` statt `Strg`.
@@ -66,20 +68,25 @@ Auf dem Mac gilt `Cmd` statt `Strg`.
 Zurück zu [[Willkommen bei knowdock]].
 "#;
 
-/// Legt beim allerersten Start (leere DB) die Willkommensseiten an. Läuft nur einmal pro
-/// Installation (Flag in `meta`), damit gelöschte Startseiten nicht wiederkommen.
-pub fn seed_if_empty(tx: &Transaction) -> ApiResult<bool> {
-    let done: Option<String> =
+/// Beim Setup: vorhandene Seiten/Assets ohne Besitzer (v1) dem ersten Admin zuordnen und –
+/// falls die Installation noch nie Startinhalte hatte – die Willkommensseiten anlegen.
+pub fn adopt_and_seed(tx: &Transaction, admin_id: &str) -> ApiResult<()> {
+    tx.execute(
+        "UPDATE pages SET owner_id = ?1, updated_by = COALESCE(updated_by, ?1) WHERE owner_id IS NULL",
+        [admin_id],
+    )?;
+    tx.execute("UPDATE assets SET owner_id = ?1 WHERE owner_id IS NULL", [admin_id])?;
+    let seeded: Option<String> =
         tx.query_row("SELECT value FROM meta WHERE key = 'seeded'", [], |r| r.get(0)).optional()?;
-    if done.is_some() {
-        return Ok(false);
+    if seeded.is_none() {
+        let count: i64 = tx.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get(0))?;
+        if count == 0 {
+            let welcome =
+                insert_page(tx, None, None, WELCOME_TITLE, WELCOME, Some("👋"), admin_id, admin_id)?;
+            insert_page(tx, Some(&welcome), None, SHORTCUTS_TITLE, SHORTCUTS, Some("⌨️"), admin_id, admin_id)?;
+            tracing::info!("Startinhalte angelegt");
+        }
+        tx.execute("INSERT INTO meta (key, value) VALUES ('seeded', '1')", [])?;
     }
-    let count: i64 = tx.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get(0))?;
-    if count == 0 {
-        let welcome = insert_page(tx, None, None, WELCOME_TITLE, WELCOME, Some("👋"))?;
-        insert_page(tx, Some(&welcome), None, SHORTCUTS_TITLE, SHORTCUTS, Some("⌨️"))?;
-        tracing::info!("Startinhalte angelegt");
-    }
-    tx.execute("INSERT INTO meta (key, value) VALUES ('seeded', '1')", [])?;
-    Ok(count == 0)
+    Ok(())
 }

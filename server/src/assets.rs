@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use crate::AppState;
+use crate::acl::{ACCESSIBLE, SHARED_CTE};
+use crate::auth::AuthUser;
 use crate::db::now_ms;
 use crate::error::{ApiError, ApiResult};
 
@@ -52,7 +54,11 @@ pub fn mime_ext(mime: &str) -> &str {
     }
 }
 
-pub async fn upload(State(st): State<AppState>, mut mp: Multipart) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn upload(
+    State(st): State<AppState>,
+    auth: AuthUser,
+    mut mp: Multipart,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     while let Some(mut field) = mp.next_field().await.map_err(mp_err)? {
         if field.name() != Some("file") {
             continue;
@@ -93,12 +99,12 @@ pub async fn upload(State(st): State<AppState>, mut mp: Multipart) -> ApiResult<
             return Err(ApiError::bad_request("empty_file", "Leere Datei"));
         }
         tokio::fs::rename(&tmp, &path).await?;
-        let (id2, mime2) = (id.clone(), mime.clone());
+        let (id2, mime2, owner) = (id.clone(), mime.clone(), auth.id.clone());
         st.db
             .write(move |c| {
                 c.execute(
-                    "INSERT INTO assets (id, mime, size, created) VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![id2, mime2, size as i64, now_ms()],
+                    "INSERT INTO assets (id, mime, size, created, owner_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    rusqlite::params![id2, mime2, size as i64, now_ms(), owner],
                 )?;
                 Ok(())
             })
@@ -109,15 +115,36 @@ pub async fn upload(State(st): State<AppState>, mut mp: Multipart) -> ApiResult<
     Err(ApiError::bad_request("missing_file", "Feld 'file' fehlt"))
 }
 
-pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Response> {
+/// Darf `user_id` das Asset lesen? Owner immer, sonst jeder, der eine Seite lesen darf,
+/// die das Asset referenziert.
+pub fn readable(conn: &rusqlite::Connection, user_id: &str, asset_id: &str) -> ApiResult<bool> {
+    let owner: Option<String> = conn
+        .query_row("SELECT owner_id FROM assets WHERE id = ?1", [asset_id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(ApiError::not_found)?;
+    if owner.as_deref() == Some(user_id) {
+        return Ok(true);
+    }
+    let sql = format!(
+        "{SHARED_CTE}SELECT 1 FROM pages p WHERE p.deleted_at IS NULL AND instr(p.content, ?2) > 0 \
+         AND {ACCESSIBLE} LIMIT 1"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    Ok(stmt.query_row(rusqlite::params![user_id, asset_id], |_| Ok(())).optional()?.is_some())
+}
+
+pub async fn get(State(st): State<AppState>, auth: AuthUser, Path(id): Path<String>) -> ApiResult<Response> {
     let id = uuid::Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?.hyphenated().to_string();
-    let id2 = id.clone();
+    let (id2, uid) = (id.clone(), auth.id.clone());
     let mime: String = st
         .db
         .read(move |c| {
-            c.query_row("SELECT mime FROM assets WHERE id = ?1", [id2], |r| r.get(0))
-                .optional()?
-                .ok_or_else(ApiError::not_found)
+            let mime: String =
+                c.query_row("SELECT mime FROM assets WHERE id = ?1", [&id2], |r| r.get(0)).optional()?.ok_or_else(ApiError::not_found)?;
+            if !readable(c, &uid, &id2)? {
+                return Err(ApiError::not_found());
+            }
+            Ok(mime)
         })
         .await?;
     let bytes = match tokio::fs::read(st.assets_dir.join(&id)).await {
@@ -131,7 +158,8 @@ pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResul
         header::CONTENT_TYPE,
         HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
     );
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    // Zugriff hängt vom Benutzer ab → nur der Browser des Benutzers darf die Antwort cachen.
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     // SVGs dürfen beim direkten Öffnen kein Script ausführen.
     h.insert(
