@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FontSpec, ImageHandle, Renderer, TextRun, WrappedLine } from '../../contracts';
 import { parseBlocks, type Block } from '../../core/md/blocks';
 import { dark, fonts } from '../theme';
-import { K_TEXT, layoutBlock, tokensFor, type BlockLayout, type LCtx } from './layout';
+import { K_IMAGE, K_TEXT, layoutBlock, tokensFor, type BlockLayout, type LCtx } from './layout';
 
 /** Minimal renderer: fixed character width, no wrapping */
 const CW = 8;
@@ -123,5 +123,34 @@ describe('Layout: syntax is always hidden', () => {
     expect(Array.from(box.d2s)).toEqual([0, 1, 4, 7, 8, 9]);
     // source column → display index (hidden delimiters share the position)
     expect(Array.from(box.s2d)).toEqual([0, 1, 2, 2, 2, 3, 3, 3, 4, 5]);
+  });
+});
+
+describe('image alignment', () => {
+  const loaded = (w: number, h: number): ImageHandle => ({ id: 1, ready: true, width: w, height: h, failed: false });
+  function imgLay(line: string, img: ImageHandle, W = 600): BlockLayout {
+    const lines = [line];
+    return layoutBlock({ ...ctx(lines), image: () => img }, parseBlocks(lines)[0], W);
+  }
+
+  it('left (default), center, right', () => {
+    const img = loaded(200, 100);
+    expect(imgLay('![a](/x.png)', img).media).toMatchObject({ x: 0, w: 200, h: 100, align: 'left', ready: true });
+    expect(imgLay('![a|center](/x.png)', img).media).toMatchObject({ x: 200, w: 200, align: 'center' });
+    expect(imgLay('![a|right](/x.png)', img).media).toMatchObject({ x: 400, w: 200, align: 'right' });
+    const it = imgLay('![a|right](/x.png)', img).fg.find((i) => i.k === K_IMAGE)!;
+    expect(it.x).toBe(400);
+  });
+
+  it('width option scales (also up), limited to the column', () => {
+    const img = loaded(200, 100);
+    expect(imgLay('![a|center|400](/x.png)', img).media).toMatchObject({ x: 100, w: 400, h: 200, width: 400 });
+    expect(imgLay('![a|1000](/x.png)', img).media).toMatchObject({ x: 0, w: 600, h: 300 });
+  });
+
+  it('placeholder while loading respects alignment and width', () => {
+    const l = lay(['![a|right|200](/x.png)']);
+    expect(l.media).toMatchObject({ x: 400, w: 200, ready: false });
+    expect(lay(['![a](/x.png)']).media).toMatchObject({ x: 0, w: 600 });
   });
 });

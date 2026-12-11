@@ -15,6 +15,7 @@ import { splitRow, parseTable, serializeTable, emptyTable, insertRow, deleteRow,
 import { fuzzyFilter } from '../../core/fuzzy';
 import { dataUrlToFile, domToMarkdown, htmlHasText, htmlIsSemantic } from '../../core/md/html';
 import { markdownToHtml } from '../../core/md/toHtml';
+import { imageLineOpts, setImageOpts, type ImageAlign } from '../../core/md/image';
 import { invalidate, sched, type Animator } from '../../core/scheduler';
 import type { Store } from '../../core/store';
 import { baseline, fit, icon, iconButton, label, panel, snippet } from '../draw';
@@ -27,6 +28,8 @@ import type { Handler, UI, UIEvent } from '../ui';
 import { K_IMAGE, K_LINE, K_RECT, K_STROKE, K_TEXT, estimateHeight, layoutBlock, type BlockLayout, type Hot, type Item, type LCtx, type TBox } from './layout';
 import { LinkPopover, type LinkInfo } from './linkpopover';
 import { BLOCK_KINDS, FormatToolbar, type FmtId } from './toolbar';
+import { ImageBar } from './imagebar';
+import { Lightbox } from '../lightbox';
 
 export interface EditorHost {
   r: Renderer;
@@ -131,6 +134,14 @@ export class EditorView implements TextTarget, Handler, Animator {
   private toolbar: FormatToolbar;
   /** link popover (hover) */
   private linkPop: LinkPopover;
+  /** image bar (alignment / lightbox) on the hovered or selected image */
+  private imageBar: ImageBar;
+  /** doc line of the image the bar belongs to (-1 = none) */
+  private barLine = -1;
+  /** image line under pointer-down (click → lightbox) */
+  private pendingImg = -1;
+  /** last opened lightbox (null after it was closed via its own close()) */
+  lightbox: Lightbox | null = null;
   /** content width: 0 = theme default, > 0 = fixed, < 0 = full width */
   private contentWidth = 0;
   private widthSeen = false;
@@ -191,6 +202,12 @@ export class EditorView implements TextTarget, Handler, Animator {
       open: (info) => this.openLink(info),
       setUrl: (info, url) => this.applyLinkUrl(info, url),
       focusEditor: () => this.focus(),
+    });
+    this.imageBar = new ImageBar({
+      align: () => this.imageAlignAt(this.barLine),
+      setAlign: (a) => this.setImageAlign(this.barLine, a),
+      open: () => this.openLightbox(this.barLine),
+      editable: () => !this.readOnly,
     });
     this.scroll.onScroll = () => { if (this.popup) this.closePopup(); };
   }
@@ -1896,6 +1913,8 @@ export class EditorView implements TextTarget, Handler, Animator {
       if (hasSel && sa.line < b.start + b.count && sz.line >= b.start) this.drawRange(i, lay, sa, sz, bx, byy, th.selection, true);
       this.drawItems(lay.fg, bx, byy);
       if (lay.table) this.drawTableControls(ui, th, i, lay, bx, byy);
+      const md = lay.media;
+      if (md) ui.hit(bx + md.x, byy + md.y, md.w, md.h, this, 'img', 'zoom-in');
     }
     this.visibleBlocks = vis;
 
@@ -1953,6 +1972,8 @@ export class EditorView implements TextTarget, Handler, Animator {
         }, x, y, w, h);
       }
     }
+    // image bar (hover / selection)
+    this.drawImageBar(ui, th, by0, x, y, w, h);
     // link popover (hover)
     this.updateLinkHover(ui, by0);
     this.linkPop.draw(ui, th, x, y, w, h, !this.readOnly);
@@ -1982,6 +2003,156 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
     if (info) this.linkPop.show(info);
     else if (!this.linkPop.pointerOver(ui)) this.linkPop.hide();
+  }
+
+  // ================================================================ Images
+
+  /** Image block at a screen point (inside the drawn image rectangle) */
+  private mediaAt(sx: number, sy: number): { bi: number; line: number } | null {
+    if (!this.blocks.length || sy < this.vy || sy >= this.vy + this.vh) return null;
+    this.ensureTops();
+    const cx = sx - this.cx;
+    const cy = sy - this.vy - this.blocksY + this.scroll.y;
+    if (cy < 0 || cy >= this.tops[this.blocks.length]) return null;
+    const bi = this.blockAtY(cy);
+    const b = this.blocks[bi];
+    const m = b && b.type === 'image' ? (b.lay as BlockLayout | null)?.media : null;
+    if (!m) return null;
+    const ly = cy - this.tops[bi];
+    return cx >= m.x && cx < m.x + m.w && ly >= m.y && ly < m.y + m.h ? { bi, line: b.start } : null;
+  }
+
+  /** Index of the image block starting at `line` (-1 = no image there) */
+  private imageBlock(line: number): number {
+    if (line < 0 || line >= this.doc.lineCount || !this.blocks.length) return -1;
+    const bi = findBlock(this.blocks, line);
+    const b = this.blocks[bi];
+    return b && b.type === 'image' && b.start === line ? bi : -1;
+  }
+
+  /** The only image block inside a non-empty selection (-1 = none or several) */
+  private selectedImageLine(): number {
+    const a = selFrom(this.sel);
+    const z = selTo(this.sel);
+    let found = -1;
+    const n = this.blocks.length;
+    for (let bi = findBlock(this.blocks, a.line), k = 0; bi < n && k < 400; bi++, k++) {
+      const b = this.blocks[bi];
+      if (b.start > z.line) break;
+      if (b.type !== 'image') continue;
+      // the image line must lie inside the selection (not only touched at its end)
+      if (b.start === z.line && z.col === 0 && z.line > a.line && b.start !== a.line) continue;
+      if (found >= 0) return -1;
+      found = b.start;
+    }
+    return found;
+  }
+
+  /** Alignment of the image in `line` (left if there is none) */
+  imageAlignAt(line: number): ImageAlign {
+    const l = this.doc.lines[line];
+    return (l !== undefined && imageLineOpts(l)?.align) || 'left';
+  }
+
+  /** Set the alignment of the image in `line` (Markdown: `![alt|center](url)`); caret/scroll stay */
+  setImageAlign(line: number, a: ImageAlign): void {
+    if (this.readOnly || this.imageBlock(line) < 0) return;
+    const l = this.doc.lines[line];
+    const next = setImageOpts(l, { align: a });
+    if (next === l) return;
+    const keep = this.sel;
+    this.transact('other', () => {
+      this.rep(pos(line, 0), pos(line, l.length), next);
+      this.sel = keep;
+    });
+    this.revealPending = false;
+    invalidate();
+  }
+
+  /** Open the image in `line` in the full-screen lightbox */
+  openLightbox(line: number): void {
+    const bi = this.imageBlock(line);
+    if (bi < 0) return;
+    const url = this.blocks[bi].info;
+    const opts = imageLineOpts(this.doc.lines[line]);
+    const lb = new Lightbox(this.host.image(url), url, opts ? opts.alt : '');
+    lb.onClose = () => {
+      if (this.lightbox === lb) this.lightbox = null;
+      this.host.closeMenu(lb);
+    };
+    this.closePopup();
+    this.linkPop.hide();
+    this.barLine = -1;
+    this.lightbox = lb;
+    this.host.openMenu(lb);
+  }
+
+  /** Delete the image line (context menu) */
+  private deleteImage(line: number): void {
+    if (this.readOnly || this.imageBlock(line) < 0) return;
+    const last = line + 1 >= this.doc.lineCount;
+    this.transact('other', () => {
+      if (!last) this.rep(pos(line, 0), pos(line + 1, 0), '');
+      else if (line > 0) this.rep(pos(line - 1, this.doc.lines[line - 1].length), pos(line, this.doc.lines[line].length), '');
+      else this.rep(pos(0, 0), pos(0, this.doc.lines[0].length), '');
+      this.sel = cursor(pos(Math.min(line, this.doc.lineCount - 1), 0)); // snapped in endTx
+    });
+  }
+
+  private imageMenu(line: number, x: number, y: number): void {
+    const cur = this.imageAlignAt(line);
+    const items: MenuItem[] = [{ label: 'Open image', icon: 'zoomIn', action: () => this.openLightbox(line) }];
+    if (!this.readOnly) {
+      items.push({ label: 'Align', header: true });
+      items.push({ label: 'Left', hint: cur === 'left' ? '●' : '', action: () => this.setImageAlign(line, 'left') });
+      items.push({ label: 'Center', hint: cur === 'center' ? '●' : '', action: () => this.setImageAlign(line, 'center') });
+      items.push({ label: 'Right', hint: cur === 'right' ? '●' : '', action: () => this.setImageAlign(line, 'right') });
+      items.push({ label: 'Delete image', icon: 'trash', danger: true, action: () => this.deleteImage(line) });
+    }
+    this.openContext(items, x, y);
+  }
+
+  private imageEv(e: UIEvent): boolean {
+    if (e.type === 'wheel' || e.type === 'hover' || e.type === 'move') return false; // scrolling / touch handoff
+    const hit = this.mediaAt(e.x, e.y);
+    switch (e.type) {
+      case 'down':
+        this.pendingImg = hit ? hit.line : -1;
+        if (this.popup) this.closePopup();
+        return true;
+      case 'click': {
+        const l = this.pendingImg;
+        this.pendingImg = -1;
+        if (hit && hit.line === l) this.openLightbox(l);
+        return true;
+      }
+      case 'long':
+      case 'context':
+        this.pendingImg = -1;
+        if (hit) this.imageMenu(hit.line, e.x, e.y);
+        return true;
+    }
+    return true;
+  }
+
+  /** Image bar on the image under the pointer (or on the bar itself) or the selected image */
+  private drawImageBar(ui: UI, th: Theme, by0: number, x: number, y: number, w: number, h: number): void {
+    let line = -1;
+    if (this.drag === 'none' && !this.hdrag && !this.searchOpen && !this.popup) {
+      if (ui.pointerInside && !ui.touch) {
+        const hit = this.mediaAt(ui.px, ui.py);
+        if (hit) line = hit.line;
+        else if (this.barLine >= 0 && this.imageBar.contains(ui.px, ui.py)) line = this.barLine;
+      }
+      if (line < 0 && !selEmpty(this.sel)) line = this.selectedImageLine();
+    }
+    const bi = this.imageBlock(line);
+    const m = bi >= 0 ? (this.blocks[bi].lay as BlockLayout | null)?.media : null;
+    if (!m) { this.barLine = -1; return; }
+    const g = { x: this.cx + m.x, y: by0 + this.tops[bi] + m.y, w: m.w, h: m.h };
+    if (g.y + g.h < y || g.y > y + h) { this.barLine = -1; return; }
+    this.barLine = line;
+    this.imageBar.draw(ui, th, this.host.r, g, x, y, w, h);
   }
 
   // ================================================================ Touch selection
@@ -2306,6 +2477,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       return true;
     }
     if (arg === 'hA' || arg === 'hB') return this.handleEv(e, arg);
+    if (arg === 'img') return this.imageEv(e);
     if (typeof arg === 'string' && arg.startsWith('tb:')) {
       if (e.type === 'click') this.touchAction(arg);
       return true;

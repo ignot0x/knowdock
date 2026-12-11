@@ -8,6 +8,7 @@
  */
 import { isTableDelim, startsBlock } from './blocks';
 import { safeUrl } from './inline';
+import { formatImageAlt } from './image';
 import { escapeCell, serializeTable, type Align } from './table';
 
 export interface HNode {
@@ -252,7 +253,15 @@ function inlineNode(n: HNode, c: Ctx): string {
     case 'img': {
       const src = safeUrl(n.attrs.src || '');
       if (!src) return '';
-      return `![${(n.attrs.alt || '').replace(/[[\]]/g, '')}](${encodeUrl(src)})`;
+      const align = (n.attrs['data-align'] || '').toLowerCase();
+      // width only from our own HTML (data-width) – foreign pages often set width attributes
+      const width = /^\d{1,5}$/.test(n.attrs['data-width'] || '') ? parseInt(n.attrs['data-width'], 10) : 0;
+      const alt = formatImageAlt({
+        alt: (n.attrs.alt || '').replace(/[[\]|]/g, ''),
+        align: align === 'center' || align === 'right' ? align : 'left',
+        width,
+      });
+      return `![${alt}](${encodeUrl(src)})`;
     }
     case 'input':
       return '';

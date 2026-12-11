@@ -6,6 +6,7 @@
 import { calloutPrefixLen, isListType, parseBlocks, parseImageLine, quotePrefixLen, type Block } from './blocks';
 import { BOLD, CODE, HIGHLIGHT, ITALIC, LINK, MARK, STRIKE, UNDER, WIKI, parseInline, safeUrl } from './inline';
 import { parseTable, type Align } from './table';
+import { parseImageAlt } from './image';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 
@@ -59,7 +60,7 @@ export function inlineToHtml(s: string): string {
     const t = s.slice(sp.start, sp.end);
     if (img) {
       const u = safeUrl(sp.href ?? '');
-      if (u) out += `<img src="${escHtml(u)}" alt="${escHtml(t)}">`;
+      if (u) out += `<img src="${escHtml(u)}" alt="${escHtml(parseImageAlt(t).alt)}">`;
       else if (t) out += escHtml(t);
     } else out += escHtml(t);
   }
@@ -166,8 +167,11 @@ function blockHtml(b: Block, lines: string[]): string {
     case 'image': {
       const img = parseImageLine(s);
       const u = img ? safeUrl(img[1]) : null;
-      if (!img || !u) return `<p>${img ? escHtml(img[0]) : inlineToHtml(s)}</p>`;
-      return `<p><img src="${escHtml(u)}" alt="${escHtml(img[0])}"></p>`;
+      const o = parseImageAlt(img ? img[0] : '');
+      if (!img || !u) return `<p>${img ? escHtml(o.alt) : inlineToHtml(s)}</p>`;
+      const style = o.align !== 'left' ? ` style="text-align:${o.align}"` : '';
+      const extra = (o.align !== 'left' ? ` data-align="${o.align}"` : '') + (o.width > 0 ? ` width="${o.width}" data-width="${o.width}"` : '');
+      return `<p${style}><img src="${escHtml(u)}" alt="${escHtml(o.alt)}"${extra}></p>`;
     }
     case 'table': return tableHtml(lines.slice(b.start, b.start + b.count));
     default: return `<p>${inlineToHtml(s)}</p>`;

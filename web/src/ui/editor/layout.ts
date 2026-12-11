@@ -8,6 +8,7 @@ import { calloutPrefixLen, quotePrefixLen, type Block } from '../../core/md/bloc
 import { buildVisMap } from '../../core/editor/mapping';
 import { BOLD, CODE, HIGHLIGHT, ITALIC, LINK, MARK, STRIKE, UNDER, WIKI, parseInline, type Span } from '../../core/md/inline';
 import { splitRow, parseTable, type Align } from '../../core/md/table';
+import { imageLineOpts, type ImageAlign } from '../../core/md/image';
 import { TOK_KINDS, highlightLine, tokColors, type TokKind } from '../code/highlight';
 import { fonts, leading, withAlpha, type Theme } from '../theme';
 
@@ -101,7 +102,21 @@ export interface BlockLayout {
   hots: Hot[];
   img: ImageHandle | null;
   imgReady: boolean;
+  /** image block: drawn rectangle (relative to the block) + alignment */
+  media: MediaGeom | null;
   table: TableGeom | null;
+}
+
+export interface MediaGeom {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  align: ImageAlign;
+  /** width option from the Markdown (0 = natural) */
+  width: number;
+  /** image loaded (otherwise placeholder) */
+  ready: boolean;
 }
 
 export interface LCtx {
@@ -375,7 +390,7 @@ export function calloutColor(th: Theme, kind: string): Color {
 }
 
 function newLayout(width: number, themeId: number): BlockLayout {
-  return { width, themeId, height: 0, bg: [], fg: [], boxes: [], hots: [], img: null, imgReady: false, table: null };
+  return { width, themeId, height: 0, bg: [], fg: [], boxes: [], hots: [], img: null, imgReady: false, media: null, table: null };
 }
 
 /**
@@ -520,22 +535,33 @@ export function layoutBlock(L: LCtx, b: Block, W: number): BlockLayout {
     case 'image': {
       let y = 4;
       const img = L.image(b.info);
+      const opts = imageLineOpts(L.lines[b.start] ?? '');
+      const align: ImageAlign = opts ? opts.align : 'left';
+      const want = opts ? opts.width : 0;
       lay.img = img;
       lay.imgReady = img.ready || img.failed;
       if (img.ready && img.width > 0) {
-        let w = Math.min(W, img.width);
+        let w = Math.min(W, want > 0 ? want : img.width);
         let h = (w * img.height) / img.width;
-        if (h > 560) { h = 560; w = (h * img.width) / img.height; }
-        lay.fg.push(item(K_IMAGE, 0, y, Math.round(w), Math.round(h), 0, '', null, img));
-        lay.bg.push(item(K_STROKE, 0, y, Math.round(w), Math.round(h), th.line));
-        y += Math.round(h);
+        // without an explicit width: limit tall images
+        if (!want && h > 560) { h = 560; w = (h * img.width) / img.height; }
+        w = Math.round(w);
+        h = Math.round(h);
+        const x = imageX(align, W, w);
+        lay.fg.push(item(K_IMAGE, x, y, w, h, 0, '', null, img));
+        lay.bg.push(item(K_STROKE, x, y, w, h, th.line));
+        lay.media = { x, y, w, h, align, width: want, ready: true };
+        y += h;
       } else {
         const h = 120;
-        lay.bg.push(item(K_RECT, 0, y, W, h, th.codeBg));
-        lay.bg.push(item(K_STROKE, 0, y, W, h, th.line));
+        const w = want > 0 ? Math.min(W, Math.max(160, want)) : W;
+        const x = imageX(align, W, w);
+        lay.bg.push(item(K_RECT, x, y, w, h, th.codeBg));
+        lay.bg.push(item(K_STROKE, x, y, w, h, th.line));
         const lbl = img.failed ? 'IMAGE NOT FOUND' : 'IMAGE LOADING…';
         const lw = r.measure(lbl, fonts.uiLabel);
-        lay.fg.push(item(K_TEXT, (W - lw) / 2, y + h / 2 + 4, lw, 0, img.failed ? th.danger : th.textFaint, lbl, fonts.uiLabel));
+        lay.fg.push(item(K_TEXT, x + (w - lw) / 2, y + h / 2 + 4, lw, 0, img.failed ? th.danger : th.textFaint, lbl, fonts.uiLabel));
+        lay.media = { x, y, w, h, align, width: want, ready: false };
         y += h;
       }
       lay.height = y + 8;
@@ -546,6 +572,11 @@ export function layoutBlock(L: LCtx, b: Block, W: number): BlockLayout {
       break;
   }
   return lay;
+}
+
+/** x of an image of width w in a column of width W */
+export function imageX(align: ImageAlign, W: number, w: number): number {
+  return align === 'center' ? Math.round((W - w) / 2) : align === 'right' ? Math.max(0, W - w) : 0;
 }
 
 function layoutTable(L: LCtx, lay: BlockLayout, b: Block, W: number): void {

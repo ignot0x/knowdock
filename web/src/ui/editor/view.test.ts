@@ -4,6 +4,9 @@ import type { Input, Key } from '../input';
 import type { UI } from '../ui';
 import { dark, type Theme } from '../theme';
 import { EditorView, type EditorHost } from './view';
+import type { UIEvent } from '../ui';
+import { Lightbox, fitRect } from '../lightbox';
+import type { Menu } from '../menu';
 
 /** Minimal renderer: fixed character width, real word wrapping */
 const CW = 8;
@@ -288,5 +291,111 @@ describe('Editor: Performance', () => {
     const avg = (performance.now() - t0) / N;
     expect(avg).toBeLessThan(8);
     expect(worst).toBeLessThan(40);
+  });
+});
+
+describe('Editor: images (alignment, lightbox)', () => {
+  const loaded: ImageHandle = { id: 7, ready: true, width: 300, height: 150, failed: false };
+  function setup(content: string) {
+    const menus: Menu[] = [];
+    const closed: Menu[] = [];
+    const hits: { x: number; y: number; w: number; h: number; arg: unknown }[] = [];
+    const ui = { ...uiStub, hit: (x: number, y: number, w: number, h: number, _h: unknown, arg: unknown) => { hits.push({ x, y, w, h, arg }); } } as unknown as UI;
+    const hst = { ...host(), ui, image: () => loaded, openMenu: (m: Menu) => { menus.push(m); }, closeMenu: (m?: Menu) => { if (m) closed.push(m); } };
+    const v = new EditorView(hst);
+    v.load(page(content), false);
+    v.focus(false);
+    v.draw(ui, dark, 0, 0, 1200, 800);
+    hits.length = 0;
+    v.draw(ui, dark, 0, 0, 1200, 800);
+    const img = () => hits.filter((h) => h.arg === 'img');
+    const ev = (type: UIEvent['type'], x: number, y: number): UIEvent =>
+      ({ type, x, y, rx: 0, ry: 0, button: 0, shift: false, mod: false, alt: false, clicks: 1, touch: false, dx: 0, dy: 0, totalDx: 0, totalDy: 0, deltaMode: 0 });
+    return { v, ui, menus, closed, hits, img, ev };
+  }
+
+  it('alignment is written into the alt text, caret stays, undo restores', () => {
+    const { v } = setup('text\n![Photo](/a.png)\nmore');
+    const caret = { ...v.sel.head };
+    v.setImageAlign(1, 'center');
+    expect(v.doc.lines[1]).toBe('![Photo|center](/a.png)');
+    expect(v.imageAlignAt(1)).toBe('center');
+    expect(v.sel.head).toEqual(caret);
+    v.setImageAlign(1, 'right');
+    expect(v.doc.lines[1]).toBe('![Photo|right](/a.png)');
+    v.setImageAlign(1, 'left');
+    expect(v.doc.lines[1]).toBe('![Photo](/a.png)');
+    v.undo();
+    expect(v.doc.lines[1]).toBe('![Photo|right](/a.png)');
+    // no image in this line → nothing happens
+    v.setImageAlign(0, 'center');
+    expect(v.doc.lines[0]).toBe('text');
+  });
+
+  it('the image is drawn aligned (hit rectangle moves)', () => {
+    const a = setup('![Photo](/a.png)');
+    const b = setup('![Photo|right](/a.png)');
+    const ra = a.img()[0];
+    const rb = b.img()[0];
+    expect(ra.w).toBe(300);
+    expect(rb.x - ra.x).toBe(a.v.W - 300);
+  });
+
+  it('click on the image opens the lightbox, Esc closes it', () => {
+    const { v, img, menus, closed, ev } = setup('![Photo|center](/a.png)');
+    const r = img()[0];
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
+    v.ev(ev('down', cx, cy), 'img');
+    v.ev(ev('up', cx, cy), 'img');
+    v.ev(ev('click', cx, cy), 'img');
+    expect(menus.length).toBe(1);
+    const lb = menus[0] as Lightbox;
+    expect(lb).toBeInstanceOf(Lightbox);
+    expect(lb.url).toBe('/a.png');
+    expect(lb.alt).toBe('Photo');
+    expect(lb.img).toBe(loaded);
+    expect(lb.contains()).toBe(true);
+    expect(lb.onKey(key('Escape'))).toBe(true);
+    expect(closed).toContain(lb);
+    expect(v.lightbox).toBeNull();
+  });
+
+  it('click next to the image in the lightbox closes it, click on the image does not', () => {
+    const { v, menus, closed, ev } = setup('![Photo](/a.png)');
+    v.openLightbox(0);
+    const lb = menus[0] as Lightbox;
+    lb.draw(fake, uiStub, dark, 1200, 800);
+    expect(lb.iw).toBe(300); // never scaled up
+    lb.ev(ev('click', lb.ix + 5, lb.iy + 5), 'img');
+    expect(closed.length).toBe(0);
+    lb.ev(ev('click', 5, 5), 'bg');
+    expect(closed).toContain(lb);
+  });
+
+  it('read-only: lightbox yes, alignment no', () => {
+    const { v, menus } = setup('![Photo](/a.png)');
+    v.setReadOnly(true);
+    v.setImageAlign(0, 'center');
+    expect(v.doc.lines[0]).toBe('![Photo](/a.png)');
+    v.openLightbox(0);
+    expect(menus[0]).toBeInstanceOf(Lightbox);
+  });
+
+  it('context menu on the image offers alignment', () => {
+    const { v, img, menus, ev } = setup('![Photo](/a.png)');
+    const r = img()[0];
+    v.ev(ev('context', r.x + 4, r.y + 4), 'img');
+    const m = menus[0];
+    expect(m.items.map((i) => i.label)).toEqual(['Open image', 'Align', 'Left', 'Center', 'Right', 'Delete image']);
+    m.items.find((i) => i.label === 'Center')!.action!();
+    expect(v.doc.lines[0]).toBe('![Photo|center](/a.png)');
+  });
+
+  it('fitRect fits into the viewport without scaling up', () => {
+    expect(fitRect(300, 150, 1000, 1000)).toEqual({ w: 300, h: 150 });
+    expect(fitRect(2000, 1000, 1000, 800)).toEqual({ w: 1000, h: 500 });
+    expect(fitRect(1000, 2000, 1000, 800)).toEqual({ w: 400, h: 800 });
+    expect(fitRect(0, 0, 100, 100)).toEqual({ w: 0, h: 0 });
   });
 });
