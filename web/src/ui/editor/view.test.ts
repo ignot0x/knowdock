@@ -79,6 +79,8 @@ function host(): EditorHost {
       edit: () => undefined,
       flush: () => undefined,
       api: { backlinks: () => Promise.resolve([]) },
+      children: () => [],
+      treeVersion: 0,
     } as unknown as EditorHost['store'],
     theme: (): Theme => dark,
     themeId: () => 0,
@@ -232,6 +234,181 @@ describe('Editor: Autoformat', () => {
     v.onText('#');
     v.onText(' ');
     expect(v.blocks[0].type).toBe('heading');
+  });
+});
+
+describe('Editor: Markdown source view', () => {
+  const src = (content: string): EditorView => {
+    const v = make(content);
+    v.setSourceMode(true);
+    v.draw(uiStub, dark, 0, 0, 1200, 800);
+    return v;
+  };
+
+  it('shows the raw source; every line can hold the caret', () => {
+    const content = '# T\n\n---\n\n![a](/x.png)\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n{{subpages}}\n\n```\ncode\n```';
+    const v = src(content);
+    expect(v.sourceMode).toBe(true);
+    const lines = v.doc.lines;
+    // nothing is hidden: one box per line with the source text
+    const disp = v.blocks.flatMap((b) => (b.lay as { boxes: { disp: string }[] } | null)?.boxes.map((x) => x.disp) ?? []);
+    expect(disp).toEqual(lines);
+    expect(v.blocks.flatMap((b) => (b.lay as { hots: unknown[] } | null)?.hots ?? [])).toEqual([]);
+    // the caret is never snapped away (fences, dividers, images, delimiter rows are editable)
+    for (let line = 0; line < lines.length; line++) {
+      for (const col of [0, lines[line].length]) {
+        v.setSel({ anchor: { line, col }, head: { line, col } });
+        expect(v.sel.head).toEqual({ line, col });
+      }
+    }
+  });
+
+  it('typing stays literal: no autoformat, no slash menu', () => {
+    const v = src('');
+    for (const ch of '- [ ] ') v.onText(ch);
+    expect(v.doc.text()).toBe('- [ ] ');
+    for (const ch of '```') v.onText(ch);
+    v.onText('/');
+    expect(v.doc.text()).toBe('- [ ] ```/');
+  });
+
+  it('Backspace and Delete work across lines', () => {
+    const a = src('a\n---\nb');
+    a.setSel({ anchor: { line: 2, col: 0 }, head: { line: 2, col: 0 } });
+    a.onKey(key('Backspace'));
+    expect(a.doc.text()).toBe('a\n---b');
+    const b = src('a\n---\nb');
+    b.setSel({ anchor: { line: 1, col: 3 }, head: { line: 1, col: 3 } });
+    b.onKey(key('Delete'));
+    expect(b.doc.text()).toBe('a\n---b');
+    // deleting a selection takes exactly the selected source characters
+    const c = src('a **b** c');
+    c.setSel({ anchor: { line: 0, col: 2 }, head: { line: 0, col: 7 } });
+    c.onKey(key('Backspace'));
+    expect(c.doc.text()).toBe('a  c');
+  });
+
+  it('no table cells, no image alignment, copy yields the raw source', () => {
+    const v = src('| a | b |\n| --- | --- |\n| 1 | 2 |\n\n![a](/x.png)');
+    expect(v.cellAt({ line: 2, col: 3 })).toBeNull();
+    v.setImageAlign(4, 'center');
+    expect(v.doc.lines[4]).toBe('![a](/x.png)');
+    v.setSel({ anchor: { line: 0, col: 0 }, head: { line: 0, col: 9 } });
+    expect(v.copyText()).toBe('| a | b |');
+    expect(v.copyHtml()).toBeNull();
+  });
+
+  it('switching back restores the rendered page', () => {
+    const v = src('# Title\n\n- **Item**');
+    v.setSourceMode(false);
+    v.draw(uiStub, dark, 0, 0, 1200, 800);
+    expect(v.sourceMode).toBe(false);
+    const disp = v.blocks.flatMap((b) => (b.lay as { boxes: { disp: string }[] } | null)?.boxes.map((x) => x.disp) ?? []).filter((s) => s !== '');
+    expect(disp).toEqual(['Title', 'Item']);
+    v.setSel({ anchor: { line: 0, col: 0 }, head: { line: 0, col: 0 } });
+    expect(v.sel.head.col).toBe(2); // heading prefix is hidden again
+  });
+});
+
+describe('Editor: tables can be deleted', () => {
+  const T = '| a | b |\n| --- | --- |\n| 1 | 2 |';
+  const at = (v: EditorView, line: number, col: number) => v.setSel({ anchor: { line, col }, head: { line, col } });
+
+  it('"Delete table" removes the block (undo restores it)', () => {
+    const v = make('before\n\n' + T + '\n\nafter');
+    at(v, 3, 2);
+    const cell = v.cellAt(v.sel.head)!;
+    expect(cell).toMatchObject({ row: 1, c: 0 });
+    v.tableOp('tableDel', cell.bi, cell.row, cell.c);
+    expect(v.doc.text()).toBe('before\n\nafter'); // no double blank line
+    expect(v.sel.head).toEqual({ line: 2, col: 0 }); // start of the line that moved up
+    v.undo();
+    expect(v.doc.text()).toBe('before\n\n' + T + '\n\nafter');
+  });
+
+  it('table at the end of the document: caret goes to the end of the previous line', () => {
+    const v = make('text\n' + T);
+    const cell = v.cellAt({ line: 1, col: 2 })!;
+    v.tableOp('tableDel', cell.bi, cell.row, cell.c);
+    expect(v.doc.text()).toBe('text');
+    expect(v.sel.head).toEqual({ line: 0, col: 4 });
+  });
+
+  it('deleting the last column deletes the whole table', () => {
+    const v = make('| a |\n| --- |\n| 1 |');
+    const cell = v.cellAt({ line: 2, col: 2 })!;
+    v.tableOp('colDel', cell.bi, cell.row, cell.c);
+    expect(v.doc.text()).toBe('');
+  });
+
+  it('deleting the last data row still works', () => {
+    const v = make(T);
+    const cell = v.cellAt({ line: 2, col: 2 })!;
+    v.tableOp('rowDel', cell.bi, cell.row, cell.c);
+    expect(v.doc.lines.length).toBe(2); // header + delimiter
+  });
+
+  it('Backspace on the empty line below a table deletes that line', () => {
+    const v = make(T + '\n');
+    at(v, 3, 0);
+    v.onKey(key('Backspace'));
+    expect(v.doc.text()).toBe(T); // nothing was merged into the table row
+    expect(v.sel.head).toEqual({ line: 2, col: 7 }); // end of the last cell
+  });
+
+  it('Backspace at the start of a text line below a table only moves the caret', () => {
+    const v = make(T + '\nafter');
+    at(v, 3, 0);
+    v.onKey(key('Backspace'));
+    expect(v.doc.text()).toBe(T + '\nafter');
+    expect(v.sel.head).toEqual({ line: 2, col: 7 });
+  });
+
+  it('Backspace in the first cell of an empty table deletes the table', () => {
+    const v = make('text\n\n|   |   |\n| --- | --- |\n|   |   |');
+    at(v, 2, 2);
+    expect(v.cellAt(v.sel.head)).toMatchObject({ row: 0, c: 0 });
+    v.onKey(key('Backspace'));
+    expect(v.doc.text()).toBe('text\n');
+  });
+
+  it('Backspace in the first cell of a filled table does nothing', () => {
+    const v = make(T);
+    at(v, 0, 2);
+    expect(v.cellAt(v.sel.head)).toMatchObject({ row: 0, c: 0 });
+    v.onKey(key('Backspace'));
+    expect(v.doc.text()).toBe(T);
+  });
+
+  it('the context menu of a cell offers "Delete table"', () => {
+    const menus: Menu[] = [];
+    const hst = { ...host(), openMenu: (m: Menu) => { menus.push(m); }, closeMenu: () => undefined };
+    const v = new EditorView(hst);
+    v.load(page(T), false);
+    v.focus(false);
+    v.draw(uiStub, dark, 0, 0, 1200, 800);
+    at(v, 2, 2);
+    const r = v.caretRect()!;
+    const ev: UIEvent = { type: 'context', x: r.x + 1, y: r.y + 1, rx: 0, ry: 0, button: 0, shift: false, mod: false, alt: false, clicks: 1, touch: false, dx: 0, dy: 0, totalDx: 0, totalDy: 0, deltaMode: 0 };
+    v.ev(ev, 'doc');
+    const m = menus[menus.length - 1];
+    expect(m.items.map((i) => i.label)).toEqual([
+      'Row', 'Insert row above', 'Insert row below', 'Delete row',
+      'Column', 'Insert column left', 'Insert column right', 'Delete column',
+      'Alignment', 'Left', 'Center', 'Right',
+      'Table', 'Delete table',
+    ]);
+    m.items.find((i) => i.label === 'Delete table')!.action!();
+    expect(v.doc.text()).toBe('');
+  });
+
+  it('source mode stays plain text', () => {
+    const v = make(T + '\n');
+    v.setSourceMode(true);
+    v.draw(uiStub, dark, 0, 0, 1200, 800);
+    at(v, 3, 0);
+    v.onKey(key('Backspace'));
+    expect(v.doc.text()).toBe('| a | b |\n| --- | --- |\n| 1 | 2 |');
   });
 });
 

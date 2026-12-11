@@ -239,6 +239,23 @@ describe('links', () => {
     const wiki = findLinkAt('[[Target|Alias]]', 9)!;
     expect(setLinkUrl('[[Target|Alias]]', wiki, 'New')).toBe('[[New|Alias]]');
   });
+
+  it('setLinkUrl stores domain-like URLs with https://', () => {
+    const line = 'a [b](c) d';
+    const ref = findLinkAt(line, 3)!;
+    expect(setLinkUrl(line, ref, 'youtube.com')).toBe('a [b](https://youtube.com) d');
+    expect(setLinkUrl(line, ref, ' www.example.org/p?x=1 ')).toBe('a [b](https://www.example.org/p?x=1) d');
+    expect(setLinkUrl(line, ref, 'sub.example.co.uk:8080/a')).toBe('a [b](https://sub.example.co.uk:8080/a) d');
+    expect(setLinkUrl(line, ref, 'a@b.de')).toBe('a [b](mailto:a@b.de) d');
+    // unchanged: scheme, relative path, non-linkable junk
+    expect(setLinkUrl(line, ref, 'https://x.de')).toBe('a [b](https://x.de) d');
+    expect(setLinkUrl(line, ref, 'mailto:a@b.de')).toBe('a [b](mailto:a@b.de) d');
+    expect(setLinkUrl(line, ref, '/rel/path')).toBe('a [b](/rel/path) d');
+    expect(setLinkUrl(line, ref, 'javascript:alert(1)')).toBe('a [b](javascript:alert(1%29) d');
+    // wikilinks keep the plain target
+    const wiki = findLinkAt('[[Target|Alias]]', 9)!;
+    expect(setLinkUrl('[[Target|Alias]]', wiki, 'youtube.com')).toBe('[[youtube.com|Alias]]');
+  });
 });
 
 describe('autoformat (input rules)', () => {

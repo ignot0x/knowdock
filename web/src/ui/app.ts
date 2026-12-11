@@ -78,6 +78,8 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
   private drawer = 0;
   private drawerDrag = false;
   private wide: boolean;
+  /** Markdown source view (raw text) instead of the rendered page */
+  private source: boolean;
   private readOnly = false;
   private kbH = 0;
   private debug = false;
@@ -105,9 +107,11 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     this.th = this.resolveTheme();
     this.sidebarVisible = localStorage.getItem('kd-sidebar') !== '0';
     this.wide = localStorage.getItem('kd-width') === 'full';
+    this.source = localStorage.getItem('kd-source') === '1';
     this.toasts = new Toasts(r);
     this.fx = new OverlayFx(r, this.ui);
     this.editor = new EditorView(this);
+    this.editor.setSourceMode(this.source);
     this.sidebar = new Sidebar(this);
 
     this.hTop = { ev: (e, a) => this.topEv(e, a) };
@@ -451,6 +455,19 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     this.toast(this.wide ? 'Full content width' : 'Normal content width');
   }
 
+  /** Raw Markdown source (plain text) ↔ rendered page; persisted in localStorage (`kd-source`) */
+  toggleSource(): void {
+    this.setSource(!this.source);
+    this.toast(this.source ? 'Markdown source' : 'Rich text');
+  }
+
+  private setSource(on: boolean): void {
+    this.source = on;
+    try { localStorage.setItem('kd-source', on ? '1' : '0'); } catch { /* */ }
+    this.editor.setSourceMode(on);
+    invalidate();
+  }
+
   // ================================================================ Internal
 
   private resolveTheme(): Theme {
@@ -625,6 +642,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       { id: 'settings', label: 'Settings', icon: 'settings', keys: 'settings account profile password', run: () => this.openSettings() },
       { id: 'theme', label: 'Toggle theme', icon: 'theme', keys: 'dark light theme design', run: () => this.toggleTheme() },
       { id: 'width', label: 'Toggle content width', icon: 'width', hint: 'Ctrl+Shift+F', keys: 'width full', run: () => this.toggleWidth() },
+      { id: 'source', label: 'Toggle Markdown source', icon: 'markdown', hint: 'Ctrl+Shift+M', keys: 'markdown source raw code view', run: () => this.toggleSource() },
       { id: 'graph', label: 'Graph view', icon: 'graph', keys: 'network links', run: () => this.openGraph() },
       { id: 'find', label: 'Find in page', icon: 'search', hint: 'Ctrl+F', keys: 'find search', run: () => { this.view = 'page'; this.editor.openSearch(); } },
       { id: 'export', label: 'Export (ZIP)', icon: 'down', keys: 'export download backup', run: () => void this.store.api.exportAll() },
@@ -679,6 +697,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     if (k.mod && !k.alt && key === 'p') { this.openPalette(); return true; }
     if (k.mod && (k.key === '\\' || k.code === 'Backslash')) { this.toggleSidebar(); return true; }
     if (k.mod && k.shift && key === 'f') { this.toggleWidth(); return true; }
+    if (k.mod && k.shift && key === 'm') { this.toggleSource(); return true; }
     if (k.mod && !k.shift && key === 'f' && this.input.target !== this.editor && this.view === 'page' && this.editor.pageId) {
       this.editor.openSearch();
       return true;
@@ -900,6 +919,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     btn('graph', 'graph', this.view === 'graph');
     btn('search', 'search');
     if (!mobile) btn('width', 'width', this.wide);
+    btn('source', 'markdown', this.source);
     if (cur && this.store.canShare(cur.id)) btn('share', 'share');
     rx -= 8;
     // status badge
@@ -998,6 +1018,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     if (a === 'menu') this.toggleSidebar();
     else if (a === 'theme') this.toggleTheme();
     else if (a === 'width') this.toggleWidth();
+    else if (a === 'source') this.toggleSource();
     else if (a === 'share') { const id = this.store.currentId; if (id) this.openShare(id); }
     else if (a === 'graph') { if (this.view === 'graph') history.back(); else this.openGraph(); }
     else if (a === 'search') this.openPalette();

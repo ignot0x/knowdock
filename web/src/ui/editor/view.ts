@@ -15,6 +15,7 @@ import { splitRow, parseTable, serializeTable, emptyTable, insertRow, deleteRow,
 import { fuzzyFilter } from '../../core/fuzzy';
 import { dataUrlToFile, domToMarkdown, htmlHasText, htmlIsSemantic } from '../../core/md/html';
 import { markdownToHtml } from '../../core/md/toHtml';
+import { linkTarget } from '../../core/md/inline';
 import { imageLineOpts, setImageOpts, type ImageAlign } from '../../core/md/image';
 import { invalidate, sched, type Animator } from '../../core/scheduler';
 import type { Store } from '../../core/store';
@@ -175,6 +176,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.ctx = { r, th: host.theme(), themeId: host.themeId(), lines: this.doc.lines, image: (u) => host.image(u),
       subpages: () => (this.pageId ? host.store.children(this.pageId) : []),
       treeVersion: () => host.store.treeVersion,
+      source: false,
     };
     this.title = new TextField(r, host.input, {
       font: fonts.title,
@@ -314,6 +316,31 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.reflow();
   }
 
+  /** Raw Markdown source view (plain text, every line editable) instead of the rendered page */
+  get sourceMode(): boolean {
+    return this.ctx.source;
+  }
+
+  /** Switch between the rendered page and the raw Markdown source; the caret stays */
+  setSourceMode(on: boolean): void {
+    if (this.ctx.source === on) return;
+    this.ctx.source = on;
+    this.invalidateLayout();
+    for (const b of this.blocks) b.height = -1;
+    this.topsValid = false;
+    this.closePopup();
+    this.linkPop.hide();
+    this.barLine = -1;
+    this.pendingImg = -1;
+    this.lastTableBlock = null;
+    this.hoverTable = -1;
+    if (this.lightbox) this.lightbox.close();
+    this.snapSel();
+    this.selKey++;
+    this.revealPending = true;
+    invalidate();
+  }
+
   /** Discard the layout for a new width; the visible viewport stays anchored */
   private reflow(): void {
     // anchor: remember the block at the top edge (restored in draw() after the new wrap)
@@ -372,7 +399,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       const b = this.blocks[k];
       // re-layout if content is affected
       if (b.start <= newEnd && b.start + b.count > a) b.lay = null;
-      if (b.height < 0) b.height = estimateHeight(b, this.doc.lines, this.W || 600);
+      if (b.height < 0) b.height = estimateHeight(b, this.doc.lines, this.W || 600, this.ctx.source);
     }
     this.topsValid = false;
   }
@@ -488,10 +515,11 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   private typeChars(text: string): void {
+    const src = this.ctx.source;
     const cell = this.cellAt(this.sel.head);
     if (cell) text = text.replace(/\|/g, '\\|');
     // auto-pairs for Markdown characters on a selection
-    if (!selEmpty(this.sel) && (text === '*' || text === '_' || text === '`' || text === '~' || text === '=')) {
+    if (!src && !selEmpty(this.sel) && (text === '*' || text === '_' || text === '`' || text === '~' || text === '=')) {
       const a = selFrom(this.sel), b = selTo(this.sel);
       if (a.line === b.line) {
         const m = text === '~' ? '~~' : text === '=' ? '==' : text;
@@ -511,6 +539,8 @@ export class EditorView implements TextTarget, Handler, Animator {
       end = this.rep(from, to, text);
       this.sel = cursor(end);
     });
+    // source view: everything stays literal (no input rules, no slash menu, no wikilink completion)
+    if (src) return;
     // input rules (autoformat like Notion): block marker + space, ``` , --- , []
     // own undo unit → undo right after restores the typed characters
     if (end && prevType !== 'code' && prevType !== 'table') {
@@ -758,13 +788,16 @@ export class EditorView implements TextTarget, Handler, Animator {
     const lines = this.doc.lines;
     let a = from;
     let z = to;
-    if (a.line === z.line) {
-      const [s, e] = expandDelete(lines[a.line], a.col, z.col);
-      a = pos(a.line, s);
-      z = pos(a.line, e);
-    } else {
-      a = pos(a.line, expandDelete(lines[a.line], a.col, lines[a.line].length)[0]);
-      z = pos(z.line, expandDelete(lines[z.line], 0, z.col)[1]);
+    // source view: delete exactly what is selected (nothing is hidden)
+    if (!this.ctx.source) {
+      if (a.line === z.line) {
+        const [s, e] = expandDelete(lines[a.line], a.col, z.col);
+        a = pos(a.line, s);
+        z = pos(a.line, e);
+      } else {
+        a = pos(a.line, expandDelete(lines[a.line], a.col, lines[a.line].length)[0]);
+        z = pos(z.line, expandDelete(lines[z.line], 0, z.col)[1]);
+      }
     }
     this.transact('del', () => { this.rep(a, z, ''); this.sel = cursor(a); });
     return a;
@@ -781,11 +814,13 @@ export class EditorView implements TextTarget, Handler, Animator {
     const cell = this.cellAt(h);
     if (cell && h.col <= cell.cells[cell.c].start) {
       if (cell.c > 0 || cell.row > 0) this.tableMove(-1);
+      // first cell of a completely empty table: the table itself goes
+      else if (this.tableIsEmpty(cell.b)) this.deleteTable(cell.b);
       return;
     }
     const f = this.findBoxRow(h);
     // start of the visible content: heading/list item/quote → paragraph (like Notion)
-    if (b && f && h.col === colAt(f.box, 0) && (isListType(b.type) || b.type === 'heading' || b.type === 'quote' || b.type === 'callout')) {
+    if (!this.ctx.source && b && f && h.col === colAt(f.box, 0) && (isListType(b.type) || b.type === 'heading' || b.type === 'quote' || b.type === 'callout')) {
       const first = b.start === h.line;
       const prefix = first ? b.prefix : b.type === 'quote' ? quotePrefixLen(line) : 0;
       const r = backspaceAtStart(line, prefix, isListType(b.type));
@@ -801,14 +836,29 @@ export class EditorView implements TextTarget, Handler, Animator {
       const prev = word ? wordStepCol(f.box, h.col, -1) : stepCol(f.box, h.col, -1);
       if (prev !== null) { this.deleteRange(pos(h.line, prev), h); return; }
     }
-    // line start: join with the previous line
     if (h.line === 0) return;
+    const pb = this.blocks[findBlock(this.blocks, h.line - 1)];
+    // directly below a table: never merge text into the last table row
+    if (!this.ctx.source && h.col === 0 && pb && pb.type === 'table' && pb.start + pb.count === h.line) {
+      const tl = this.tableLastLine(pb);
+      if (line.trim() === '') {
+        // the empty line disappears, the caret goes to the end of the last cell
+        this.transact('other', () => {
+          this.rep(pos(h.line - 1, this.doc.lines[h.line - 1].length), pos(h.line, line.length), '');
+          this.sel = cursor(pos(tl, this.lastCellEnd(tl)));
+        });
+      } else {
+        // not empty: only the caret moves into the last cell
+        this.setSel(cursor(pos(tl, this.lastCellEnd(tl))));
+      }
+      return;
+    }
+    // line start: join with the previous line
     if (this.linePos(h.line - 1, 1) !== null) {
       this.deleteRange(pos(h.line - 1, this.doc.lines[h.line - 1].length), h);
       return;
     }
     // previous line is pure syntax (divider, image): remove the block; fences stay untouched
-    const pb = this.blocks[findBlock(this.blocks, h.line - 1)];
     if (pb && (pb.type === 'hr' || pb.type === 'image' || pb.type === 'subpages')) this.deleteRange(pos(h.line - 1, 0), pos(h.line, 0));
   }
 
@@ -871,6 +921,12 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   private tab(shift: boolean): void {
+    // source view: plain text – Tab inserts a tab, with a selection the lines are indented
+    if (this.ctx.source) {
+      if (selEmpty(this.sel) && !shift) { this.insertText('\t', 'type'); return; }
+      this.indentLines(shift ? -1 : 1);
+      return;
+    }
     const cell = this.cellAt(this.sel.head);
     if (cell) { this.tableMove(shift ? -1 : 1); return; }
     const a = selFrom(this.sel);
@@ -1066,7 +1122,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   private makeLink(): void {
-    if (this.readOnly) return;
+    if (this.readOnly || this.ctx.source) return;
     const a = selFrom(this.sel);
     const z = selTo(this.sel);
     if (a.line !== z.line || selEmpty(this.sel)) return;
@@ -1089,8 +1145,8 @@ export class EditorView implements TextTarget, Handler, Animator {
   /** Open a link (Ctrl/Cmd+click or tap) */
   private openLink(info: LinkInfo): void {
     if (info.wiki) { this.host.openByTitle(info.href); return; }
-    const href = info.href;
-    if (/^(https?:|mailto:|\/)/.test(href)) window.open(href, '_blank', 'noopener');
+    const target = linkTarget(info.href);
+    if (target) window.open(target, '_blank', 'noopener');
   }
 
   /** Set the URL of a link (empty = remove link) */
@@ -1199,7 +1255,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   /** cell under the caret */
   cellAt(p: Pos): { bi: number; b: Block; row: number; c: number; cells: ReturnType<typeof splitRow> } | null {
-    if (!this.blocks.length) return null;
+    if (!this.blocks.length || this.ctx.source) return null;
     const bi = findBlock(this.blocks, p.line);
     const b = this.blocks[bi];
     if (!b || b.type !== 'table') return null;
@@ -1247,6 +1303,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   private realignLeftTable(head: Pos | null): void {
+    if (this.ctx.source) { this.lastTableBlock = null; return; } // never rewrite the source
     const tb = this.lastTableBlock;
     if (!head) { this.lastTableBlock = null; }
     if (tb && this.blocks.includes(tb) && tb.type === 'table') {
@@ -1296,10 +1353,66 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.changed();
   }
 
+  /** Is every cell (header and body) of the table block empty? */
+  private tableIsEmpty(b: Block): boolean {
+    const t = parseTable(this.doc.lines.slice(b.start, b.start + b.count));
+    for (const c of t.header) if (c.trim() !== '') return false;
+    for (const r of t.rows) for (const c of r) if (c.trim() !== '') return false;
+    return true;
+  }
+
+  /** Last line of a table that has cells (the delimiter row has none) */
+  private tableLastLine(b: Block): number {
+    return b.count > 2 ? b.start + b.count - 1 : b.start;
+  }
+
+  /** End of the last cell of a table line */
+  private lastCellEnd(line: number): number {
+    const l = this.doc.lines[line];
+    const cells = splitRow(l);
+    const c = cells[cells.length - 1];
+    return c ? c.end : l.length;
+  }
+
+  /**
+   * Removes all lines of a table block in one undo unit. The caret goes to the start of the line
+   * that now occupies that position (end of the previous line if the table was at the end);
+   * one adjacent blank line goes as well if two blank lines would otherwise meet.
+   */
+  private deleteTable(b: Block): void {
+    if (this.readOnly || this.ctx.source) return;
+    if (!this.blocks.includes(b) || b.type !== 'table') return;
+    const start = b.start;
+    const end = b.start + b.count - 1;
+    const atEnd = end + 1 >= this.doc.lineCount;
+    this.lastTableBlock = null;
+    this.hoverTable = -1;
+    this.transact('other', () => {
+      const lines = this.doc.lines;
+      if (atEnd) {
+        if (start > 0) this.rep(pos(start - 1, lines[start - 1].length), pos(end, lines[end].length), '');
+        else this.rep(pos(0, 0), pos(end, lines[end].length), '');
+      } else {
+        this.rep(pos(start, 0), pos(end + 1, 0), '');
+        // two blank lines around the gap → one of them goes as well
+        const l = this.doc.lines;
+        if (start > 0 && start < l.length && !l[start - 1].trim() && !l[start].trim()) {
+          this.rep(pos(start - 1, l[start - 1].length), pos(start, l[start].length), '');
+        }
+      }
+      const l = this.doc.lines;
+      this.sel = cursor(atEnd && start > 0 ? pos(start - 1, l[start - 1].length) : pos(Math.min(start, l.length - 1), 0));
+    });
+    this.focus();
+  }
+
   tableOp(op: string, bi: number, row: number, col: number): void {
     if (this.readOnly) return;
     const b = this.blocks[bi];
     if (!b || b.type !== 'table') return;
+    // the last column goes → the whole table goes
+    if (op === 'colDel' && parseTable(this.doc.lines.slice(b.start, b.start + b.count)).header.length <= 1) op = 'tableDel';
+    if (op === 'tableDel') { this.deleteTable(b); return; }
     const dataRow = row - 1; // header = 0
     let caret = { row, c: col, off: Infinity };
     this.rewriteTable(b, (t) => {
@@ -1342,6 +1455,8 @@ export class EditorView implements TextTarget, Handler, Animator {
       it('Left', 'alignLeft'),
       it('Center', 'alignCenter'),
       it('Right', 'alignRight'),
+      { label: 'Table', header: true },
+      it('Delete table', 'tableDel', 'trash', true),
     ];
     this.openContext(items, x, y);
   }
@@ -1349,6 +1464,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   // ================================================================ Popups (Slash, Wikilink)
 
   private openPopup(kind: 'slash' | 'wiki', line: number, col: number): void {
+    if (this.ctx.source) return;
     this.closePopup();
     const m = new Menu([], 0, 0);
     m.passthrough = true;
@@ -1465,6 +1581,14 @@ export class EditorView implements TextTarget, Handler, Animator {
     const a = selFrom(this.sel);
     const z = selTo(this.sel);
     const lines = this.doc.lines;
+    if (this.ctx.source) {
+      // source view: the selected source text, verbatim
+      if (a.line === z.line) return lines[a.line].slice(a.col, z.col);
+      const raw = [lines[a.line].slice(a.col)];
+      for (let i = a.line + 1; i < z.line; i++) raw.push(lines[i]);
+      raw.push(lines[z.line].slice(0, z.col));
+      return raw.join('\n');
+    }
     if (a.line === z.line) {
       const line = lines[a.line];
       const s = a.col <= linePrefixLen(line) ? 0 : a.col;
@@ -1479,6 +1603,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   /** Selection as simple rendered HTML (for `text/html` in the clipboard) */
   copyHtml(): string | null {
+    if (this.ctx.source) return null; // raw source is copied as plain text only
     const t = this.copyText();
     return t == null ? null : markdownToHtml(t);
   }
@@ -1503,7 +1628,8 @@ export class EditorView implements TextTarget, Handler, Animator {
       }
     }
     const inCell = !!this.cellAt(this.sel.head);
-    const inCode = this.currentBlock?.type === 'code';
+    // source view: plain text only (no HTML conversion, no paste adjustment)
+    const inCode = this.ctx.source || this.currentBlock?.type === 'code';
     let t = dt.getData('text/markdown');
     const html = !t && !inCode ? dt.getData('text/html') : '';
     const useHtml = !!html && htmlIsSemantic(html);
@@ -1566,7 +1692,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   async pasteFromClipboard(): Promise<void> {
     try {
       const inCell = !!this.cellAt(this.sel.head);
-      const inCode = this.currentBlock?.type === 'code';
+      const inCode = this.ctx.source || this.currentBlock?.type === 'code';
       let t = '';
       const clip = navigator.clipboard as Clipboard | undefined;
       if (clip?.read) {
@@ -1705,7 +1831,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     for (let i = 0; i < n; i++) {
       this.tops[i] = y;
       const b = this.blocks[i];
-      if (b.height < 0) b.height = estimateHeight(b, this.doc.lines, this.W || 600);
+      if (b.height < 0) b.height = estimateHeight(b, this.doc.lines, this.W || 600, this.ctx.source);
       y += b.height;
     }
     this.tops[n] = y;
@@ -1969,7 +2095,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.scroll.bar(r, ui, th, x + w, y, h);
     if (this.hasFocus && this.touchActive() && !this.hdrag && !this.popup) this.drawTouchBar(ui, th, by0);
     // formatting toolbar above the selection (on touch devices the mini toolbar takes over)
-    if (hasSel && !this.readOnly && this.drag === 'none' && !this.searchOpen && !this.touchActive() && this.currentBlock?.type !== 'code') {
+    if (hasSel && !this.readOnly && !this.ctx.source && this.drag === 'none' && !this.searchOpen && !this.touchActive() && this.currentBlock?.type !== 'code') {
       const a = this.caretCoords(sa);
       const z = this.caretCoords(sz);
       if (a && z && by0 + z.y + z.h > y && by0 + a.y < y + h) {
@@ -1991,6 +2117,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   /** Link under the pointer → show the popover; otherwise hide it (unless the pointer is on it) */
   private updateLinkHover(ui: UI, by0: number): void {
     if (this.drag !== 'none' || this.hdrag || this.linkPop.editing) return;
+    if (this.ctx.source) { this.linkPop.hide(); return; } // no links in the source view
     let info: LinkInfo | null = null;
     if (ui.pointerInside && !ui.touch && !this.popup) {
       const hit = this.hotAt(ui.px - this.cx, ui.py - this.vy - this.blocksY + this.scroll.y);
@@ -2016,7 +2143,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   /** Image block at a screen point (inside the drawn image rectangle) */
   private mediaAt(sx: number, sy: number): { bi: number; line: number } | null {
-    if (!this.blocks.length || sy < this.vy || sy >= this.vy + this.vh) return null;
+    if (this.ctx.source || !this.blocks.length || sy < this.vy || sy >= this.vy + this.vh) return null;
     this.ensureTops();
     const cx = sx - this.cx;
     const cy = sy - this.vy - this.blocksY + this.scroll.y;
@@ -2031,7 +2158,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   /** Index of the image block starting at `line` (-1 = no image there) */
   private imageBlock(line: number): number {
-    if (line < 0 || line >= this.doc.lineCount || !this.blocks.length) return -1;
+    if (this.ctx.source || line < 0 || line >= this.doc.lineCount || !this.blocks.length) return -1;
     const bi = findBlock(this.blocks, line);
     const b = this.blocks[bi];
     return b && b.type === 'image' && b.start === line ? bi : -1;
@@ -2144,6 +2271,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   /** Image bar on the image under the pointer (or on the bar itself) or the selected image */
   private drawImageBar(ui: UI, th: Theme, by0: number, x: number, y: number, w: number, h: number): void {
+    if (this.ctx.source) { this.barLine = -1; return; } // no images in the source view
     let line = -1;
     if (this.drag === 'none' && !this.hdrag && !this.searchOpen && !this.popup) {
       if (ui.pointerInside && !ui.touch) {
@@ -2202,7 +2330,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     TB_ITEMS.length = 0;
     if (has) { TB_ITEMS.push(TB_ALL[0], TB_ALL[1]); }
     TB_ITEMS.push(TB_ALL[2]);
-    if (has) { TB_ITEMS.push(TB_ALL[3], TB_ALL[4]); }
+    if (has && !this.ctx.source) { TB_ITEMS.push(TB_ALL[3], TB_ALL[4]); } // no formatting in the source view
     if (this.cellAt(this.sel.head)) TB_ITEMS.push(TB_ALL[5]);
     return TB_ITEMS;
   }
@@ -2567,8 +2695,8 @@ export class EditorView implements TextTarget, Handler, Animator {
           if (ph.kind === 'wiki') { this.host.openByTitle(ph.href); return true; }
           if (ph.kind === 'page') { if (ph.id) this.host.openPage(ph.id); return true; }
           if (ph.kind === 'link') {
-            const href = ph.href;
-            if (/^https?:|^mailto:|^\//.test(href)) window.open(href, '_blank', 'noopener');
+            const target = linkTarget(ph.href);
+            if (target) window.open(target, '_blank', 'noopener');
             return true;
           }
         }
@@ -2619,7 +2747,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         }
         if (!this.readOnly) items.push({ label: 'Paste', hint: 'Ctrl+V', action: () => void this.pasteFromClipboard() });
         items.push({ label: 'Select all', hint: 'Ctrl+A', action: () => this.selectAll() });
-        if (has && !this.readOnly) {
+        if (has && !this.readOnly && !this.ctx.source) {
           items.push({ label: 'Format', header: true });
           items.push({ label: 'Bold', hint: 'Ctrl+B', icon: 'bold', action: () => this.toggleFormatId('bold') });
           items.push({ label: 'Italic', hint: 'Ctrl+I', action: () => this.toggleFormatId('italic') });
@@ -2650,12 +2778,12 @@ export class EditorView implements TextTarget, Handler, Animator {
     try {
       const clip = navigator.clipboard;
       let ok = false;
+      const html = this.copyHtml(); // null in the source view (plain text only)
       if (clip?.write && typeof ClipboardItem !== 'undefined') {
         try {
-          await clip.write([new ClipboardItem({
-            'text/plain': new Blob([t], { type: 'text/plain' }),
-            'text/html': new Blob([markdownToHtml(t)], { type: 'text/html' }),
-          })]);
+          const data: Record<string, Blob> = { 'text/plain': new Blob([t], { type: 'text/plain' }) };
+          if (html) data['text/html'] = new Blob([html], { type: 'text/html' });
+          await clip.write([new ClipboardItem(data)]);
           ok = true;
         } catch { /* older browsers: text only */ }
       }

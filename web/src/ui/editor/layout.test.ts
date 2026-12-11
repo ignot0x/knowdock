@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FontSpec, ImageHandle, Renderer, TextRun, WrappedLine } from '../../contracts';
 import { parseBlocks, type Block } from '../../core/md/blocks';
 import { dark, fonts } from '../theme';
-import { K_IMAGE, K_TEXT, layoutBlock, tokensFor, type BlockLayout, type LCtx, type SubpageInfo } from './layout';
+import { CODE_LH, K_IMAGE, K_TEXT, estimateHeight, layoutBlock, tokensFor, type BlockLayout, type LCtx, type SubpageInfo } from './layout';
 
 /** Minimal renderer: fixed character width, no wrapping */
 const CW = 8;
@@ -22,7 +22,7 @@ const fake = {
 function ctx(lines: string[]): LCtx {
   return {
     r: fake, th: dark, themeId: 0, lines, image: (): ImageHandle => ({ id: 0, ready: false, width: 0, height: 0, failed: false }),
-    subpages: () => kids, treeVersion: () => 7,
+    subpages: () => kids, treeVersion: () => 7, source: false,
   };
 }
 let kids: SubpageInfo[] = [];
@@ -173,5 +173,60 @@ describe('subpages block', () => {
     const l = lay(['{{subpages}}']);
     expect(l.hots.length).toBe(0);
     expect(l.fg.some((i) => i.k === K_TEXT && i.s === 'No subpages')).toBe(true);
+  });
+});
+
+describe('source mode', () => {
+  function src(lines: string[], b: Block = parseBlocks(lines)[0]): BlockLayout {
+    return layoutBlock({ ...ctx(lines), source: true }, b, 600);
+  }
+
+  it('one raw text box per line, whatever the block type', () => {
+    kids = [{ id: 'a', title: 'Alpha', icon: null }];
+    const cases: string[][] = [
+      ['# Title'],
+      ['| a | b |', '| --- | --- |', '| 1 | 2 |'],
+      ['{{subpages}}'],
+      ['---'],
+      ['![alt](/x.png)'],
+      ['```ts', 'const a = 1;', '```'],
+      ['- [ ] Task', '> Quote'],
+      ['', 'plain **bold** text'],
+    ];
+    for (const lines of cases) {
+      const disp: string[] = [];
+      for (const b of parseBlocks(lines)) {
+        const l = src(lines, b);
+        expect(l.boxes.map((x) => x.line)).toEqual(Array.from({ length: b.count }, (_, i) => i));
+        disp.push(...l.boxes.map((x) => x.disp));
+        expect(l.hots).toEqual([]);
+        expect(l.table).toBeNull();
+        expect(l.media).toBeNull();
+        expect(l.img).toBeNull();
+        expect(l.tree).toBe(-1);
+      }
+      expect(disp).toEqual(lines); // nothing is hidden
+    }
+    kids = [];
+  });
+
+  it('the whole line is visible and canonical (caret can stand everywhere)', () => {
+    const l = src(['- [ ] **Task** `x`']);
+    const box = l.boxes[0];
+    expect(box.sStart).toBe(0);
+    expect(box.sEnd).toBe('- [ ] **Task** `x`'.length);
+    expect(Array.from(box.d2s)).toEqual(Array.from({ length: box.sEnd + 1 }, (_, i) => i));
+    expect(Array.from(box.s2d)).toEqual(Array.from({ length: box.sEnd + 1 }, (_, i) => i));
+  });
+
+  it('monospace font, no decorations; height matches the estimate', () => {
+    const lines = ['> a', '> b'];
+    const l = src(lines);
+    expect(l.fg.filter((i) => i.k === K_TEXT).map((i) => i.f)).toEqual([fonts.code, fonts.code]);
+    expect(l.bg).toEqual([]);
+    const tl = ['| a | b |', '| --- | --- |', '| 1 | 2 |'];
+    const b = parseBlocks(tl)[0];
+    expect(estimateHeight(b, tl, 600, true)).toBe(3 * CODE_LH + 4);
+    expect(src(tl, b).height).toBe(3 * CODE_LH + 4);
   });
 });

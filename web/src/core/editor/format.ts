@@ -5,7 +5,7 @@
  *
  * All functions work on ONE line; the selection [a, b) are source columns.
  */
-import { BOLD, CODE, HIGHLIGHT, ITALIC, LINK, MARK, STRIKE, UNDER, WIKI, parseInline, type Span } from '../md/inline';
+import { BOLD, CODE, HIGHLIGHT, ITALIC, LINK, MARK, STRIKE, UNDER, WIKI, linkTarget, parseInline, type Span } from '../md/inline';
 
 export interface Fmt {
   flag: number;
@@ -294,7 +294,9 @@ export function setLinkUrl(line: string, ref: LinkRef, url: string): string {
   const u = url.trim();
   if (!u) return removeLink(line, ref);
   if (ref.wiki) return line.slice(0, ref.urlStart) + u.replace(/[[\]|]/g, '') + line.slice(ref.urlEnd);
-  return line.slice(0, ref.urlStart) + u.replace(/[)\s]/g, (c) => (c === ')' ? '%29' : '%20')) + line.slice(ref.urlEnd);
+  // domain-like URLs without scheme are stored with `https://` (e-mail addresses with `mailto:`)
+  const v = linkTarget(u) ?? u;
+  return line.slice(0, ref.urlStart) + v.replace(/[)\s]/g, (c) => (c === ')' ? '%29' : '%20')) + line.slice(ref.urlEnd);
 }
 
 /** Removes the link markup, the visible text remains */

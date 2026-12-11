@@ -35,6 +35,112 @@ function isWord(c: number): boolean {
 
 const PUNCT = '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~';
 
+/** Punctuation that is not part of a URL at the end of a word */
+const TRAIL = '.,;:!?)\'"';
+
+/**
+ * Common TLDs: bare domains are only autolinked with one of these,
+ * so that file names like `index.ts`, `main.rs` or `notes.md` stay plain text.
+ */
+const TLDS: ReadonlySet<string> = new Set(
+  ('com net org de at ch eu io dev app co uk fr it es nl be pl se no dk fi cz info biz me tv xyz ai gg edu gov tech ' +
+    'online site shop blog cloud page link news').split(' '),
+);
+
+function isAlpha(c: number): boolean {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+/** Characters of a host label: letters, digits, hyphen and non-ASCII (IDN) */
+function isLabelChar(c: number): boolean {
+  return isAlpha(c) || (c >= 48 && c <= 57) || c === 45 || c > 127;
+}
+
+/**
+ * End of the host labels starting at i (without a trailing dot), or -1 if there is no valid label.
+ * Stops in front of a trailing dot, an empty label or a label with a leading hyphen.
+ */
+function labelsEnd(s: string, i: number, end: number): number {
+  let j = i;
+  let he = -1;
+  for (;;) {
+    const ls = j;
+    while (j < end && isLabelChar(s.charCodeAt(j))) j++;
+    let e = j;
+    while (e > ls && s.charCodeAt(e - 1) === 45) e--; // no trailing hyphen
+    if (e === ls || s.charCodeAt(ls) === 45) break;
+    he = e;
+    if (j < end && s.charCodeAt(j) === 46) { j++; continue; }
+    break;
+  }
+  return he;
+}
+
+/** End of an optional `:port` behind the host labels */
+function portEnd(s: string, he: number, end: number): number {
+  if (he < 0 || he >= end || s.charCodeAt(he) !== 58) return he;
+  let p = he + 1;
+  const ps = p;
+  while (p < end && s.charCodeAt(p) >= 48 && s.charCodeAt(p) <= 57) p++;
+  return p > ps && p - ps <= 5 ? p : he;
+}
+
+function isWww(s: string, i: number): boolean {
+  return (s.charCodeAt(i) | 32) === 119 && (s.charCodeAt(i + 1) | 32) === 119 &&
+    (s.charCodeAt(i + 2) | 32) === 119 && s.charCodeAt(i + 3) === 46;
+}
+
+/**
+ * Is [i, le) a domain-like host? Needs at least one dot and an alphabetic TLD;
+ * only `www.…` may have a TLD outside the list (but needs `www.<name>.<tld>`).
+ */
+function isDomain(s: string, i: number, le: number): boolean {
+  let d = le - 1;
+  while (d >= i && s.charCodeAt(d) !== 46) d--;
+  if (d < i) return false; // no dot → no domain
+  const ts = d + 1;
+  const len = le - ts;
+  if (len < 2 || len > 18) return false;
+  for (let k = ts; k < le; k++) if (!isAlpha(s.charCodeAt(k))) return false;
+  if (isWww(s, i)) {
+    let dots = 0;
+    for (let k = i; k < le; k++) if (s.charCodeAt(k) === 46) dots++;
+    return dots >= 2;
+  }
+  return TLDS.has(s.slice(ts, le).toLowerCase());
+}
+
+/**
+ * End of an autolink starting at i (host + optional `:port` + path/query/hash), or -1.
+ * The span text stays as typed; the caller builds the `https://` href from it.
+ */
+function autoLinkEnd(s: string, i: number, end: number): number {
+  const le = labelsEnd(s, i, end);
+  if (le < 0 || !isDomain(s, i, le)) return -1;
+  let k = portEnd(s, le, end);
+  if (k < end) {
+    const c = s.charCodeAt(k);
+    if (c === 47 || c === 63 || c === 35) {
+      const ps = k;
+      while (k < end && !isSpace(s.charCodeAt(k))) k++;
+      while (k > ps && TRAIL.indexOf(s[k - 1]) >= 0) k--;
+    }
+  }
+  return k;
+}
+
+/** `scheme:` in front of a colon (http, https, mailto, javascript, …) */
+function isScheme(s: string, colon: number): boolean {
+  if (!isAlpha(s.charCodeAt(0))) return false;
+  for (let k = 1; k < colon; k++) {
+    const c = s.charCodeAt(k);
+    if (!isAlpha(c) && !(c >= 48 && c <= 57) && c !== 43 && c !== 46 && c !== 45) return false;
+  }
+  return true;
+}
+
+const EMAIL = /^[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$/;
+
 function push(out: Span[], start: number, end: number, flags: number, href: string | null): void {
   if (end <= start) return;
   const last = out.length ? out[out.length - 1] : null;
@@ -258,7 +364,7 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
         (s.startsWith('https://', i) || s.startsWith('http://', i))) {
       let k = i;
       while (k < end && !isSpace(s.charCodeAt(k))) k++;
-      while (k > i && '.,;:!?)\'"'.indexOf(s[k - 1]) >= 0) k--;
+      while (k > i && TRAIL.indexOf(s[k - 1]) >= 0) k--;
       push(out, textStart, i, flags, href);
       push(out, i, k, flags | LINK, s.slice(i, k));
       i = k;
@@ -266,9 +372,58 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
       continue;
     }
 
+    // bare domain (www.… / name.tld) – linked for display only, the text stays as typed
+    if (!(flags & (LINK | WIKI)) && (isAlpha(c) || (c >= 48 && c <= 57) || c > 127)) {
+      const p = i > 0 ? s.charCodeAt(i - 1) : 32;
+      if (!isWord(p) && p !== 64 && p !== 46 && p !== 47) {
+        const k = autoLinkEnd(s, i, end);
+        if (k > i) {
+          push(out, textStart, i, flags, href);
+          push(out, i, k, flags | LINK, 'https://' + s.slice(i, k));
+          i = k;
+          textStart = i;
+          continue;
+        }
+      }
+    }
+
     i++;
   }
   push(out, textStart, end, flags, href);
+}
+
+/**
+ * Target for opening a link: `http(s):`, `mailto:` and absolute paths stay unchanged,
+ * domain-like URLs without scheme get `https://`, e-mail addresses `mailto:`,
+ * everything else (other schemes like `javascript:`, junk) → null.
+ */
+export function linkTarget(href: string): string | null {
+  const t = href.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!t) return null;
+  if (t.charCodeAt(0) === 47) return t; // "/path"
+  const colon = t.indexOf(':');
+  if (colon > 0 && isScheme(t, colon)) {
+    const sc = t.slice(0, colon).toLowerCase();
+    if (sc === 'http' || sc === 'https' || sc === 'mailto') return t;
+    // host:port (e.g. sub.example.co.uk:8080/a) – looks like a scheme, but is a domain
+    const he = labelsEnd(t, 0, colon);
+    if (he !== colon || !isDomain(t, 0, he) || !/^\d{1,5}(?:[/?#]|$)/.test(t.slice(colon + 1))) return null;
+  }
+  const at = t.indexOf('@');
+  let cut = t.length;
+  for (let k = 0; k < t.length; k++) {
+    const c = t.charCodeAt(k);
+    if (c === 47 || c === 63 || c === 35) { cut = k; break; }
+  }
+  if (at > 0 && at < cut) return EMAIL.test(t) ? 'mailto:' + t : null;
+  const le = labelsEnd(t, 0, t.length);
+  if (le < 0 || !isDomain(t, 0, le)) return null;
+  const pe = portEnd(t, le, t.length);
+  if (pe < t.length) {
+    const c = t.charCodeAt(pe);
+    if (c !== 47 && c !== 63 && c !== 35) return null;
+  }
+  return 'https://' + t;
 }
 
 /**

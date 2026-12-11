@@ -133,6 +133,8 @@ export interface LCtx {
   subpages(): readonly SubpageInfo[];
   /** changes whenever titles/order of pages change */
   treeVersion(): number;
+  /** raw Markdown source view: every line is plain text, no hidden syntax, no decorations */
+  source: boolean;
 }
 
 export interface SubpageInfo {
@@ -174,6 +176,8 @@ export const BODY_LH = lineH(fonts.body, leading.body);
 export const CODE_LH = lineH(fonts.code, leading.code);
 const LIST_INDENT = 24;
 const PARA_PAD = 1;
+/** Source view: padding above/below the lines of a block */
+const SOURCE_PAD = 2;
 
 // ------------------------------------------------------------------ Text box
 
@@ -410,6 +414,7 @@ function newLayout(width: number, themeId: number): BlockLayout {
 /**
  * Lays out a block. Markdown syntax is always hidden, so the layout no longer
  * depends on the caret (the cache stays valid across cursor movements).
+ * In source mode (`L.source`) the block type is ignored: every line becomes its own raw text box.
  */
 export function layoutBlock(L: LCtx, b: Block, W: number): BlockLayout {
   const lay = newLayout(W, L.themeId);
@@ -420,6 +425,18 @@ export function layoutBlock(L: LCtx, b: Block, W: number): BlockLayout {
   const base: BoxOpts = {
     raw: false, markTo: 0, font: fonts.body, color: th.text, x: 0, y: 0, maxW: W, lh: BODY_LH, extraFlags: 0, align: null, cell: -1,
   };
+
+  if (L.source) {
+    // Raw Markdown: one text box per line (no hidden syntax, no hots, no table/media geometry)
+    let y = SOURCE_PAD;
+    for (let i = 0; i < b.count; i++) {
+      const s = lines[b.start + i];
+      const bx = buildBox(L, lay, i, s, 0, s.length, { ...base, raw: true, font: fonts.code, lh: CODE_LH, x: 0, maxW: W, markTo: 0, y });
+      y += bx.h;
+    }
+    lay.height = y + SOURCE_PAD;
+    return lay;
+  }
 
   switch (b.type) {
     case 'blank':
@@ -696,8 +713,9 @@ function layoutTable(L: LCtx, lay: BlockLayout, b: Block, W: number): void {
   lay.height = mt + h + 28; // room for "+ Row"
 }
 
-/** Estimate without layout (for virtualization) */
-export function estimateHeight(b: Block, lines: string[], W: number): number {
+/** Estimate without layout (for virtualization); `source` = raw Markdown view */
+export function estimateHeight(b: Block, lines: string[], W: number, source = false): number {
+  if (source) return b.count * CODE_LH + SOURCE_PAD * 2;
   const cpl = Math.max(20, W / 8.6);
   switch (b.type) {
     case 'blank': return BODY_LH + 2 * PARA_PAD;

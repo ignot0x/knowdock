@@ -69,7 +69,7 @@ export type IconName =
   | 'plus' | 'dots' | 'chevronRight' | 'chevronDown' | 'search' | 'graph' | 'theme' | 'menu' | 'close'
   | 'trash' | 'page' | 'sidebar' | 'check' | 'up' | 'down' | 'bold' | 'list' | 'task' | 'table' | 'indent'
   | 'outdent' | 'keyboard' | 'image' | 'restore' | 'zoomIn' | 'zoomOut'
-  | 'share' | 'settings' | 'lock' | 'key' | 'user' | 'shield' | 'copy' | 'width' | 'logout' | 'mail' | 'download';
+  | 'share' | 'settings' | 'lock' | 'key' | 'user' | 'shield' | 'copy' | 'width' | 'logout' | 'mail' | 'download' | 'markdown';
 
 /** Draws a 16×16 icon with its top-left corner at (x, y). */
 export function icon(r: Renderer, name: IconName, x: number, y: number, c: Color): void {
@@ -275,6 +275,16 @@ export function icon(r: Renderer, name: IconName, x: number, y: number, c: Color
       r.fillRect(x + 4.5, y + 7, 7, 1.5, c);
       r.fillRect(x + 5.5, y + 8.5, 5, 1.5, c);
       r.fillRect(x + 3, y + 12.5, 10, 1.5, c);
+      break;
+    case 'markdown':
+      // "M" with a down arrow (Markdown mark), square, from rects and lines
+      r.fillRect(x + 1, y + 3, 1.5, 10, c);
+      r.fillRect(x + 7.5, y + 3, 1.5, 10, c);
+      r.line(x + 1.75, y + 3.5, x + 5, y + 9.5, c, 1.5);
+      r.line(x + 5, y + 9.5, x + 8.25, y + 3.5, c, 1.5);
+      r.fillRect(x + 12.25, y + 3, 1.5, 7, c);
+      r.line(x + 10.5, y + 8.5, x + 13, y + 11.5, c, 1.5);
+      r.line(x + 13, y + 11.5, x + 15.5, y + 8.5, c, 1.5);
       break;
   }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseBlocks, reparse, type Block } from '../md/blocks';
-import { parseInline, BOLD, ITALIC, CODE, LINK, WIKI, MARK, STRIKE, stripInline } from '../md/inline';
+import { parseInline, BOLD, ITALIC, CODE, LINK, WIKI, MARK, STRIKE, linkTarget, stripInline, type Span } from '../md/inline';
+import { inlineToHtml } from '../md/toHtml';
 
 const types = (bs: Block[]) => bs.map((b) => b.type);
 
@@ -143,6 +144,92 @@ describe('inline parser', () => {
   });
   it('stripInline', () => {
     expect(stripInline('**a** [b](c) [[d]] `e`')).toBe('a b d e');
+  });
+});
+
+describe('linkTarget', () => {
+  it('keeps http(s), mailto and absolute paths', () => {
+    expect(linkTarget('https://x.de/a?b=1')).toBe('https://x.de/a?b=1');
+    expect(linkTarget('http://x.de')).toBe('http://x.de');
+    expect(linkTarget('mailto:a@b.de')).toBe('mailto:a@b.de');
+    expect(linkTarget('/rel/path')).toBe('/rel/path');
+    expect(linkTarget('  https://x.de  ')).toBe('https://x.de');
+  });
+  it('adds https:// to domain-like URLs without scheme', () => {
+    expect(linkTarget('youtube.com')).toBe('https://youtube.com');
+    expect(linkTarget('www.example.org/path?x=1')).toBe('https://www.example.org/path?x=1');
+    expect(linkTarget('sub.example.co.uk:8080/a')).toBe('https://sub.example.co.uk:8080/a');
+    expect(linkTarget('example.de#anchor')).toBe('https://example.de#anchor');
+  });
+  it('turns e-mail addresses into mailto:', () => {
+    expect(linkTarget('a@b.de')).toBe('mailto:a@b.de');
+    expect(linkTarget('first.last+tag@mail.example.com')).toBe('mailto:first.last+tag@mail.example.com');
+  });
+  it('rejects other schemes and junk', () => {
+    expect(linkTarget('javascript:alert(1)')).toBeNull();
+    expect(linkTarget('data:text/html,x')).toBeNull();
+    expect(linkTarget('file:///etc/passwd')).toBeNull();
+    expect(linkTarget('tel:+123')).toBeNull();
+    expect(linkTarget('')).toBeNull();
+    expect(linkTarget('   ')).toBeNull();
+    expect(linkTarget('hello world')).toBeNull();
+    expect(linkTarget('foo')).toBeNull();
+    expect(linkTarget('index.ts')).toBeNull();
+    expect(linkTarget('./rel')).toBeNull();
+  });
+});
+
+describe('autolinks', () => {
+  /** visible LINK spans (without markup) with their text and href */
+  const links = (s: string): [string, string | null][] =>
+    parseInline(s).filter((x: Span) => x.flags === LINK && !(x.flags & MARK)).map((x) => [s.slice(x.start, x.end), x.href]);
+
+  it('links www. and bare domains, the text stays as typed', () => {
+    expect(links('see www.example.org now')).toEqual([['www.example.org', 'https://www.example.org']]);
+    expect(links('see youtube.com now')).toEqual([['youtube.com', 'https://youtube.com']]);
+    expect(links('sub.example.co.uk:8080/a')).toEqual([['sub.example.co.uk:8080/a', 'https://sub.example.co.uk:8080/a']]);
+    expect(links('x.de/p?q=1#h')).toEqual([['x.de/p?q=1#h', 'https://x.de/p?q=1#h']]);
+    expect(links('a (youtube.com) b')).toEqual([['youtube.com', 'https://youtube.com']]);
+  });
+  it('trailing punctuation is not part of the link', () => {
+    expect(links('see youtube.com.')).toEqual([['youtube.com', 'https://youtube.com']]);
+    expect(links('see youtube.com, ok')).toEqual([['youtube.com', 'https://youtube.com']]);
+    expect(links('see youtube.com/a.')).toEqual([['youtube.com/a', 'https://youtube.com/a']]);
+    expect(links('www.x.de!')).toEqual([['www.x.de', 'https://www.x.de']]);
+  });
+  it('file names and abbreviations stay plain text', () => {
+    for (const s of ['index.ts', 'main.rs', 'notes.md', 'app.py', 'run.sh', 'node.js', 'e.g.', 'i.e.', 'v1.2', '3.14']) {
+      expect(links(s)).toEqual([]);
+      expect(links('see ' + s + ' here')).toEqual([]);
+    }
+  });
+  it('only at a word boundary', () => {
+    expect(links('a@youtube.com')).toEqual([]);
+    expect(links('foo/youtube.com')).toEqual([]);
+    expect(links('x.youtube.com/y')).toEqual([['x.youtube.com/y', 'https://x.youtube.com/y']]);
+  });
+  it('never inside wikilinks or existing links', () => {
+    const wiki = parseInline('[[youtube.com]]');
+    expect(wiki.some((x) => x.flags === LINK)).toBe(false);
+    expect(wiki.some((x) => (x.flags & WIKI) !== 0)).toBe(true);
+    // link text and link target are not autolinked again
+    expect(links('[youtube.com](https://x.de)')).toEqual([['youtube.com', 'https://x.de']]);
+    expect(links('[x](youtube.com)')).toEqual([['x', 'youtube.com']]);
+    // http(s) URLs keep their behaviour
+    expect(links('https://a.b/c.')).toEqual([['https://a.b/c', 'https://a.b/c']]);
+  });
+  it('spans still cover without gaps', () => {
+    for (const s of ['see youtube.com.', 'a **www.x.de** b', '[l](u) x.de', '[[w]] www.x.de']) {
+      const sp = parseInline(s);
+      let p = 0;
+      for (const x of sp) { expect(x.start).toBe(p); p = x.end; }
+      expect(p).toBe(s.length);
+    }
+  });
+  it('toHtml uses the normalized href', () => {
+    expect(inlineToHtml('youtube.com')).toBe('<a href="https://youtube.com">youtube.com</a>');
+    expect(inlineToHtml('see www.x.de/a.')).toBe('see <a href="https://www.x.de/a">www.x.de/a</a>.');
+    expect(inlineToHtml('index.ts')).toBe('index.ts');
   });
 });
 
