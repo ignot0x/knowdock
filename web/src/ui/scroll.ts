@@ -1,7 +1,8 @@
 /**
- * Scroll container: mouse wheel (fixed notches, e.g. Windows) with smooth interpolation (critically
- * damped spring), trackpad/touchpad 1:1 like native, touch with inertia, square scrollbar
- * (draggable, fades out after inactivity). scrollTo/reveal jump immediately.
+ * Scroll container: mouse wheel (fixed notches, e.g. Windows) animated like Chrome's native smooth
+ * scrolling (ease-in-out, 100–200 ms, retargeting keeps the velocity), trackpad/touchpad 1:1 like
+ * native, touch with inertia, square scrollbar (draggable, fades out after inactivity).
+ * scrollTo/reveal jump immediately.
  */
 import type { Renderer } from '../contracts';
 import { invalidate, reducedMotion, sched, type Animator } from '../core/scheduler';
@@ -14,8 +15,60 @@ const TRACK = 'track';
 
 /** ms without activity until the scrollbar fades out */
 const IDLE_MS = 900;
-/** Spring stiffness (rad/s) for the mouse wheel */
-const W_WHEEL = 16;
+/*
+ * Mouse wheel animation = Chromium's ScrollOffsetAnimationCurve (ease-in-out, "inverse delta"
+ * duration): 200 ms for deltas ≤ 120 px, falling linearly to 100 ms at ≥ 480 px. A new notch during
+ * a running animation restarts the curve from the current position towards the new target with
+ * the current velocity as the initial slope – exactly what Chrome does for other web pages.
+ */
+const DUR_MAX = 200;
+const DUR_MIN = 100;
+const RAMP_START = 120;
+const RAMP_END = 480;
+/** cubic-bezier(0.42, y1, 0.58, 1); y1 = 0 is the CSS ease-in-out preset */
+const BX1 = 0.42;
+const BX2 = 0.58;
+
+function wheelDuration(delta: number): number {
+  const a = Math.abs(delta);
+  const t = (a - RAMP_START) / (RAMP_END - RAMP_START);
+  return Math.max(DUR_MIN, Math.min(DUR_MAX, DUR_MAX - t * (DUR_MAX - DUR_MIN)));
+}
+
+/** Bezier component with P0 = 0, P3 = 1 */
+function bez(p1: number, p2: number, t: number): number {
+  const u = 1 - t;
+  return 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t;
+}
+
+function bezD(p1: number, p2: number, t: number): number {
+  const u = 1 - t;
+  return 3 * u * u * p1 + 6 * u * t * (p2 - p1) + 3 * t * t * (1 - p2);
+}
+
+/** Curve parameter t for progress x ∈ [0, 1] (x(t) is monotonic) */
+function solveT(x: number): number {
+  let t = x;
+  for (let i = 0; i < 8; i++) {
+    const d = bezD(BX1, BX2, t);
+    if (Math.abs(d) < 1e-6) break;
+    const e = bez(BX1, BX2, t) - x;
+    if (Math.abs(e) < 1e-7) return t;
+    t -= e / d;
+  }
+  // fallback: bisection
+  let lo = 0;
+  let hi = 1;
+  t = x;
+  for (let i = 0; i < 30; i++) {
+    const e = bez(BX1, BX2, t) - x;
+    if (Math.abs(e) < 1e-7) break;
+    if (e > 0) hi = t;
+    else lo = t;
+    t = (lo + hi) / 2;
+  }
+  return t;
+}
 
 /**
  * Fixed notch of a mouse wheel in pixels (deltaMode 0): Chrome/Edge on Windows deliver 100 px
@@ -33,9 +86,12 @@ export class ScrollView implements Handler, Animator {
   viewH = 0;
   onScroll: (() => void) | null = null;
 
-  private mode: 0 | 1 | 2 = 0; // 0 idle, 1 touch inertia, 2 spring (mouse wheel)
+  private mode: 0 | 1 | 2 = 0; // 0 idle, 1 touch inertia, 2 wheel animation
   private target = 0;
-  private svel = 0; // spring velocity (px/s)
+  private aFrom = 0; // wheel animation: start position
+  private aStart = 0; // start time (ms)
+  private aDur = 0; // duration (ms)
+  private aY1 = 0; // first bezier control point (y), encodes the initial velocity
   private vel = 0; // touch inertia (px/ms)
   private lastT = 0;
   private sampT = new Float64Array(8);
@@ -53,12 +109,9 @@ export class ScrollView implements Handler, Animator {
     return Math.max(0, this.contentH - this.viewH);
   }
 
-  /** Set directly (e.g. dragging the scrollbar thumb, touch) – cancels a running spring. */
+  /** Set directly (e.g. dragging the scrollbar thumb, touch) – cancels a running wheel animation. */
   setY(y: number): void {
-    if (this.mode === 2) {
-      this.target = Math.max(0, Math.min(this.max, y));
-      this.svel = 0;
-    }
+    if (this.mode === 2) this.stop();
     this.moveTo(y);
   }
 
@@ -83,8 +136,23 @@ export class ScrollView implements Handler, Animator {
   stop(): void {
     this.mode = 0;
     this.vel = 0;
-    this.svel = 0;
     this.target = this.y;
+  }
+
+  /** Wheel animation: position at time now */
+  private animY(now: number): number {
+    const x = Math.min(1, Math.max(0, (now - this.aStart) / this.aDur));
+    return this.aFrom + (this.target - this.aFrom) * bez(this.aY1, 1, solveT(x));
+  }
+
+  /** Wheel animation: velocity (px/ms) at time now */
+  private animVel(now: number): number {
+    const x = Math.min(1, Math.max(0, (now - this.aStart) / this.aDur));
+    if (x >= 1) return 0;
+    const t = solveT(x);
+    const dx = bezD(BX1, BX2, t);
+    if (dx < 1e-6) return 0;
+    return ((this.target - this.aFrom) / this.aDur) * (bezD(this.aY1, 1, t) / dx);
   }
 
   /** Set immediately (no gliding). */
@@ -107,19 +175,11 @@ export class ScrollView implements Handler, Animator {
       this.vel *= Math.exp(-dt / 325);
       if (Math.abs(this.vel) < 0.02 || this.y <= 0 || this.y >= this.max) this.mode = 0;
     } else if (this.mode === 2) {
-      // critically damped spring, integrated exactly (stable for any dt)
-      const dt = Math.min(0.05, Math.max(0, (now - this.lastT) / 1000));
-      this.lastT = now;
-      const w = W_WHEEL;
-      const x = this.y - this.target;
-      const ex = Math.exp(-w * dt);
-      const tmp = (this.svel + w * x) * dt;
-      this.svel = (this.svel - w * tmp) * ex;
-      this.moveTo(this.target + (x + tmp) * ex);
-      if (Math.abs(this.y - this.target) < 0.5 && Math.abs(this.svel) < 8) {
+      if (now - this.aStart >= this.aDur) {
         this.mode = 0;
-        this.svel = 0;
         this.moveTo(this.target);
+      } else {
+        this.moveTo(this.animY(now));
       }
     }
     return this.mode !== 0;
@@ -162,21 +222,33 @@ export class ScrollView implements Handler, Animator {
       // inertia and smoothing → 1:1 like native; a spring on top would lag behind and
       // keep running after the fingers have stopped.
       if (reducedMotion() || (e.deltaMode === 0 && !isNotch(e.dy))) {
-        // take along the rest of a running spring (a trackpad event can look like a
+        // take along the rest of a running wheel animation (a trackpad event can look like a
         // notch, then its delta must not be lost).
         const pending = this.mode === 2 ? this.target - this.y : 0;
         this.stop();
         this.moveTo(this.y + pending + e.dy);
         return true;
       }
-      // mouse wheel: glide out discrete jumps smoothly
-      if (this.mode !== 2) {
-        this.svel = this.mode === 1 ? this.vel * 1000 : 0; // continue from the inertia
-        this.target = this.y;
-      }
+      // mouse wheel: animate like Chrome (retarget from the current position, keep the velocity)
+      const now = performance.now();
+      let v = 0; // px/ms
+      if (this.mode === 2) v = this.animVel(now);
+      else if (this.mode === 1) v = this.vel;
+      else this.target = this.y;
       this.target = Math.max(0, Math.min(this.max, this.target + e.dy));
+      const delta = this.target - this.y;
+      if (Math.abs(delta) < 0.5) {
+        this.stop();
+        this.moveTo(this.target);
+        return true;
+      }
+      this.aFrom = this.y;
+      this.aStart = now;
+      this.aDur = wheelDuration(delta);
+      // initial slope of the normalized curve = v · duration / delta (Chrome: EaseInOutWithInitialSlope)
+      const slope = Math.max(-1000, Math.min(1000, (v * this.aDur) / delta));
+      this.aY1 = slope * BX1;
       this.mode = 2;
-      this.lastT = performance.now();
       sched.animate(this);
       return true;
     }
