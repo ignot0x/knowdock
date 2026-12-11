@@ -19,6 +19,7 @@ import { ShareView, type ShareHost } from './share';
 import { Sidebar, type SidebarHost } from './sidebar';
 import { css, fonts, layout, themes, withAlpha, type Theme } from './theme';
 import { UI, type Handler, type UIEvent } from './ui';
+import { setZoom, zoom } from './zoom';
 
 type ThemePref = 'dark' | 'light' | null;
 
@@ -430,6 +431,12 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     try { localStorage.setItem('kd-width', on ? 'full' : 'normal'); } catch { /* */ }
     invalidate();
   }
+  uiZoom(): number { return zoom(); }
+  setUiZoom(z: number): void {
+    setZoom(z);
+    this.w = -1; // force a renderer resize
+    this.resize();
+  }
   logout(): void { void this.doLogout(); }
 
   // ---- ShareHost
@@ -470,11 +477,15 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 
   private resize(): void {
     const vv = window.visualViewport;
-    const w = Math.round(vv ? vv.width : window.innerWidth);
-    const h = Math.round(vv ? vv.height : window.innerHeight);
-    const dpr = Math.min(3, window.devicePixelRatio || 1);
-    this.canvas.style.height = h + 'px';
-    this.canvas.style.width = w + 'px';
+    const cw = Math.round(vv ? vv.width : window.innerWidth);
+    const ch = Math.round(vv ? vv.height : window.innerHeight);
+    // interface zoom: lay out in logical pixels, render with dpr · zoom
+    const z = zoom();
+    const w = cw / z;
+    const h = ch / z;
+    const dpr = Math.min(3, window.devicePixelRatio || 1) * z;
+    this.canvas.style.height = ch + 'px';
+    this.canvas.style.width = cw + 'px';
     this.canvas.style.top = (vv ? Math.round(vv.offsetTop) : 0) + 'px';
     this.canvas.style.left = (vv ? Math.round(vv.offsetLeft) : 0) + 'px';
     if (w !== this.w || h !== this.h || dpr !== this.dpr) {
@@ -703,7 +714,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
       if (!files.length) { this.toast('Only images can be inserted', 'error'); return; }
       this.editor.focus(false);
-      void this.editor.insertImages(files, this.editor.posAtScreen(e.clientX - rect.left, e.clientY - rect.top));
+      void this.editor.insertImages(files, this.editor.posAtScreen((e.clientX - rect.left) / zoom(), (e.clientY - rect.top) / zoom()));
     });
   }
 
@@ -713,7 +724,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     const c = this.canvas;
     const pt = (e: PointerEvent | WheelEvent) => {
       const rect = c.getBoundingClientRect();
-      return [e.clientX - rect.left, e.clientY - rect.top] as const;
+      return [(e.clientX - rect.left) / zoom(), (e.clientY - rect.top) / zoom()] as const;
     };
     const handle = (e: PointerEvent) => {
       if (this.view !== 'graph' || !this.graph) return;

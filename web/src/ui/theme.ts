@@ -115,8 +115,8 @@ const f = (family: FontSpec['family'], size: number, weight: FontSpec['weight'] 
   ({ family, size, weight, italic });
 
 export const fonts = {
-  ui: f('sans', 13, 500),
-  uiSmall: f('sans', 11, 500),
+  ui: f('sans', 14, 500),
+  uiSmall: f('sans', 12, 500),
   uiLabel: f('mono', 11, 500),     // uppercase labels, metadata
   body: f('sans', 16, 400),
   bodyBold: f('sans', 16, 700),
@@ -157,8 +157,8 @@ export const themes = { dark, light } as const;
 
 /** Additional fonts of the app */
 export const fontsX = {
-  uiBold: f('sans', 13, 600),
-  uiLarge: f('sans', 15, 500),
+  uiBold: f('sans', 14, 600),
+  uiLarge: f('sans', 16, 500),
   uiLabelBold: f('mono', 11, 700),
   codeSmall: f('mono', 12, 400),
   icon: f('sans', 16, 400),

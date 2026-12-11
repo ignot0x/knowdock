@@ -4,6 +4,7 @@
  * With a selection, the selected text is mirrored so that copy/cut events fire reliably.
  */
 import { invalidate } from '../core/scheduler';
+import { zoom } from './zoom';
 
 export interface Key {
   key: string;
@@ -146,9 +147,10 @@ export class Input {
       const key2 = `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.h)}`;
       if (key2 !== this.lastRect) {
         this.lastRect = key2;
-        this.ta.style.left = Math.round(r.x) + 'px';
-        this.ta.style.top = Math.round(r.y) + 'px';
-        this.ta.style.height = Math.max(16, Math.round(r.h)) + 'px';
+        const z = zoom();
+        this.ta.style.left = Math.round(r.x * z) + 'px';
+        this.ta.style.top = Math.round(r.y * z) + 'px';
+        this.ta.style.height = Math.max(16, Math.round(r.h * z)) + 'px';
       }
     }
   }

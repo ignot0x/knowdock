@@ -331,7 +331,10 @@ export class Sidebar implements Handler {
     const hov = !this.dragActive && (hv === this.hRow || hv === this.hChevron || hv === this.hPlus || hv === this.hDots)
       ? (ui.hoverArg as Row)
       : this.menuRow;
-    if (hov && hov.meta && rows[hov.index] === hov) r.fillRect(x, ly + ys[hov.index] - top, w - 1, rh, th.bgHover);
+    // the selected row keeps its look (background + accent bar) while hovered
+    if (hov && hov.meta && rows[hov.index] === hov && hov.index !== this.selRow) {
+      r.fillRect(x, ly + ys[hov.index] - top, w - 1, rh, th.bgHover);
+    }
 
     // visible rows (binary search for the first)
     let lo = 0;

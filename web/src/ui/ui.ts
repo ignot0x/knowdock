@@ -6,6 +6,7 @@
  */
 import type { Renderer } from '../contracts';
 import { invalidate } from '../core/scheduler';
+import { zoom } from './zoom';
 
 export type EvType = 'down' | 'move' | 'up' | 'click' | 'wheel' | 'context' | 'long' | 'cancel' | 'hover';
 
@@ -281,8 +282,9 @@ export class UI {
 
   private pos(e: PointerEvent | WheelEvent | MouseEvent): void {
     const rect = this.canvas.getBoundingClientRect();
-    this.px = e.clientX - rect.left;
-    this.py = e.clientY - rect.top;
+    const z = zoom();
+    this.px = (e.clientX - rect.left) / z;
+    this.py = (e.clientY - rect.top) / z;
   }
 
   private onDown = (e: PointerEvent): void => {

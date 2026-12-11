@@ -15,6 +15,7 @@ import { TextField } from './textfield';
 import { fonts, fontsX, withAlpha, type Theme } from './theme';
 import type { Handler, UI, UIEvent } from './ui';
 import { Ctx, mkBtn, type Act, type Btn } from './widgets';
+import { ZOOM_STEPS } from './zoom';
 
 export interface SettingsHost {
   r: Renderer;
@@ -29,6 +30,9 @@ export interface SettingsHost {
   setTheme(pref: 'dark' | 'light' | null): void;
   fullWidth(): boolean;
   setFullWidth(on: boolean): void;
+  /** Interface zoom factor (one of ZOOM_STEPS) */
+  uiZoom(): number;
+  setUiZoom(z: number): void;
   logout(): void;
   confirm(o: { title: string; message: string; confirm: string; danger?: boolean; onConfirm: () => void }): void;
 }
@@ -95,6 +99,7 @@ export class SettingsView implements Handler {
   private aScope: Act[];
   private aTheme: Act[];
   private aWidth: Act[];
+  private aZoom: Act[];
 
   constructor(private host: SettingsHost) {
     const { r, input } = host;
@@ -135,6 +140,7 @@ export class SettingsView implements Handler {
       { run: () => this.host.setTheme('light') },
     ];
     this.aWidth = [{ run: () => this.host.setFullWidth(false) }, { run: () => this.host.setFullWidth(true) }];
+    this.aZoom = ZOOM_STEPS.map((z) => ({ run: () => this.host.setUiZoom(z) }));
   }
 
 
@@ -582,6 +588,10 @@ export class SettingsView implements Handler {
     c.head('Content width');
     c.seg(['Normal', 'Full'], this.host.fullWidth() ? 1 : 0, this.aWidth);
     c.text('Normal: 900 px text width. Full: text spans the whole window width. Shortcut: Ctrl+Shift+F.');
+    c.gap(8);
+    c.head('Interface size');
+    c.seg(ZOOM_STEPS.map((z) => `${Math.round(z * 100)} %`), Math.max(0, ZOOM_STEPS.indexOf(this.host.uiZoom() as (typeof ZOOM_STEPS)[number])), this.aZoom);
+    c.text('Scales the whole interface, like browser zoom. Saved on this device.');
   }
 
   ev(e: UIEvent, arg: unknown): boolean {
