@@ -1,5 +1,5 @@
-//! 2FA: TOTP (RFC 6238, SHA1, 6 Stellen, 30 s, ±1 Fenster), Backup-Codes und
-//! Verschlüsselung des Secrets (ChaCha20-Poly1305 mit Server-Schlüssel).
+//! 2FA: TOTP (RFC 6238, SHA1, 6 digits, 30 s, ±1 window), backup codes and
+//! encryption of the secret (ChaCha20-Poly1305 with the server key).
 
 use std::path::Path;
 
@@ -19,12 +19,12 @@ pub const BACKUP_CODES: usize = 10;
 const NONCE_BYTES: usize = 12;
 const BACKUP_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-/// Neues TOTP-Secret (160 Bit).
+/// New TOTP secret (160 bits).
 pub fn generate_secret() -> ApiResult<Vec<u8>> {
     crypto::random_bytes(SECRET_BYTES).map_err(ApiError::internal)
 }
 
-/// `otpauth://`-URL für Authenticator-Apps.
+/// `otpauth://` URL for authenticator apps.
 pub fn otpauth_url(email: &str, secret_b32: &str) -> String {
     format!(
         "otpauth://totp/knowdock:{}?secret={}&issuer=knowdock&algorithm=SHA1&digits={}&period={}",
@@ -47,9 +47,9 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
-/// TOTP-Code für einen Zeitschritt (RFC 6238 / HOTP mit SHA1).
+/// TOTP code for a time step (RFC 6238 / HOTP with SHA1).
 pub fn code_at(secret: &[u8], step: u64) -> String {
-    let mut mac = <HmacSha1 as Mac>::new_from_slice(secret).expect("HMAC akzeptiert beliebige Schlüssellängen");
+    let mut mac = <HmacSha1 as Mac>::new_from_slice(secret).expect("HMAC accepts any key length");
     mac.update(&step.to_be_bytes());
     let hash = mac.finalize().into_bytes();
     let off = (hash[hash.len() - 1] & 0x0f) as usize;
@@ -57,8 +57,8 @@ pub fn code_at(secret: &[u8], step: u64) -> String {
     format!("{:0width$}", bin % 10u32.pow(DIGITS), width = DIGITS as usize)
 }
 
-/// Prüft einen Code gegen die Fenster `step-1 … step+1`. Liefert den passenden Schritt.
-/// Ein Schritt, der schon einmal verwendet wurde (`last_step`), wird abgelehnt.
+/// Checks a code against the windows `step-1 … step+1`. Returns the matching step.
+/// A step that has already been used (`last_step`) is rejected.
 pub fn verify(secret: &[u8], code: &str, now_ms: i64, last_step: Option<i64>) -> Option<i64> {
     let code = code.trim();
     if code.len() != DIGITS as usize || !code.bytes().all(|b| b.is_ascii_digit()) {
@@ -76,7 +76,7 @@ pub fn verify(secret: &[u8], code: &str, now_ms: i64, last_step: Option<i64>) ->
     None
 }
 
-/// Backup-Codes: Klartext (einmalig angezeigt) + SHA-256-Hashes (gespeichert).
+/// Backup codes: plaintext (shown once) + SHA-256 hashes (stored).
 pub fn generate_backup_codes() -> ApiResult<(Vec<String>, Vec<String>)> {
     let raw = crypto::random_bytes(BACKUP_CODES * 10).map_err(ApiError::internal)?;
     let mut plain = Vec::with_capacity(BACKUP_CODES);
@@ -94,7 +94,7 @@ pub fn generate_backup_codes() -> ApiResult<(Vec<String>, Vec<String>)> {
     Ok((plain, hashes))
 }
 
-/// Normalisiert einen Backup-Code (Großschreibung, ohne Trennzeichen).
+/// Normalizes a backup code (uppercase, without separators).
 pub fn normalize_backup_code(code: &str) -> String {
     code.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
 }
@@ -104,31 +104,31 @@ pub fn backup_hash(code: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Verschlüsselung des Secrets
+// Encryption of the secret
 // ---------------------------------------------------------------------------
 
 pub fn encrypt(key: &[u8; 32], plain: &[u8]) -> ApiResult<String> {
     let nonce = crypto::random_bytes(NONCE_BYTES).map_err(ApiError::internal)?;
     let ct = ChaCha20Poly1305::new(Key::from_slice(key))
         .encrypt(Nonce::from_slice(&nonce), plain)
-        .map_err(|_| ApiError::internal("TOTP-Secret konnte nicht verschlüsselt werden"))?;
+        .map_err(|_| ApiError::internal("TOTP secret could not be encrypted"))?;
     let mut blob = nonce;
     blob.extend_from_slice(&ct);
     Ok(crypto::hex(&blob))
 }
 
 pub fn decrypt(key: &[u8; 32], blob: &str) -> ApiResult<Vec<u8>> {
-    let raw = crypto::unhex(blob).ok_or_else(|| ApiError::internal("TOTP-Secret beschädigt"))?;
+    let raw = crypto::unhex(blob).ok_or_else(|| ApiError::internal("TOTP secret corrupted"))?;
     if raw.len() <= NONCE_BYTES {
-        return Err(ApiError::internal("TOTP-Secret beschädigt"));
+        return Err(ApiError::internal("TOTP secret corrupted"));
     }
     let (nonce, ct) = raw.split_at(NONCE_BYTES);
     ChaCha20Poly1305::new(Key::from_slice(key))
         .decrypt(Nonce::from_slice(nonce), ct)
-        .map_err(|_| ApiError::internal("TOTP-Secret konnte nicht entschlüsselt werden (Schlüssel geändert?)"))
+        .map_err(|_| ApiError::internal("TOTP secret could not be decrypted (key changed?)"))
 }
 
-/// Server-Schlüssel: aus `KNOWDOCK_SECRET` (SHA-256) oder aus `<data>/secret.key` (32 Byte, 0600).
+/// Server key: from `KNOWDOCK_SECRET` (SHA-256) or from `<data>/secret.key` (32 bytes, 0600).
 pub fn load_or_create_key(data_dir: &Path, env_secret: Option<&str>) -> Result<[u8; 32], String> {
     if let Some(s) = env_secret.filter(|s| !s.is_empty()) {
         return Ok(crypto::sha256(s.as_bytes()));
@@ -138,16 +138,16 @@ pub fn load_or_create_key(data_dir: &Path, env_secret: Option<&str>) -> Result<[
         Ok(bytes) => {
             let key: [u8; 32] = bytes
                 .try_into()
-                .map_err(|_| format!("{} hat eine ungültige Länge (32 Byte erwartet)", path.display()))?;
+                .map_err(|_| format!("{} has an invalid length (32 bytes expected)", path.display()))?;
             Ok(key)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let key = crypto::random_bytes(32)?;
             write_key_file(&path, &key)?;
-            tracing::info!(path = %path.display(), "server-schlüssel erzeugt (für 2FA sichern)");
-            Ok(key.try_into().expect("32 Byte"))
+            tracing::info!(path = %path.display(), "server key created (back it up for 2FA)");
+            Ok(key.try_into().expect("32 bytes"))
         }
-        Err(e) => Err(format!("{} nicht lesbar: {e}", path.display())),
+        Err(e) => Err(format!("{} not readable: {e}", path.display())),
     }
 }
 
@@ -160,14 +160,14 @@ fn write_key_file(path: &Path, key: &[u8]) -> Result<(), String> {
         .create_new(true)
         .mode(0o600)
         .open(path)
-        .map_err(|e| format!("{} nicht anlegbar: {e}", path.display()))?;
-    f.write_all(key).map_err(|e| format!("{} nicht schreibbar: {e}", path.display()))?;
-    f.sync_all().map_err(|e| format!("{} nicht schreibbar: {e}", path.display()))
+        .map_err(|e| format!("{} cannot be created: {e}", path.display()))?;
+    f.write_all(key).map_err(|e| format!("{} not writable: {e}", path.display()))?;
+    f.sync_all().map_err(|e| format!("{} not writable: {e}", path.display()))
 }
 
 #[cfg(not(unix))]
 fn write_key_file(path: &Path, key: &[u8]) -> Result<(), String> {
-    std::fs::write(path, key).map_err(|e| format!("{} nicht schreibbar: {e}", path.display()))
+    std::fs::write(path, key).map_err(|e| format!("{} not writable: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -176,9 +176,9 @@ mod tests {
 
     #[test]
     fn rfc6238_vectors() {
-        // RFC 6238 Testvektoren (SHA1, Secret = "12345678901234567890")
+        // RFC 6238 test vectors (SHA1, secret = "12345678901234567890")
         let secret = b"12345678901234567890";
-        // 59 s → Schritt 1 → 287082; 1111111109 → 081804; 1234567890 → 005924
+        // 59 s → step 1 → 287082; 1111111109 → 081804; 1234567890 → 005924
         assert_eq!(code_at(secret, 1), "287082");
         assert_eq!(code_at(secret, 1111111109 / 30), "081804");
         assert_eq!(code_at(secret, 1234567890 / 30), "005924");
@@ -191,12 +191,12 @@ mod tests {
         let step = now / STEP_MS;
         let code = code_at(secret, step as u64);
         assert_eq!(verify(&secret[..], &code, now, None), Some(step));
-        // gleicher Code im nächsten Fenster (noch innerhalb ±1) – aber Schritt schon verbraucht
+        // same code in the next window (still within ±1) – but the step is already used
         assert_eq!(verify(&secret[..], &code, now + STEP_MS, Some(step)), None);
         assert_eq!(verify(&secret[..], "000000", now, None), None);
         assert_eq!(verify(&secret[..], "abc", now, None), None);
         assert_eq!(verify(&secret[..], "1234567", now, None), None);
-        // Code aus dem Nachbarfenster wird akzeptiert
+        // code from the neighboring window is accepted
         let prev = code_at(secret, (step - 1) as u64);
         assert_eq!(verify(&secret[..], &prev, now, None), Some(step - 1));
     }
@@ -222,7 +222,7 @@ mod tests {
             assert_eq!(p.len(), 11);
             assert_eq!(p.as_bytes()[5], b'-');
             assert_eq!(h, &backup_hash(p));
-            // Kleinschreibung und fehlende Trennzeichen ergeben denselben Hash
+            // lowercase and missing separators yield the same hash
             assert_eq!(h, &backup_hash(&p.to_lowercase().replace('-', "")));
         }
     }
@@ -230,13 +230,13 @@ mod tests {
     #[test]
     fn key_from_env_and_file() {
         let dir = tempfile::tempdir().unwrap();
-        let k1 = load_or_create_key(dir.path(), Some("geheim")).unwrap();
-        assert_eq!(k1, crypto::sha256(b"geheim"));
+        let k1 = load_or_create_key(dir.path(), Some("secret")).unwrap();
+        assert_eq!(k1, crypto::sha256(b"secret"));
         let k2 = load_or_create_key(dir.path(), None).unwrap();
         let k3 = load_or_create_key(dir.path(), None).unwrap();
-        assert_eq!(k2, k3, "Schlüssel muss stabil sein");
+        assert_eq!(k2, k3, "key must be stable");
         assert_ne!(k2, [0u8; 32]);
-        std::fs::write(dir.path().join("secret.key"), b"zu kurz").unwrap();
+        std::fs::write(dir.path().join("secret.key"), b"too short").unwrap();
         assert!(load_or_create_key(dir.path(), None).is_err());
     }
 

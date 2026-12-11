@@ -1,7 +1,7 @@
-//! Authentifizierung: Benutzer, Sessions (Cookie), API-Tokens (Bearer), Rate-Limits, CSRF.
+//! Authentication: users, sessions (cookie), API tokens (bearer), rate limits, CSRF.
 //!
-//! Endpunkte stehen in `handlers` (Setup/Login/Registrierung/Konto/2FA), `admin`
-//! (Benutzerverwaltung, Einladungen, Reset-Links) und `tokens` (API-Tokens).
+//! Endpoints live in `handlers` (setup/login/registration/account/2FA), `admin`
+//! (user management, invites, reset links) and `tokens` (API tokens).
 
 pub mod admin;
 pub mod handlers;
@@ -35,11 +35,11 @@ pub const RESET_MS: i64 = 24 * 60 * 60 * 1000;
 pub const MAX_NAME: usize = 100;
 pub const MAX_EMAIL: usize = 254;
 
-/// So oft darf ein Login-Ticket falsch geraten werden, bevor es verfällt.
+/// How often a login ticket may be guessed wrong before it expires.
 const TICKET_MAX_ATTEMPTS: i64 = 5;
 
 // ---------------------------------------------------------------------------
-// Benutzer
+// Users
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -89,7 +89,7 @@ pub fn count_users(conn: &Connection) -> rusqlite::Result<i64> {
     conn.prepare_cached("SELECT COUNT(*) FROM users")?.query_row([], |r| r.get(0))
 }
 
-/// E-Mail: getrimmt + kleingeschrieben (Vertrag).
+/// Email: trimmed + lowercased (contract).
 pub fn normalize_email(e: &str) -> String {
     e.trim().to_lowercase()
 }
@@ -112,21 +112,21 @@ pub fn valid_email(e: &str) -> bool {
     }
 }
 
-/// Name: getrimmt, 1..=100 Zeichen, keine Steuerzeichen.
+/// Name: trimmed, 1..=100 characters, no control characters.
 pub fn clean_name(name: &str) -> ApiResult<String> {
     let n = name.trim();
     let len = n.chars().count();
     if n.is_empty() || len > MAX_NAME || n.chars().any(char::is_control) {
-        return Err(ApiError::bad_request("invalid_name", "Name muss 1–100 Zeichen lang sein"));
+        return Err(ApiError::bad_request("invalid_name", "Name must be 1–100 characters long"));
     }
     Ok(n.to_owned())
 }
 
 // ---------------------------------------------------------------------------
-// Authentifizierter Benutzer (Request-Extension)
+// Authenticated user (request extension)
 // ---------------------------------------------------------------------------
 
-/// `User` laut Vertrag.
+/// `User` as per the contract.
 pub fn user_json(id: &str, email: &str, name: &str, is_admin: bool, totp_enabled: bool, created: i64) -> Value {
     json!({
         "id": id,
@@ -146,11 +146,11 @@ impl UserRow {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
-    /// Cookie-Session (voller Zugriff)
+    /// Cookie session (full access)
     Session,
-    /// API-Token, nur lesend
+    /// API token, read-only
     Read,
-    /// API-Token, lesend + schreibend
+    /// API token, read + write
     Write,
 }
 
@@ -187,7 +187,7 @@ impl AuthUser {
     }
 
     pub fn require_admin(&self) -> ApiResult<()> {
-        if self.is_admin { Ok(()) } else { Err(ApiError::forbidden("forbidden", "Nur für Administratoren")) }
+        if self.is_admin { Ok(()) } else { Err(ApiError::forbidden("forbidden", "Administrators only")) }
     }
 }
 
@@ -199,12 +199,12 @@ impl FromRequestParts<AppState> for AuthUser {
             .extensions
             .get::<AuthUser>()
             .cloned()
-            .ok_or_else(|| ApiError::internal("Authentifizierung fehlt (Middleware nicht eingebunden)"))
+            .ok_or_else(|| ApiError::internal("Authentication missing (middleware not installed)"))
     }
 }
 
 // ---------------------------------------------------------------------------
-// Rate-Limit
+// Rate limit
 // ---------------------------------------------------------------------------
 
 const IP_WINDOW: Duration = Duration::from_secs(60);
@@ -241,18 +241,18 @@ fn bump<K: Eq + std::hash::Hash + Clone>(
 }
 
 impl RateLimiter {
-    /// Max. 10 Versuche pro Minute und IP.
+    /// Max. 10 attempts per minute and IP.
     pub fn check_ip(&self, ip: IpAddr) -> bool {
         bump(&self.ip, ip, IP_WINDOW, IP_MAX)
     }
 
-    /// Max. 10 Versuche pro 15 Minuten und E-Mail (bzw. Benutzer-ID beim 2FA-Schritt).
-    /// Der Schlüssel wird gehasht gespeichert – sonst könnte eine 4-MB-E-Mail den Speicher fluten.
+    /// Max. 10 attempts per 15 minutes and email (or user ID in the 2FA step).
+    /// The key is stored hashed – otherwise a 4 MB email could flood memory.
     pub fn check_key(&self, key: &str) -> bool {
         bump(&self.key, key_hash(key), KEY_WINDOW, KEY_MAX)
     }
 
-    /// Nach erfolgreicher Anmeldung: Zähler für diese E-Mail zurücksetzen.
+    /// After a successful login: reset the counter for this email.
     pub fn reset_key(&self, key: &str) {
         self.key.lock().unwrap_or_else(|p| p.into_inner()).remove(&key_hash(key));
     }
@@ -267,8 +267,8 @@ fn key_hash(key: &str) -> String {
     crypto::sha256_hex(key.as_bytes())
 }
 
-/// Client-IP für das Rate-Limit. Mit `KNOWDOCK_TRUST_PROXY=1` die letzte (vom eigenen
-/// Proxy angehängte) Adresse aus `X-Forwarded-For`, sonst die TCP-Gegenstelle.
+/// Client IP for the rate limit. With `KNOWDOCK_TRUST_PROXY=1` the last address (appended
+/// by our own proxy) from `X-Forwarded-For`, otherwise the TCP peer.
 pub fn client_ip(st: &AppState, headers: &HeaderMap, ext: &Extensions) -> IpAddr {
     if st.cfg.trust_proxy
         && let Some(ip) = headers
@@ -285,10 +285,10 @@ pub fn client_ip(st: &AppState, headers: &HeaderMap, ext: &Extensions) -> IpAddr
 }
 
 // ---------------------------------------------------------------------------
-// Sessions & Tokens
+// Sessions & tokens
 // ---------------------------------------------------------------------------
 
-/// Liest das Session-Cookie (Wert wird nur als SHA-256 gespeichert).
+/// Reads the session cookie (the value is stored only as SHA-256).
 pub fn session_token(headers: &HeaderMap) -> Option<&str> {
     for v in headers.get_all(header::COOKIE) {
         let Ok(s) = v.to_str() else { continue };
@@ -322,8 +322,8 @@ fn token_hash(token: &str) -> String {
     crypto::sha256_hex(token.as_bytes())
 }
 
-/// Neue Session anlegen (256-Bit-Zufall). Eine vorhandene Session wird verworfen
-/// (keine Session-Fixation).
+/// Create a new session (256-bit random). An existing session is discarded
+/// (no session fixation).
 pub fn new_session(conn: &Connection, user_id: &str, old_token: Option<&str>) -> ApiResult<String> {
     let token = crypto::random_token(32).map_err(ApiError::internal)?;
     let now = now_ms();
@@ -364,7 +364,7 @@ async fn resolve_session(st: &AppState, token: &str) -> ApiResult<Option<AuthUse
     if expires <= now {
         return Ok(None);
     }
-    // Gleitende Verlängerung, höchstens einmal pro Stunde (sonst würde jeder Request schreiben).
+    // Sliding extension, at most once per hour (otherwise every request would write).
     if expires < now + SESSION_MS - 3_600_000 {
         st.db
             .write(move |c| {
@@ -395,7 +395,7 @@ async fn resolve_bearer(st: &AppState, token: &str) -> ApiResult<Option<AuthUser
         })
         .await?;
     let Some((user, scope, last_used)) = row else { return Ok(None) };
-    // lastUsed höchstens einmal pro Minute aktualisieren.
+    // Update lastUsed at most once per minute.
     let now = now_ms();
     if last_used.is_none_or(|t| now - t >= 60_000) {
         st.db
@@ -409,7 +409,7 @@ async fn resolve_bearer(st: &AppState, token: &str) -> ApiResult<Option<AuthUser
     Ok(Some(AuthUser::from_row(user, scope)))
 }
 
-/// Für `/api/me`: Benutzer aus Cookie oder Bearer (ohne Fehler bei ungültigen Daten).
+/// For `/api/me`: user from cookie or bearer (no error for invalid credentials).
 pub async fn optional_user(st: &AppState, headers: &HeaderMap) -> Option<AuthUser> {
     if let Some(tok) = bearer_token(headers) {
         return resolve_bearer(st, tok).await.ok().flatten();
@@ -418,14 +418,14 @@ pub async fn optional_user(st: &AppState, headers: &HeaderMap) -> Option<AuthUse
     resolve_session(st, tok).await.ok().flatten()
 }
 
-/// Nur API-Token (für `/mcp`): Cookie-Auth wird nicht akzeptiert.
+/// API token only (for `/mcp`): cookie auth is not accepted.
 pub async fn bearer_user(st: &AppState, headers: &HeaderMap) -> ApiResult<AuthUser> {
     let Some(tok) = bearer_token(headers) else { return Err(ApiError::unauthorized()) };
     resolve_bearer(st, tok).await?.ok_or_else(ApiError::unauthorized)
 }
 
-/// Zugangsdaten einer bestehenden Verbindung – für die periodische Neuprüfung langlebiger
-/// Streams (SSE), damit nach Logout/Passwortwechsel/Token-Widerruf keine Events mehr fließen.
+/// Credentials of an existing connection – for periodically rechecking long-lived
+/// streams (SSE), so that no more events flow after logout/password change/token revocation.
 #[derive(Debug, Clone)]
 pub enum Credentials {
     Session(String),
@@ -441,7 +441,7 @@ impl Credentials {
     }
 }
 
-/// Sind die Zugangsdaten noch gültig und gehören zu `user_id`?
+/// Are the credentials still valid and do they belong to `user_id`?
 pub async fn credentials_still_valid(st: &AppState, creds: &Credentials, user_id: &str) -> bool {
     let user = match creds {
         Credentials::Session(t) => resolve_session(st, t).await.ok().flatten(),
@@ -454,13 +454,13 @@ pub async fn credentials_still_valid(st: &AppState, creds: &Credentials, user_id
 // CSRF
 // ---------------------------------------------------------------------------
 
-/// Cookie-Requests müssen `X-Requested-With: knowdock` senden; sobald ein `Content-Type`
-/// vorhanden ist (oder ein Body), muss er `application/json` oder `multipart/form-data` sein.
-/// Bodylose Requests (z. B. `DELETE`) kommen ohne Content-Type aus.
+/// Cookie requests must send `X-Requested-With: knowdock`; as soon as a `Content-Type`
+/// is present (or a body), it must be `application/json` or `multipart/form-data`.
+/// Bodyless requests (e.g. `DELETE`) do without a Content-Type.
 fn check_csrf(headers: &HeaderMap) -> ApiResult<()> {
     let xrw = headers.get("x-requested-with").and_then(|v| v.to_str().ok()).map(str::trim);
     if !xrw.is_some_and(|v| v.eq_ignore_ascii_case("knowdock")) {
-        return Err(ApiError::forbidden("csrf", "Header X-Requested-With: knowdock fehlt"));
+        return Err(ApiError::forbidden("csrf", "Header X-Requested-With: knowdock is missing"));
     }
     let has_body = headers
         .get(header::CONTENT_LENGTH)
@@ -474,7 +474,7 @@ fn check_csrf(headers: &HeaderMap) -> ApiResult<()> {
         if ct != "application/json" && ct != "multipart/form-data" {
             return Err(ApiError::forbidden(
                 "csrf",
-                "Content-Type muss application/json oder multipart/form-data sein",
+                "Content-Type must be application/json or multipart/form-data",
             ));
         }
     }
@@ -484,11 +484,11 @@ fn check_csrf(headers: &HeaderMap) -> ApiResult<()> {
 async fn authenticate(st: &AppState, headers: &HeaderMap, method: &Method, session_only: bool) -> ApiResult<AuthUser> {
     if let Some(tok) = bearer_token(headers) {
         if session_only {
-            return Err(ApiError::forbidden("forbidden", "API-Tokens sind für diesen Endpunkt nicht erlaubt"));
+            return Err(ApiError::forbidden("forbidden", "API tokens are not allowed for this endpoint"));
         }
         let user = resolve_bearer(st, tok).await?.ok_or_else(ApiError::unauthorized)?;
         if user.scope == Scope::Read && !matches!(*method, Method::GET | Method::HEAD) {
-            return Err(ApiError::forbidden("insufficient_scope", "Token erlaubt nur lesenden Zugriff"));
+            return Err(ApiError::forbidden("insufficient_scope", "Token allows read-only access"));
         }
         return Ok(user);
     }
@@ -499,7 +499,7 @@ async fn authenticate(st: &AppState, headers: &HeaderMap, method: &Method, sessi
     resolve_session(st, tok).await?.ok_or_else(ApiError::unauthorized)
 }
 
-/// Middleware für alle Daten-Endpunkte: Cookie-Session oder API-Token.
+/// Middleware for all data endpoints: cookie session or API token.
 pub async fn require_auth(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
     match authenticate(&st, req.headers(), req.method(), false).await {
         Ok(user) => {
@@ -510,7 +510,7 @@ pub async fn require_auth(State(st): State<AppState>, mut req: Request, next: Ne
     }
 }
 
-/// Middleware für Konto-, Token- und Admin-Endpunkte: nur Cookie-Session.
+/// Middleware for account, token and admin endpoints: cookie session only.
 pub async fn require_session(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
     match authenticate(&st, req.headers(), req.method(), true).await {
         Ok(user) => {
@@ -522,7 +522,7 @@ pub async fn require_session(State(st): State<AppState>, mut req: Request, next:
 }
 
 // ---------------------------------------------------------------------------
-// Antwort-Helfer
+// Response helpers
 // ---------------------------------------------------------------------------
 
 fn cookie(st: &AppState, value: &str, max_age: i64) -> HeaderValue {
@@ -541,13 +541,13 @@ pub fn clear_session_cookie(st: &AppState, mut res: Response) -> Response {
     res
 }
 
-/// Passwort prüfen, ohne die async-Runtime zu blockieren.
+/// Check a password without blocking the async runtime.
 pub async fn verify_password(pw: String, hash: String) -> bool {
     tokio::task::spawn_blocking(move || password::verify(&pw, &hash)).await.unwrap_or(false)
 }
 
 pub async fn hash_password(pw: String) -> ApiResult<String> {
-    tokio::task::spawn_blocking(move || password::hash(&pw)).await.map_err(|e| ApiError::internal(format!("Task-Fehler: {e}")))?
+    tokio::task::spawn_blocking(move || password::hash(&pw)).await.map_err(|e| ApiError::internal(format!("Task error: {e}")))?
 }
 
 #[cfg(test)]

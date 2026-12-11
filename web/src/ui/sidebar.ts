@@ -1,7 +1,7 @@
 /**
- * Sidebar: Seitenbaum (virtualisiert) + „Mit mir geteilt“, Auf-/Zuklappen, Hover- und
- * Auswahlmarkierung (alles sofort, ohne Animation), Drag&Drop mit Drop-Indikator,
- * Umbenennen, Breiten-Resize, Fußzeile mit Konto.
+ * Sidebar: page tree (virtualized) + “Shared with me”, expand/collapse, hover and
+ * selection highlight (all instant, no animation), drag & drop with drop indicator,
+ * rename, width resize, footer with account.
  */
 import type { PageMeta, Renderer } from '../contracts';
 import { invalidate } from '../core/scheduler';
@@ -38,23 +38,23 @@ export interface SidebarHost {
 }
 
 interface Row {
-  /** null = Abschnitts-Überschrift */
+  /** null = section heading */
   meta: PageMeta | null;
   index: number;
   depth: number;
-  /** Index der Elternzeile (-1 = Wurzel) */
+  /** Index of the parent row (-1 = root) */
   parent: number;
-  /** Anzahl Zeilen im eigenen Block (Kinder, Enkel …) */
+  /** Number of rows in its own block (children, grandchildren…) */
   block: number;
-  /** Wurzel eines fremden Teilbaums */
+  /** Root of another user's subtree */
   shared: boolean;
-  /** Besitzername (für geteilte Wurzeln) */
+  /** Owner name (for shared roots) */
   owner: string;
 }
 
 type DropKind = 'before' | 'after' | 'inside';
 
-const FOOT: [string, IconName, string][] = [['graph', 'graph', 'Graph'], ['trash', 'trash', 'Papierkorb'], ['theme', 'theme', '']];
+const FOOT: [string, IconName, string][] = [['graph', 'graph', 'Graph'], ['trash', 'trash', 'Trash'], ['theme', 'theme', '']];
 
 const HEADER_H = 48;
 const FOOTER_ROW = 32;
@@ -84,7 +84,7 @@ export class Sidebar implements Handler {
   private initial = '';
   private initialFor = '';
 
-  // Teil-Handler (stabile Identität für Hover)
+  // part handlers (stable identity for hover)
   private hRow: Handler;
   private hChevron: Handler;
   private hPlus: Handler;
@@ -146,7 +146,7 @@ export class Sidebar implements Handler {
     };
   }
 
-  // ---------------------------------------------------------------- Zeilen
+  // ---------------------------------------------------------------- Rows
 
   private ensureRows(): void {
     const st = this.host.store;
@@ -164,7 +164,7 @@ export class Sidebar implements Handler {
     const shared = st.sharedPages();
     if (shared.length) {
       const head = out.length;
-      // Tiefe -1: der Block der Überschrift enthält die geteilten Wurzeln (Tiefe 0)
+      // depth -1: the heading's block contains the shared roots (depth 0)
       out.push({ meta: null, index: head, depth: -1, parent: -1, block: 0, shared: false, owner: '' });
       for (const m of shared) {
         const idx = out.length;
@@ -177,12 +177,12 @@ export class Sidebar implements Handler {
       if (r.parent >= 0) out[r.parent].block += 1 + r.block;
     }
     this.rows = out;
-    this.selFor = undefined; // Auswahl-Index neu bestimmen
+    this.selFor = undefined; // recompute the selection index
     if (this.menuRow) this.menuRow = out.find((r) => r.meta?.id === this.menuRow?.meta?.id) ?? null;
     this.layoutRows();
   }
 
-  /** Y-Positionen aller Zeilen */
+  /** Y positions of all rows */
   private layoutRows(): void {
     const rows = this.rows;
     const n = rows.length;
@@ -199,7 +199,7 @@ export class Sidebar implements Handler {
     this.layoutRowH = rh;
   }
 
-  /** Index der Zeile unter einer Inhaltskoordinate (-1 = oberhalb, n-1 = letzte) */
+  /** Index of the row under a content coordinate (-1 = above, n-1 = last) */
   private rowAt(y: number): number {
     const ys = this.ys;
     const n = this.rows.length;
@@ -214,7 +214,7 @@ export class Sidebar implements Handler {
     return lo;
   }
 
-  /** Seite im Baum sichtbar machen (Vorfahren aufklappen, hinscrollen) */
+  /** Make a page visible in the tree (expand ancestors, scroll to it) */
   reveal(id: string): void {
     const st = this.host.store;
     for (const a of st.ancestors(id)) if (!st.expanded.has(a.id)) st.setExpanded(a.id, true);
@@ -231,7 +231,7 @@ export class Sidebar implements Handler {
     if (!m || !this.host.store.canEdit(id)) return;
     const field = new TextField(this.host.r, this.host.input, {
       font: fonts.ui,
-      placeholder: 'Ohne Titel',
+      placeholder: 'Untitled',
       maxLength: 300,
       onSubmit: (v) => this.finishRename(v),
       onCancel: () => { this.renaming = null; invalidate(); },
@@ -254,16 +254,16 @@ export class Sidebar implements Handler {
 
   private openRowMenu(m: PageMeta, x: number, y: number): void {
     const st = this.host.store;
-    if (m.role === 'read') return; // nur lesen: keine Aktionen
-    const root = m.role !== 'owner' && m.parentId === null; // Freigabe-Wurzel
+    if (m.role === 'read') return; // read-only: no actions
+    const root = m.role !== 'owner' && m.parentId === null; // share root
     const items: MenuItem[] = [
-      { label: 'Unterseite', icon: 'plus', action: () => this.host.newPage(m.id) },
-      ...(root ? [] : [{ label: 'Seite danach', icon: 'page' as IconName, action: () => this.host.newPage(m.parentId, m.id) }]),
-      { label: 'Umbenennen', icon: 'page', action: () => this.startRename(m.id) },
-      { label: 'Icon ändern', glyph: m.icon || '☺', action: () => this.host.promptIcon(m.id) },
-      ...(m.icon ? [{ label: 'Icon entfernen', icon: 'close' as IconName, action: () => st.edit(m.id, { icon: null }) }] : []),
-      ...(m.role === 'owner' ? [{ label: 'Teilen …', icon: 'share' as IconName, action: () => this.host.openShare(m.id) }] : []),
-      ...(st.canDelete(m.id) ? [{ label: 'Löschen', icon: 'trash' as IconName, danger: true, action: () => this.host.deletePage(m.id) }] : []),
+      { label: 'Subpage', icon: 'plus', action: () => this.host.newPage(m.id) },
+      ...(root ? [] : [{ label: 'Page after', icon: 'page' as IconName, action: () => this.host.newPage(m.parentId, m.id) }]),
+      { label: 'Rename', icon: 'page', action: () => this.startRename(m.id) },
+      { label: 'Change icon', glyph: m.icon || '☺', action: () => this.host.promptIcon(m.id) },
+      ...(m.icon ? [{ label: 'Remove icon', icon: 'close' as IconName, action: () => st.edit(m.id, { icon: null }) }] : []),
+      ...(m.role === 'owner' ? [{ label: 'Share…', icon: 'share' as IconName, action: () => this.host.openShare(m.id) }] : []),
+      ...(st.canDelete(m.id) ? [{ label: 'Delete', icon: 'trash' as IconName, danger: true, action: () => this.host.deletePage(m.id) }] : []),
     ];
     this.menuRow = this.rows.find((r) => r.meta?.id === m.id) ?? null;
     const menu = new Menu(items, x, y);
@@ -272,7 +272,7 @@ export class Sidebar implements Handler {
     this.host.openMenu(menu);
   }
 
-  // ---------------------------------------------------------------- Zeichnen
+  // ---------------------------------------------------------------- Drawing
 
   draw(ui: UI, th: Theme, x: number, y: number, w: number, h: number): void {
     const r = this.host.r;
@@ -283,7 +283,7 @@ export class Sidebar implements Handler {
     r.fillRect(x + w - 1, y, 1, h, th.line);
     ui.hit(x, y, w, h, this, 'bg');
 
-    // Kopf
+    // header
     r.fillRect(x + 16, y + 18, 10, 10, th.accent);
     label(r, 'knowdock', x + 34, y + 28, th.text, fontsX.uiLabelBold);
     const bs = mobile ? 36 : 28;
@@ -293,9 +293,9 @@ export class Sidebar implements Handler {
     iconButton(r, th, 'plus', bx + bs, by, ui.isHover(this.hHead, 'new'), false, bs);
     ui.hit(bx, by, bs, bs, this.hHead, 'search', 'pointer');
     ui.hit(bx + bs, by, bs, bs, this.hHead, 'new', 'pointer');
-    label(r, 'Seiten', x + 16, y + HEADER_H + 14, th.textFaint);
+    label(r, 'Pages', x + 16, y + HEADER_H + 14, th.textFaint);
 
-    // Liste
+    // list
     const footH = FOOTER_ROW * FOOT.length + 9 + USER_ROW;
     const ly = y + HEADER_H + 24;
     const lh = Math.max(0, h - (HEADER_H + 24) - footH);
@@ -314,7 +314,7 @@ export class Sidebar implements Handler {
     const cur = st.currentId;
     const active = cur !== null && !this.host.graphActive();
 
-    // Auswahlmarkierung
+    // selection highlight
     if (cur !== this.selFor || active !== this.selActive) {
       this.selFor = cur;
       this.selActive = active;
@@ -326,14 +326,14 @@ export class Sidebar implements Handler {
       r.fillRect(x, sy, 2, rh, th.accent);
     }
 
-    // Hover-Indikator (sofort, ohne Animation)
+    // hover indicator (instant, no animation)
     const hv = ui.hoverH;
     const hov = !this.dragActive && (hv === this.hRow || hv === this.hChevron || hv === this.hPlus || hv === this.hDots)
       ? (ui.hoverArg as Row)
       : this.menuRow;
     if (hov && hov.meta && rows[hov.index] === hov) r.fillRect(x, ly + ys[hov.index] - top, w - 1, rh, th.bgHover);
 
-    // sichtbare Zeilen (binäre Suche nach der ersten)
+    // visible rows (binary search for the first)
     let lo = 0;
     let hi = n;
     while (lo < hi) {
@@ -348,7 +348,7 @@ export class Sidebar implements Handler {
       const ry = ly + ys[i] - top;
       const m = row.meta;
       if (!m) {
-        label(r, 'Mit mir geteilt', x + 16, ry + 21, th.textFaint);
+        label(r, 'Shared with me', x + 16, ry + 21, th.textFaint);
         continue;
       }
       const hover = hov === row;
@@ -373,8 +373,8 @@ export class Sidebar implements Handler {
         right -= 20;
       }
       if (row.shared && row.owner) {
-        const ow = Math.min(120, r.measure('von ' + row.owner, fonts.uiSmall));
-        r.text(fit(r, 'von ' + row.owner, fonts.uiSmall, ow), right - ow, baseline(r, fonts.uiSmall, ry, rh), fonts.uiSmall, th.textFaint);
+        const ow = Math.min(120, r.measure('by ' + row.owner, fonts.uiSmall));
+        r.text(fit(r, 'by ' + row.owner, fonts.uiSmall, ow), right - ow, baseline(r, fonts.uiSmall, ry, rh), fonts.uiSmall, th.textFaint);
         right -= ow + 8;
       }
       if (this.renaming && this.renaming.id === m.id) {
@@ -382,7 +382,7 @@ export class Sidebar implements Handler {
         r.strokeRect(titleX - 4, ry + 3, x + w - titleX - 8, rh - 6, th.accent, 1);
         this.renaming.field.draw(ui, th, titleX, ry + (rh - 18) / 2, x + w - titleX - 16, th.text, th.textFaint);
       } else {
-        const t = fit(r, m.title || 'Ohne Titel', fonts.ui, right - titleX);
+        const t = fit(r, m.title || 'Untitled', fonts.ui, right - titleX);
         r.text(t, titleX, baseline(r, fonts.ui, ry, rh), fonts.ui, dragging ? th.textFaint : m.title ? (m.id === cur && active ? th.text : th.textMuted) : th.textFaint);
       }
       if (btnW) {
@@ -396,7 +396,7 @@ export class Sidebar implements Handler {
       }
     }
 
-    // Drop-Indikator
+    // drop indicator
     const dt = this.dropTarget;
     if (this.dragActive && dt && rows[dt.row]) {
       if (dt.kind === 'inside') {
@@ -409,16 +409,16 @@ export class Sidebar implements Handler {
         r.fillRect(ix - 4, gy - 3, 6, 6, th.accent);
       }
     }
-    if (!n && st.treeLoaded) r.text('Noch keine Seiten', x + 16, ly + 24, fonts.ui, th.textFaint);
+    if (!n && st.treeLoaded) r.text('No pages yet', x + 16, ly + 24, fonts.ui, th.textFaint);
     ui.popClip();
     this.scroll.bar(r, ui, th, x + w - 1, ly, lh);
 
-    // Fuß
+    // footer
     const fy = y + h - footH;
     r.fillRect(x, fy, w - 1, 1, th.line);
     for (let k = 0; k < FOOT.length; k++) {
       const [id, ic, t0] = FOOT[k];
-      const txt = id === 'theme' ? (this.host.themeName() === 'dark' ? 'Helles Design' : 'Dunkles Design') : t0;
+      const txt = id === 'theme' ? (this.host.themeName() === 'dark' ? 'Light theme' : 'Dark theme') : t0;
       const yy = fy + 5 + k * FOOTER_ROW;
       const hovF = ui.isHover(this.hFoot, id);
       const act = id === 'graph' && this.host.graphActive();
@@ -427,7 +427,7 @@ export class Sidebar implements Handler {
       r.text(txt, x + 42, baseline(r, fonts.ui, yy, FOOTER_ROW), fonts.ui, hovF || act ? th.text : th.textMuted);
       ui.hit(x, yy, w - 1, FOOTER_ROW, this.hFoot, id, 'pointer');
     }
-    // Konto
+    // account
     const uy = y + h - USER_ROW;
     const hu = ui.isHover(this.hUser);
     if (hu) r.fillRect(x, uy, w - 1, USER_ROW, th.bgHover);
@@ -439,11 +439,11 @@ export class Sidebar implements Handler {
     r.fillRect(x + 12, uy + 10, 24, 24, th.accent);
     const iw = r.measure(this.initial, fontsX.uiBold);
     r.text(this.initial, x + 12 + (24 - iw) / 2, baseline(r, fontsX.uiBold, uy + 10, 24), fontsX.uiBold, th.accentText);
-    r.text(fit(r, name || 'Konto', fonts.ui, w - 46 - 40), x + 46, baseline(r, fonts.ui, uy, USER_ROW), fonts.ui, th.text);
+    r.text(fit(r, name || 'Account', fonts.ui, w - 46 - 40), x + 46, baseline(r, fonts.ui, uy, USER_ROW), fonts.ui, th.text);
     icon(r, 'settings', x + w - 12 - 16 - 4, uy + (USER_ROW - 16) / 2, hu ? th.text : th.textFaint);
     ui.hit(x, uy, w - 1, USER_ROW, this.hUser, 'pointer');
 
-    // Resize-Griff
+    // resize handle
     if (!mobile) {
       const hovR = ui.isHover(this.hResize) || this.resizing;
       if (hovR) r.fillRect(x + w - 2, y, 3, h, th.accent);
@@ -465,9 +465,9 @@ export class Sidebar implements Handler {
         this.dragActive = false;
         return true;
       case 'move': {
-        if (e.touch && !this.dragActive) return false; // Touch → Scrollen
+        if (e.touch && !this.dragActive) return false; // touch → scroll
         if (this.renaming) return true;
-        if (!st.canEdit(m.id)) return true; // nur lesen: kein Ziehen
+        if (!st.canEdit(m.id)) return true; // read-only: no dragging
         this.dragActive = true;
         this.updateDrop(e.y);
         if (e.y < this.listY + 16) this.scroll.setY(this.scroll.y - 8);
@@ -493,7 +493,7 @@ export class Sidebar implements Handler {
         this.openRowMenu(m, e.x, e.y);
         return true;
       case 'long':
-        // Long-Press: Kontextmenü; danach Ziehen erlaubt
+        // long press: context menu; dragging allowed afterwards
         this.openRowMenu(m, e.x, e.y);
         return true;
     }
@@ -511,7 +511,7 @@ export class Sidebar implements Handler {
     let i = this.rowAt(yy);
     if (i < 0) { this.setDropTarget(null); return; }
     if (yy >= this.ys[rows.length]) {
-      // unterhalb der Liste: ans Ende der Wurzelebene
+      // below the list: to the end of the root level
       while (i > 0 && rows[i].depth > 0) i--;
       if (!rows[i].meta) { this.setDropTarget(null); return; }
       this.offer({ kind: 'after', row: i });
@@ -545,7 +545,7 @@ export class Sidebar implements Handler {
     const st = this.host.store;
     if (t.kind === 'inside') return { parentId: target.id, beforeId: null, afterId: null };
     if (t.kind === 'before') return { parentId: target.parentId, beforeId: target.id, afterId: null };
-    // nach einer aufgeklappten Seite mit Kindern → als erstes Kind
+    // after an expanded page with children → as the first child
     if (st.expanded.has(target.id) && st.hasChildren(target.id)) {
       const first = st.children(target.id)[0];
       return { parentId: target.id, beforeId: first.id === id ? null : first.id, afterId: null };

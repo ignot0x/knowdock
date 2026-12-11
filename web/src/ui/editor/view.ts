@@ -1,7 +1,7 @@
 /**
- * WYSIWYG-Editor im Canvas: virtualisierte Blöcke mit gecachtem Layout, Caret/Selektion über
- * sichtbare Zeichen (Markdown-Syntax ist nie sichtbar), Undo/Redo, Shortcuts, Listen-Logik,
- * Tabellen-Bearbeitung, Slash-Menü, Wikilink-Autocomplete, Suche (Strg+F), Backlinks, Seitentitel.
+ * WYSIWYG editor in the canvas: virtualized blocks with cached layout, caret/selection over
+ * visible characters (Markdown syntax is never visible), undo/redo, shortcuts, list logic,
+ * table editing, slash menu, wikilink autocomplete, search (Ctrl+F), backlinks, page title.
  */
 import type { ImageHandle, Page, Renderer, SearchResult } from '../../contracts';
 import { Doc, cmpPos, cursor, endOf, eqPos, pos, selEmpty, selFrom, selTo, type Pos, type Sel } from '../../core/editor/doc';
@@ -49,7 +49,7 @@ export interface EditorHost {
 interface Popup {
   kind: 'slash' | 'wiki';
   line: number;
-  /** Spalte des Auslösers ('/' bzw. erstes '[') */
+  /** column of the trigger ('/' or the first '[') */
   col: number;
   menu: Menu;
 }
@@ -62,20 +62,20 @@ interface SlashCmd {
 }
 
 const SLASH: SlashCmd[] = [
-  { id: 'text', label: 'Text', hint: '', keys: 'text absatz paragraph' },
-  { id: 'h1', label: 'Überschrift 1', hint: '#', keys: 'h1 heading titel' },
-  { id: 'h2', label: 'Überschrift 2', hint: '##', keys: 'h2 heading' },
-  { id: 'h3', label: 'Überschrift 3', hint: '###', keys: 'h3 heading' },
-  { id: 'bullet', label: 'Aufzählung', hint: '-', keys: 'liste bullet list' },
-  { id: 'ordered', label: 'Nummerierte Liste', hint: '1.', keys: 'nummer ordered list' },
-  { id: 'task', label: 'Checkliste', hint: '[ ]', keys: 'todo aufgabe checkbox task' },
-  { id: 'table', label: 'Tabelle', hint: '', keys: 'tabelle table grid' },
-  { id: 'quote', label: 'Zitat', hint: '>', keys: 'quote zitat' },
-  { id: 'callout', label: 'Callout', hint: '[!note]', keys: 'callout hinweis note' },
-  { id: 'code', label: 'Codeblock', hint: '```', keys: 'code' },
-  { id: 'hr', label: 'Trennlinie', hint: '---', keys: 'hr trenner divider linie' },
-  { id: 'image', label: 'Bild', hint: '', keys: 'bild image upload foto' },
-  { id: 'link', label: 'Seitenlink', hint: '[[', keys: 'link wikilink seite' },
+  { id: 'text', label: 'Text', hint: '', keys: 'text paragraph' },
+  { id: 'h1', label: 'Heading 1', hint: '#', keys: 'h1 heading title' },
+  { id: 'h2', label: 'Heading 2', hint: '##', keys: 'h2 heading' },
+  { id: 'h3', label: 'Heading 3', hint: '###', keys: 'h3 heading' },
+  { id: 'bullet', label: 'Bulleted list', hint: '-', keys: 'bullet list' },
+  { id: 'ordered', label: 'Numbered list', hint: '1.', keys: 'number ordered list' },
+  { id: 'task', label: 'To-do', hint: '[ ]', keys: 'todo checkbox task' },
+  { id: 'table', label: 'Table', hint: '', keys: 'table grid' },
+  { id: 'quote', label: 'Quote', hint: '>', keys: 'quote' },
+  { id: 'callout', label: 'Callout', hint: '[!note]', keys: 'callout note' },
+  { id: 'code', label: 'Code block', hint: '```', keys: 'code' },
+  { id: 'hr', label: 'Divider', hint: '---', keys: 'hr divider line' },
+  { id: 'image', label: 'Image', hint: '', keys: 'image upload photo' },
+  { id: 'link', label: 'Link page', hint: '[[', keys: 'link wikilink page' },
 ];
 
 export class EditorView implements TextTarget, Handler, Animator {
@@ -88,16 +88,16 @@ export class EditorView implements TextTarget, Handler, Animator {
   title: TextField;
   backlinks: SearchResult[] = [];
   private backlinksFor = '';
-  /** Editor hat den Text-Fokus */
+  /** the editor has text focus */
   hasFocus = false;
   readOnly = false;
 
   private tops = new Float64Array(1);
   private topsValid = false;
   private goalX = -1;
-  /** Caret-Affinität am weichen Umbruch: Caret am Ende der oberen visuellen Zeile anzeigen */
+  /** caret affinity at a soft wrap: show the caret at the end of the upper visual row */
   private upKey = -1;
-  /** von posAt gesetzt: Treffer lag hinter dem Ende einer umbrochenen Zeile */
+  /** set by posAt: the hit was past the end of a wrapped row */
   private posUp = false;
   private selKey = 0;
   private composing: string | null = null;
@@ -112,11 +112,11 @@ export class EditorView implements TextTarget, Handler, Animator {
   private dragWord: [Pos, Pos] | null = null;
   private dragLineMode = false;
   private autoDy = 0;
-  /** Touch-Selektion: Griffe/Mini-Toolbar sichtbar, solange selKey === touchKey */
+  /** touch selection: handles/mini toolbar visible while selKey === touchKey */
   private touchKey = -1;
-  /** 0 = kein Griff, 1 = Anfangs-, 2 = End-Griff wird gezogen */
+  /** 0 = no handle, 1 = start handle, 2 = end handle is being dragged */
   private hdrag = 0;
-  /** Versatz Finger ↔ Caret-Mitte beim Griff-Ziehen */
+  /** offset finger ↔ caret centre while dragging a handle */
   private dragOffY = 0;
   private dragOffX = 0;
   private pendingHot: Hot | null = null;
@@ -127,29 +127,29 @@ export class EditorView implements TextTarget, Handler, Animator {
   layoutMs = 0;
   visibleBlocks = 0;
 
-  /** Formatierungsleiste über der Auswahl */
+  /** formatting toolbar above the selection */
   private toolbar: FormatToolbar;
-  /** Link-Popover (Hover) */
+  /** link popover (hover) */
   private linkPop: LinkPopover;
-  /** Inhaltsbreite: 0 = Theme-Standard, > 0 = fest, < 0 = volle Breite */
+  /** content width: 0 = theme default, > 0 = fixed, < 0 = full width */
   private contentWidth = 0;
   private widthSeen = false;
-  /** nach setContentWidth: Block am oberen Rand + Versatz, damit der Ausschnitt verankert bleibt */
+  /** after setContentWidth: block at the top edge + offset, so the viewport stays anchored */
   private reflowAnchor = -1;
   private reflowOff = 0;
 
-  // Geometrie
+  // Geometry
   vx = 0;
   vy = 0;
   vw = 0;
   vh = 0;
-  private cx = 0; // Inhalt links (Bildschirm)
+  private cx = 0; // content left (screen)
   W = 0;
   private titleY = 0;
   private blocksY = 0;
   private backY = 0;
 
-  // Suche
+  // Search
   searchOpen = false;
   searchField: TextField;
   private matches: number[] = []; // [line, col]*
@@ -163,7 +163,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.ctx = { r, th: host.theme(), themeId: host.themeId(), lines: this.doc.lines, image: (u) => host.image(u) };
     this.title = new TextField(r, host.input, {
       font: fonts.title,
-      placeholder: 'Ohne Titel',
+      placeholder: 'Untitled',
       wrap: true,
       lineHeight: Math.round(fonts.title.size * 1.2),
       maxLength: 300,
@@ -176,7 +176,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     });
     this.searchField = new TextField(r, host.input, {
       font: fonts.ui,
-      placeholder: 'In Seite suchen',
+      placeholder: 'Find in page',
       onChange: () => { this.matchVersion = -1; this.matchCur = -1; this.computeMatches(); this.gotoMatch(0, true); },
       onSubmit: (_v, k) => this.gotoMatch(k.shift ? -1 : 1, false),
       onCancel: () => this.closeSearch(),
@@ -195,7 +195,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.scroll.onScroll = () => { if (this.popup) this.closePopup(); };
   }
 
-  // ================================================================ Laden
+  // ================================================================ Loading
 
   load(page: Page, remote: boolean): void {
     const same = page.id === this.pageId;
@@ -247,7 +247,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     }).catch(() => undefined);
   }
 
-  // ================================================================ Fokus
+  // ================================================================ Focus
 
   focus(openKeyboard = true): void {
     this.hasFocus = true;
@@ -268,9 +268,9 @@ export class EditorView implements TextTarget, Handler, Animator {
     invalidate();
   }
 
-  // ================================================================ Modus / Breite
+  // ================================================================ Mode / width
 
-  /** Nur lesen (geteilte Seiten mit Rolle `read`): kein Caret, keine Eingabe, Auswahl + Kopieren erlaubt */
+  /** Read-only (shared pages with role `read`): no caret, no input, selection + copy allowed */
   setReadOnly(ro: boolean): void {
     if (this.readOnly === ro) return;
     this.readOnly = ro;
@@ -282,8 +282,8 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   /**
-   * Inhaltsbreite setzen: `px > 0` feste Breite, `px <= 0` volle Breite (bis zum Rand der Fläche).
-   * Ohne Aufruf gilt der Theme-Standard (`layout.contentMaxWidth`).
+   * Set the content width: `px > 0` fixed width, `px <= 0` full width (up to the edge of the surface).
+   * Without a call, the theme default applies (`layout.contentMaxWidth`).
    */
   setContentWidth(px: number): void {
     const v = Number.isFinite(px) ? px : 0;
@@ -293,9 +293,9 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.reflow();
   }
 
-  /** Layout für eine neue Breite verwerfen; der sichtbare Ausschnitt bleibt verankert */
+  /** Discard the layout for a new width; the visible viewport stays anchored */
   private reflow(): void {
-    // Anker: Block am oberen Rand merken (wird in draw() nach dem neuen Umbruch wiederhergestellt)
+    // anchor: remember the block at the top edge (restored in draw() after the new wrap)
     let anchor = -1;
     let off = 0;
     if (this.blocks.length && this.topsValid) {
@@ -310,7 +310,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     invalidate();
   }
 
-  // ================================================================ Bearbeiten
+  // ================================================================ Editing
 
   private beginTx(kind: EditKind): boolean {
     if (this.tx) return false;
@@ -330,13 +330,13 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
   }
 
-  /** Führt fn als eine Undo-Einheit aus. */
+  /** Runs fn as one undo unit. */
   transact(kind: EditKind, fn: () => void): void {
     const outer = this.beginTx(kind);
     try { fn(); } finally { if (outer) this.endTx(); }
   }
 
-  /** Ersetzt [from, to) durch text, gibt Endposition zurück. Nur innerhalb von transact()! */
+  /** Replaces [from, to) with text, returns the end position. Only inside transact()! */
   private rep(from: Pos, to: Pos, text: string): Pos {
     if (this.readOnly) return from;
     const info = this.doc.replace(from, to, text);
@@ -349,7 +349,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     const res = reparse(this.blocks, this.doc.lines, a, oldEnd, newEnd);
     for (let k = res.from; k < res.from + res.added; k++) {
       const b = this.blocks[k];
-      // Layout neu, falls Inhalt betroffen
+      // re-layout if content is affected
       if (b.start <= newEnd && b.start + b.count > a) b.lay = null;
       if (b.height < 0) b.height = estimateHeight(b, this.doc.lines, this.W || 600);
     }
@@ -380,16 +380,16 @@ export class EditorView implements TextTarget, Handler, Animator {
   }
 
   /**
-   * Selektion auf sichtbare Positionen legen: versteckte Syntax (Delimiter, Block-Präfixe, Fences,
-   * Trennlinie, Bild) wird übersprungen. Wird nach jeder Änderung und jeder Selektionsänderung
-   * aufgerufen – der Caret steht damit nie in unsichtbarem Text.
+   * Put the selection on visible positions: hidden syntax (delimiters, block prefixes, fences,
+   * dividers, images) is skipped. Called after every change and every selection change –
+   * so the caret is never in invisible text.
    */
   private snapSel(): void {
     if (!this.blocks.length) return;
     this.sel = { anchor: this.snap(this.sel.anchor), head: this.snap(this.sel.head) };
   }
 
-  /** Quelltext-Position → nächste sichtbare Position */
+  /** source position → nearest visible position */
   private snap(p: Pos): Pos {
     const q = this.doc.clamp(p);
     if (!this.blocks.length) return q;
@@ -409,7 +409,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return this.nearestEditable(q.line, 1);
   }
 
-  /** Erste/letzte sichtbare Position einer Zeile (null = Zeile hat keinen sichtbaren Text) */
+  /** First/last visible position of a line (null = line has no visible text) */
   private linePos(l: number, dir: 1 | -1): Pos | null {
     if (l < 0 || l >= this.doc.lineCount) return null;
     const bi = findBlock(this.blocks, l);
@@ -426,7 +426,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return pos(l, snapCol(box, dir > 0 ? box.sStart : box.sEnd));
   }
 
-  /** Nächste Zeile mit sichtbarem Text (überspringt Fences, Trennlinien, Bilder) */
+  /** Next line with visible text (skips fences, dividers, images) */
   private nearestEditable(line: number, dir: 1 | -1): Pos {
     const n = this.doc.lineCount;
     for (let l = line + dir; l >= 0 && l < n; l += dir) {
@@ -453,7 +453,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   onText(text: string): void {
     if (this.readOnly) return;
     if (text.includes('\n')) {
-      // Zeilenumbrüche aus IME/Android: einzeln über Enter-Logik
+      // line breaks from IME/Android: one by one via the Enter logic
       const parts = text.split('\n');
       this.transact('other', () => {
         parts.forEach((p, i) => {
@@ -469,7 +469,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   private typeChars(text: string): void {
     const cell = this.cellAt(this.sel.head);
     if (cell) text = text.replace(/\|/g, '\\|');
-    // Auto-Paare für Markdown-Zeichen bei Selektion
+    // auto-pairs for Markdown characters on a selection
     if (!selEmpty(this.sel) && (text === '*' || text === '_' || text === '`' || text === '~' || text === '=')) {
       const a = selFrom(this.sel), b = selTo(this.sel);
       if (a.line === b.line) {
@@ -490,8 +490,8 @@ export class EditorView implements TextTarget, Handler, Animator {
       end = this.rep(from, to, text);
       this.sel = cursor(end);
     });
-    // Eingaberegeln (Autoformat wie Notion): Block-Marker + Leerzeichen, ``` , --- , []
-    // eigene Undo-Einheit → Undo direkt danach stellt die getippten Zeichen wieder her
+    // input rules (autoformat like Notion): block marker + space, ``` , --- , []
+    // own undo unit → undo right after restores the typed characters
     if (end && prevType !== 'code' && prevType !== 'table') {
       const h = end as Pos;
       const r = blockAutoformat(this.doc.lines[h.line], h.col, text, h.line === this.doc.lineCount - 1);
@@ -503,7 +503,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         });
       }
     }
-    // Trigger
+    // Triggers
     const h = this.sel.head;
     const line = this.doc.lines[h.line];
     if (text === '/' && !cell) {
@@ -511,7 +511,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       const pre = linePrefixLen(line);
       if (before.length === pre || /\s$/.test(before)) this.openPopup('slash', h.line, h.col - 1);
     } else if (text === '[' && line.slice(h.col - 2, h.col) === '[[') {
-      // ]] automatisch ergänzen
+      // auto-complete ]]
       if (line.slice(h.col, h.col + 2) !== ']]') {
         this.transact('other', () => { this.rep(h, h, ']]'); this.sel = cursor(h); });
       }
@@ -519,7 +519,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
   }
 
-  // ================================================================ Tastatur
+  // ================================================================ Keyboard
 
   onKey(k: Key): boolean {
     if (this.popup && this.popup.menu.onKey(k)) return true;
@@ -527,7 +527,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     const mod = k.mod;
     const key = k.key;
     if (mod && k.alt) {
-      // Strg+Alt+1..3 → Überschriften
+      // Ctrl+Alt+1..3 → headings
       const m = /^Digit([1-3])$/.exec(k.code);
       if (m) { this.setBlockKind('h' + m[1]); return true; }
     }
@@ -548,7 +548,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         case 'enter': this.toggleTaskAtCaret(); return true;
       }
       if (key === 'Enter') { this.toggleTaskAtCaret(); return true; }
-      // Strg+Shift+7/8/9 → Nummerierung / Aufzählung / Checkliste (über den Ziffernblock-Code, layoutunabhängig)
+      // Ctrl+Shift+7/8/9 → numbered list / bulleted list / to-do (via the digit key code, layout-independent)
       if (k.shift) {
         if (k.code === 'Digit7') { this.setBlockKind('ordered'); return true; }
         if (k.code === 'Digit8') { this.setBlockKind('bullet'); return true; }
@@ -576,7 +576,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return false;
   }
 
-  /** Nur lesen: Navigieren, Auswählen, Kopieren – alles andere wird geschluckt */
+  /** Read-only: navigate, select, copy – everything else is swallowed */
   private onKeyReadOnly(k: Key): boolean {
     const mod = k.mod;
     switch (k.key) {
@@ -594,7 +594,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       const key = k.key.toLowerCase();
       if (key === 'a') { this.selectAll(); return true; }
       if (key === 'f') { this.openSearch(); return true; }
-      if (key === 'c') return false; // Kopieren dem Browser überlassen
+      if (key === 'c') return false; // leave copying to the browser
     }
     return true;
   }
@@ -603,7 +603,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.setSel(extend ? { anchor: this.sel.anchor, head: p } : cursor(p), keepGoal);
   }
 
-  /** Caret ein sichtbares Zeichen (oder Wort) weiter – nur über sichtbare Zeichen */
+  /** Move the caret one visible character (or word) – only over visible characters */
   moveH(dir: 1 | -1, extend: boolean, word: boolean): void {
     if (!extend && !selEmpty(this.sel)) {
       this.moveTo(dir < 0 ? selFrom(this.sel) : selTo(this.sel), false);
@@ -616,17 +616,17 @@ export class EditorView implements TextTarget, Handler, Animator {
       const next = word ? wordStepCol(f.box, h.col, dir) : stepCol(f.box, h.col, dir);
       if (next !== null) p = pos(h.line, next);
     }
-    // nächste Box derselben Zeile (Tabellenzellen)
+    // next box of the same line (table cells)
     if (!p) p = this.adjacentBoxPos(h.line, h.col, dir);
     if (!p) {
-      // Zeilenwechsel: nächste Zeile mit sichtbarem Text (Fences, Trenner, Bilder werden übersprungen)
+      // line change: next line with visible text (fences, dividers, images are skipped)
       const q = this.nearestEditable(h.line, dir);
       p = (dir > 0 ? q.line > h.line : q.line < h.line) ? q : h;
     }
     this.moveTo(p, extend);
   }
 
-  /** Nächste Box derselben Zeile in Richtung dir (Tabellenzellen) */
+  /** Next box of the same line in direction dir (table cells) */
   private adjacentBoxPos(line: number, col: number, dir: 1 | -1): Pos | null {
     const bi = findBlock(this.blocks, line);
     const b = this.blocks[bi];
@@ -653,7 +653,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     if (y < 0) p = this.nearestEditable(-1, 1);
     else if (y >= this.tops[this.blocks.length]) p = this.nearestEditable(this.doc.lineCount, -1);
     else {
-      // Trennzeile/Abstände überspringen: Treffer muss eine andere visuelle Zeile sein
+      // skip separator rows/gaps: the hit must be a different visual row
       p = this.posAt(this.goalX, y);
       let guard = 0;
       while (eqPos(p, this.sel.head) && guard++ < 20) {
@@ -661,7 +661,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         if (y < 0 || y >= this.tops[this.blocks.length]) break;
         p = this.posAt(this.goalX, y);
       }
-      // Blöcke ohne sichtbaren Text (Trenner, Bild, Fences) liefern die nächste Zeile – Richtung prüfen
+      // blocks without visible text (divider, image, fences) yield the next line – check the direction
       const h = this.sel.head;
       if (dir > 0 ? p.line < h.line : p.line > h.line) p = this.nearestEditable(h.line, dir);
     }
@@ -674,7 +674,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   private home(extend: boolean, doc: boolean): void {
     if (doc) { this.moveTo(this.nearestEditable(-1, 1), extend); return; }
     const h = this.sel.head;
-    // visuelle Zeile zuerst, beim zweiten Mal Zeilenanfang
+    // visual row first, line start on the second press
     const f = this.findBoxRow(h, this.upKey === this.selKey);
     if (!f) { this.moveTo(this.nearestEditable(h.line, -1), extend); return; }
     const rowStart = colAt(f.box, f.row.dStart);
@@ -691,7 +691,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     const rowEnd = colAt(f.box, f.row.dEnd);
     const lineEnd = colAt(f.box, f.box.disp.length);
     if (f.row !== lastRow) {
-      // Ende der visuellen Zeile: hinter das Leerzeichen am Umbruch, aber oben anzeigen
+      // end of the visual row: after the space at the wrap, but shown on top
       if (rowEnd >= h.col) {
         this.moveTo(pos(h.line, rowEnd), extend);
         this.upKey = this.selKey;
@@ -732,7 +732,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.changed();
   }
 
-  /** Löscht [from, to) und nimmt Delimiter vollständig gelöschter Spans mit */
+  /** Deletes [from, to) and takes along the delimiters of fully deleted spans */
   private deleteRange(from: Pos, to: Pos): Pos {
     const lines = this.doc.lines;
     let a = from;
@@ -756,14 +756,14 @@ export class EditorView implements TextTarget, Handler, Animator {
     const line = this.doc.lines[h.line];
     const bi = findBlock(this.blocks, h.line);
     const b = this.blocks[bi];
-    // Tabelle: nicht über Zellgrenzen löschen
+    // table: do not delete across cell boundaries
     const cell = this.cellAt(h);
     if (cell && h.col <= cell.cells[cell.c].start) {
       if (cell.c > 0 || cell.row > 0) this.tableMove(-1);
       return;
     }
     const f = this.findBoxRow(h);
-    // Anfang des sichtbaren Inhalts: Überschrift/Listenpunkt/Zitat → Absatz (wie Notion)
+    // start of the visible content: heading/list item/quote → paragraph (like Notion)
     if (b && f && h.col === colAt(f.box, 0) && (isListType(b.type) || b.type === 'heading' || b.type === 'quote' || b.type === 'callout')) {
       const first = b.start === h.line;
       const prefix = first ? b.prefix : b.type === 'quote' ? quotePrefixLen(line) : 0;
@@ -780,13 +780,13 @@ export class EditorView implements TextTarget, Handler, Animator {
       const prev = word ? wordStepCol(f.box, h.col, -1) : stepCol(f.box, h.col, -1);
       if (prev !== null) { this.deleteRange(pos(h.line, prev), h); return; }
     }
-    // Zeilenanfang: mit der vorherigen Zeile verbinden
+    // line start: join with the previous line
     if (h.line === 0) return;
     if (this.linePos(h.line - 1, 1) !== null) {
       this.deleteRange(pos(h.line - 1, this.doc.lines[h.line - 1].length), h);
       return;
     }
-    // vorherige Zeile ist reine Syntax (Trenner, Bild): Block entfernen; Fences bleiben unangetastet
+    // previous line is pure syntax (divider, image): remove the block; fences stay untouched
     const pb = this.blocks[findBlock(this.blocks, h.line - 1)];
     if (pb && (pb.type === 'hr' || pb.type === 'image')) this.deleteRange(pos(h.line - 1, 0), pos(h.line, 0));
   }
@@ -802,7 +802,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       const next = word ? wordStepCol(f.box, h.col, 1) : stepCol(f.box, h.col, 1);
       if (next !== null) { this.deleteRange(h, pos(h.line, next)); return; }
     }
-    // Zeilenende: mit der nächsten Zeile verbinden
+    // line end: join with the next line
     if (h.line >= this.doc.lineCount - 1) return;
     if (this.linePos(h.line + 1, 1) !== null) {
       this.deleteRange(h, pos(h.line + 1, 0));
@@ -908,7 +908,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     });
   }
 
-  /** Format der Auswahl umschalten (Fett, Kursiv, Unterstrichen, Durchgestrichen, Code, Highlight) */
+  /** Toggle a format on the selection (bold, italic, underline, strikethrough, code, highlight) */
   toggleFormatId(id: FmtId): void {
     if (this.readOnly) return;
     if (id === 'link') { this.makeLink(); return; }
@@ -916,7 +916,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     if (!fmt) return;
     if (this.currentBlock?.type === 'code') return;
     if (selEmpty(this.sel)) {
-      // Wort unter dem Caret formatieren
+      // format the word under the caret
       const f = this.findBoxRow(this.sel.head);
       if (!f) return;
       const [ws, we] = wordAtCol(f.box, this.sel.head.col);
@@ -926,7 +926,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     const from = selFrom(this.sel);
     const to = selTo(this.sel);
     this.transact('other', () => {
-      // von unten nach oben: Zeilen davor bleiben positionsstabil
+      // bottom to top: earlier lines keep their positions
       let newAnchor = { ...this.sel.anchor };
       let newHead = { ...this.sel.head };
       for (let l = to.line; l >= from.line; l--) {
@@ -945,14 +945,14 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.focus(false);
   }
 
-  /** Kompatibilität (mobile Toolbar): `**`, `*`, `` ` ``, `~~`, `==`, `<u>` */
+  /** Compatibility (mobile toolbar): `**`, `*`, `` ` ``, `~~`, `==`, `<u>` */
   wrapSel(mark: string): void {
     const id: FmtId | null = mark === '**' ? 'bold' : mark === '*' ? 'italic' : mark === '`' ? 'code'
       : mark === '~~' ? 'strike' : mark === '==' ? 'highlight' : mark === '<u>' ? 'underline' : null;
     if (id) this.toggleFormatId(id);
   }
 
-  /** Aktive Inline-Formate der Auswahl (Bitmaske) – für die Formatierungsleiste */
+  /** Active inline formats of the selection (bit mask) – for the formatting toolbar */
   private selFormats(): number {
     const a = selFrom(this.sel);
     const z = selTo(this.sel);
@@ -976,7 +976,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return any ? all : 0;
   }
 
-  /** Blocktyp der Auswahl – für das Dropdown der Formatierungsleiste */
+  /** Block type of the selection – for the formatting toolbar dropdown */
   private selBlockKind(): string {
     const b = this.blocks.length ? this.blocks[findBlock(this.blocks, selFrom(this.sel).line)] : null;
     if (!b) return 'text';
@@ -991,7 +991,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
   }
 
-  /** Blocktyp-Dropdown der Formatierungsleiste */
+  /** Block type dropdown of the formatting toolbar */
   private openBlockMenu(x: number, y: number): void {
     const cur = this.selBlockKind();
     const items: MenuItem[] = BLOCK_KINDS.map(([id, label]) => ({
@@ -1003,7 +1003,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.host.openMenu(m);
   }
 
-  /** Blocktyp auf alle Zeilen der Auswahl anwenden (oder entfernen, wenn alle ihn schon haben) */
+  /** Apply the block type to all lines of the selection (or remove it if all already have it) */
   setBlockKind(kind: string): void {
     if (this.readOnly) return;
     const a = selFrom(this.sel).line;
@@ -1021,7 +1021,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.focus(false);
   }
 
-  /** Auswahl in einen Codeblock verwandeln bzw. wieder auflösen */
+  /** Turn the selection into a code block, or unwrap it again */
   private toggleCodeBlock(a: number, z: number): void {
     const ba = this.blocks[findBlock(this.blocks, a)];
     const bz = this.blocks[findBlock(this.blocks, z)];
@@ -1057,7 +1057,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       this.rep(pos(a.line, 0), pos(a.line, line.length), res.line);
       this.sel = { anchor: pos(a.line, res.a), head: pos(a.line, res.b) };
     });
-    // URL direkt bearbeiten (Popover im Editier-Modus)
+    // edit the URL directly (popover in edit mode)
     const c = this.caretCoords(pos(a.line, res.a));
     this.linkPop.edit({
       line: a.line, col: res.a, href: url, wiki: false,
@@ -1065,14 +1065,14 @@ export class EditorView implements TextTarget, Handler, Animator {
     });
   }
 
-  /** Link öffnen (Klick mit Strg/Cmd bzw. Tap) */
+  /** Open a link (Ctrl/Cmd+click or tap) */
   private openLink(info: LinkInfo): void {
     if (info.wiki) { this.host.openByTitle(info.href); return; }
     const href = info.href;
     if (/^(https?:|mailto:|\/)/.test(href)) window.open(href, '_blank', 'noopener');
   }
 
-  /** URL eines Links setzen (leer = Link entfernen) */
+  /** Set the URL of a link (empty = remove link) */
   private applyLinkUrl(info: LinkInfo, url: string): void {
     if (this.readOnly) return;
     const line = this.doc.lines[info.line];
@@ -1101,7 +1101,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     });
   }
 
-  /** Zeilen-Präfix setzen (Toolbar/Slash): 'bullet' | 'ordered' | 'task' | 'quote' | 'h1'.. | 'text' */
+  /** Set the line prefix (toolbar/slash): 'bullet' | 'ordered' | 'task' | 'quote' | 'h1'.. | 'text' */
   setLineKind(kind: string, line = this.sel.head.line): void {
     if (this.readOnly) return;
     const l = this.doc.lines[line];
@@ -1121,7 +1121,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       case 'text': p = ''; break;
     }
     const cur = l.slice(0, pl);
-    if (cur === p && kind !== 'text') p = indent; // erneut = entfernen
+    if (cur === p && kind !== 'text') p = indent; // again = remove
     this.transact('other', () => {
       this.rep(pos(line, 0), pos(line, pl), p);
       const h = this.sel.head;
@@ -1129,7 +1129,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     });
   }
 
-  /** Mehrzeiligen Block einfügen (ersetzt leere Zeile oder kommt danach). Caret relativ zum Einfügeanfang. */
+  /** Insert a multi-line block (replaces an empty line or goes after it). Caret relative to the insert start. */
   insertBlock(lines: string[], caretLine: number, caretCol: number): void {
     if (this.readOnly) return;
     const h = this.sel.head;
@@ -1143,7 +1143,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         this.rep(pos(h.line, cur.length), pos(h.line, cur.length), '\n' + lines.join('\n'));
         startLine = h.line + 1;
       }
-      // Leerzeile nach dem Block, falls am Dokumentende
+      // empty line after the block if at the end of the document
       const after = startLine + lines.length;
       if (after >= this.doc.lineCount) this.rep(pos(after - 1, this.doc.lines[after - 1].length), pos(after - 1, this.doc.lines[after - 1].length), '\n');
       this.sel = cursor(pos(startLine + caretLine, caretCol));
@@ -1164,19 +1164,19 @@ export class EditorView implements TextTarget, Handler, Animator {
     if (at) this.setSel(cursor(at));
     for (const f of files) {
       if (!f.type.startsWith('image/')) continue;
-      this.host.toast('Bild wird hochgeladen …');
+      this.host.toast('Uploading image…');
       const url = await this.host.uploadImage(f);
       if (!url) continue;
-      const alt = f.name.replace(/\.[^.]+$/, '').replace(/[[\]]/g, '') || 'Bild';
+      const alt = f.name.replace(/\.[^.]+$/, '').replace(/[[\]]/g, '') || 'Image';
       this.insertBlock([`![${alt}](${url})`], 0, 0);
       const h = this.sel.head;
       this.setSel(cursor(pos(h.line, this.doc.lines[h.line].length)));
     }
   }
 
-  // ================================================================ Tabellen
+  // ================================================================ Tables
 
-  /** Zelle unter dem Caret */
+  /** cell under the caret */
   cellAt(p: Pos): { bi: number; b: Block; row: number; c: number; cells: ReturnType<typeof splitRow> } | null {
     if (!this.blocks.length) return null;
     const bi = findBlock(this.blocks, p.line);
@@ -1199,7 +1199,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return pos(line, cell.start + Math.min(offset, cell.end - cell.start));
   }
 
-  /** Tabelle als ausgerichtete GFM-Tabelle neu schreiben; Caret bleibt in (row, c, offset). */
+  /** Rewrite the table as an aligned GFM table; the caret stays at (row, c, offset). */
   private rewriteTable(b: Block, mutate: ((t: ReturnType<typeof parseTable>) => void) | null, caret: { row: number; c: number; off: number } | null): void {
     const lines = this.doc.lines.slice(b.start, b.start + b.count);
     const t = parseTable(lines);
@@ -1260,7 +1260,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     if (c >= cols) { c = 0; row++; if (row >= rows) addRow = true; }
     if (c < 0) { c = cols - 1; row--; if (row < 0) { row = 0; c = 0; } }
     this.rewriteTable(cell.b, addRow ? (t) => insertRow(t, t.rows.length) : null, { row, c, off: Infinity });
-    // ganze Zelle markieren (wie Tab in Tabellenkalkulationen)
+    // select the whole cell (like Tab in spreadsheets)
     const h = this.sel.head;
     const cc = this.cellAt(h);
     if (cc) this.setSel({ anchor: pos(h.line, cc.cells[cc.c].start), head: pos(h.line, cc.cells[cc.c].end) });
@@ -1279,7 +1279,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     if (this.readOnly) return;
     const b = this.blocks[bi];
     if (!b || b.type !== 'table') return;
-    const dataRow = row - 1; // Kopf = 0
+    const dataRow = row - 1; // header = 0
     let caret = { row, c: col, off: Infinity };
     this.rewriteTable(b, (t) => {
       switch (op) {
@@ -1309,18 +1309,18 @@ export class EditorView implements TextTarget, Handler, Animator {
   private tableMenu(bi: number, row: number, col: number, x: number, y: number): void {
     const it = (label: string, op: string, icon?: MenuItem['icon'], danger = false): MenuItem => ({ label, icon, danger, action: () => this.tableOp(op, bi, row, col) });
     const items: MenuItem[] = [
-      { label: 'Zeile', header: true },
-      it('Zeile oberhalb einfügen', 'rowAbove', 'up'),
-      it('Zeile unterhalb einfügen', 'rowBelow', 'down'),
-      ...(row > 0 ? [it('Zeile löschen', 'rowDel', 'trash', true)] : []),
-      { label: 'Spalte', header: true },
-      it('Spalte links einfügen', 'colLeft', 'plus'),
-      it('Spalte rechts einfügen', 'colRight', 'plus'),
-      it('Spalte löschen', 'colDel', 'trash', true),
-      { label: 'Ausrichtung', header: true },
-      it('Links', 'alignLeft'),
-      it('Zentriert', 'alignCenter'),
-      it('Rechts', 'alignRight'),
+      { label: 'Row', header: true },
+      it('Insert row above', 'rowAbove', 'up'),
+      it('Insert row below', 'rowBelow', 'down'),
+      ...(row > 0 ? [it('Delete row', 'rowDel', 'trash', true)] : []),
+      { label: 'Column', header: true },
+      it('Insert column left', 'colLeft', 'plus'),
+      it('Insert column right', 'colRight', 'plus'),
+      it('Delete column', 'colDel', 'trash', true),
+      { label: 'Alignment', header: true },
+      it('Left', 'alignLeft'),
+      it('Center', 'alignCenter'),
+      it('Right', 'alignRight'),
     ];
     this.openContext(items, x, y);
   }
@@ -1332,7 +1332,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     const m = new Menu([], 0, 0);
     m.passthrough = true;
     m.touch = this.host.mobile();
-    m.title = kind === 'slash' ? 'Blöcke' : 'Seite verlinken';
+    m.title = kind === 'slash' ? 'Blocks' : 'Link page';
     const p: Popup = { kind, line, col, menu: m };
     m.onClose = () => { if (this.popup === p) this.popup = null; this.host.closeMenu(m); };
     this.popup = p;
@@ -1369,15 +1369,15 @@ export class EditorView implements TextTarget, Handler, Animator {
       const q = line.slice(p.col + 2, h.col);
       if (q.includes(']') || q.includes('|') || q.length > 120) { this.closePopup(); return; }
       const pages = [...this.host.store.pages.values()].filter((x) => x.id !== this.pageId);
-      const res = fuzzyFilter(q, pages, (x) => x.title || 'Ohne Titel', 8);
+      const res = fuzzyFilter(q, pages, (x) => x.title || 'Untitled', 8);
       const items: MenuItem[] = res.map(({ item, match }) => ({
-        label: item.title || 'Ohne Titel', glyph: item.icon ?? undefined, icon: item.icon ? undefined : 'page',
+        label: item.title || 'Untitled', glyph: item.icon ?? undefined, icon: item.icon ? undefined : 'page',
         matches: match.indices, action: () => this.applyWiki(item.title, p),
       }));
       if (q.trim() && !res.some((r) => r.item.title.toLowerCase() === q.trim().toLowerCase())) {
-        items.push({ label: `Neue Seite „${q.trim()}“`, icon: 'plus', action: () => { this.applyWiki(q.trim(), p); void this.host.store.create(null, null, q.trim()); } });
+        items.push({ label: `New page "${q.trim()}"`, icon: 'plus', action: () => { this.applyWiki(q.trim(), p); void this.host.store.create(null, null, q.trim()); } });
       }
-      if (!items.length) items.push({ label: 'Keine Seiten', header: true });
+      if (!items.length) items.push({ label: 'No pages', header: true });
       p.menu.setItems(items);
     }
     const c = this.caretCoords(pos(p.line, p.col));
@@ -1408,7 +1408,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         this.setLineKind(id);
         break;
       case 'callout':
-        if (empty) this.insertBlock(['> [!note] Hinweis', '> '], 1, 2);
+        if (empty) this.insertBlock(['> [!note] Note', '> '], 1, 2);
         else this.setLineKind('quote');
         break;
       case 'code':
@@ -1435,7 +1435,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   // ================================================================ Clipboard
 
-  /** Auswahl als Markdown (sichtbare Zeichen; angeschnittene Formatierung wird als reiner Text kopiert) */
+  /** Selection as Markdown (visible characters; partially selected formatting is copied as plain text) */
   copyText(): string | null {
     if (selEmpty(this.sel)) return null;
     const a = selFrom(this.sel);
@@ -1453,7 +1453,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return parts.join('\n');
   }
 
-  /** Auswahl als einfaches gerendertes HTML (für `text/html` in der Zwischenablage) */
+  /** Selection as simple rendered HTML (for `text/html` in the clipboard) */
   copyHtml(): string | null {
     const t = this.copyText();
     return t == null ? null : markdownToHtml(t);
@@ -1466,11 +1466,11 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   paste(dt: DataTransfer): void {
     if (this.readOnly) return;
-    // Bild-Dateien in der Zwischenablage → Upload
+    // image files in the clipboard → upload
     const files: File[] = [];
     for (let i = 0; i < dt.files.length; i++) if (dt.files[i].type.startsWith('image/')) files.push(dt.files[i]);
     if (!files.length) {
-      // manche Browser liefern Zwischenablage-Bilder nur über items
+      // some browsers only provide clipboard images via items
       for (let i = 0; i < dt.items.length; i++) {
         const it = dt.items[i];
         if (it.kind !== 'file' || !it.type.startsWith('image/')) continue;
@@ -1483,8 +1483,8 @@ export class EditorView implements TextTarget, Handler, Animator {
     let t = dt.getData('text/markdown');
     const html = !t && !inCode ? dt.getData('text/html') : '';
     const useHtml = !!html && htmlIsSemantic(html);
-    // Office & Co. legen zusätzlich ein Vorschaubild des Textes in die Zwischenablage: HTML bevorzugen,
-    // wenn es echten Text oder eingebettete Bilder enthält (sonst ist das Bild der eigentliche Inhalt)
+    // Office & co. also put a preview image of the text in the clipboard: prefer HTML
+    // if it contains real text or embedded images (otherwise the image is the actual content)
     if (files.length && !(useHtml && (htmlHasText(html) || RE_DATA_IMG.test(html)))) { void this.insertImages(files); return; }
     if (useHtml) {
       if (RE_DATA_IMG.test(html)) { void this.pasteHtmlImages(html, dt.getData('text/plain'), inCell); return; }
@@ -1494,7 +1494,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     if (t) this.pasteMarkdown(t, inCell, inCode);
   }
 
-  /** fügt (konvertierten) Text ein; Block-Inhalt mitten in einer Zeile bekommt eigene Zeilen */
+  /** inserts (converted) text; block content in the middle of a line gets its own lines */
   pasteMarkdown(t: string, inCell = false, inCode = false): void {
     t = t.replace(/\r\n?/g, '\n');
     if (inCell) {
@@ -1509,7 +1509,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.insertText(t, 'other');
   }
 
-  /** HTML mit eingebetteten data:-Bildern (Google Docs, Chat-Apps): hochladen, URLs einsetzen, konvertieren */
+  /** HTML with embedded data: images (Google Docs, chat apps): upload, insert URLs, convert */
   private async pasteHtmlImages(html: string, plain: string, inCell: boolean): Promise<void> {
     const re = new RegExp(RE_DATA_IMG.source, 'gi');
     const urls = new Map<string, string>();
@@ -1517,10 +1517,10 @@ export class EditorView implements TextTarget, Handler, Animator {
     while ((m = re.exec(html))) {
       const src = m[1] ?? m[2];
       if (urls.has(src)) continue;
-      urls.set(src, ''); // Platzhalter gegen doppelten Upload
-      const file = dataUrlToFile(src, `bild-${urls.size}`);
+      urls.set(src, ''); // placeholder against duplicate uploads
+      const file = dataUrlToFile(src, `image-${urls.size}`);
       if (!file) continue;
-      this.host.toast('Bild wird hochgeladen …');
+      this.host.toast('Uploading image…');
       urls.set(src, (await this.host.uploadImage(file)) ?? '');
     }
     let out = '';
@@ -1530,7 +1530,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       const src = m[1] ?? m[2];
       out += html.slice(last, m.index);
       const u = urls.get(src);
-      if (u) out += m[0].replace(src, u); // ohne URL (Upload fehlgeschlagen) fällt das Bild weg
+      if (u) out += m[0].replace(src, u); // without a URL (upload failed) the image is dropped
       last = m.index + m[0].length;
     }
     out += html.slice(last);
@@ -1551,7 +1551,7 @@ export class EditorView implements TextTarget, Handler, Animator {
           for (const it of items) {
             const img = it.types.find((x) => x.startsWith('image/'));
             if (it.types.includes('text/markdown')) {
-              try { t = await (await it.getType('text/markdown')).text(); } catch { /* Format nicht lesbar */ }
+              try { t = await (await it.getType('text/markdown')).text(); } catch { /* format not readable */ }
               if (t) break;
             }
             const html = !inCode && it.types.includes('text/html') ? await (await it.getType('text/html')).text() : '';
@@ -1572,7 +1572,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       if (!t) t = await navigator.clipboard.readText();
       if (t) this.pasteMarkdown(t, inCell, inCode);
     } catch {
-      this.host.toast('Einfügen aus der Zwischenablage nicht erlaubt', 'error');
+      this.host.toast('Pasting from the clipboard is not allowed', 'error');
     }
   }
 
@@ -1591,7 +1591,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return { x: this.cx + c.x, y: this.screenY(c.y), h: c.h };
   }
 
-  // ================================================================ Suche
+  // ================================================================ Search
 
   openSearch(): void {
     this.searchOpen = true;
@@ -1648,7 +1648,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     invalidate();
   }
 
-  // ================================================================ Geometrie / Layout
+  // ================================================================ Geometry / layout
 
   private screenY(contentY: number): number {
     return this.vy + this.blocksY + contentY - this.scroll.y;
@@ -1664,7 +1664,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       b.lay = lay;
       if (b.height !== lay.height) {
         if (this.topsValid && this.blocksY + this.tops[i] + Math.max(0, b.height) <= this.scroll.y + 0.5 && b.height >= 0) {
-          this.scroll.y += lay.height - b.height; // Anker halten
+          this.scroll.y += lay.height - b.height; // keep the anchor
         }
         b.height = lay.height;
         this.topsValid = false;
@@ -1726,7 +1726,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return { box, row, d, bi };
   }
 
-  /** Caret-Koordinaten relativ zu Inhalt-links / Blöcke-oben (null = Zeile hat keinen sichtbaren Text) */
+  /** Caret coordinates relative to content left / blocks top (null = line has no visible text) */
   caretCoords(p: Pos): { x: number; y: number; h: number } | null {
     if (!this.blocks.length || this.W <= 0) return null;
     this.ensureTops();
@@ -1738,7 +1738,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return { x, y: this.tops[bi] + row.y, h: row.h };
   }
 
-  /** Position aus Inhalt-Koordinaten (x rel. Inhalt-links, y rel. Blöcke-oben) */
+  /** Position from content coordinates (x rel. content left, y rel. blocks top) */
   posAt(x: number, y: number): Pos {
     this.ensureTops();
     this.posUp = false;
@@ -1761,7 +1761,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         if (score < bestScore) { bestScore = score; best = bx; bestRow = k; }
       }
     }
-    // Block ohne sichtbaren Text (Trenner, Bild): nächste Zeile mit Text
+    // block without visible text (divider, image): next line with text
     if (!best) return this.nearestEditable(b.start, 1);
     const rw = best.rows[bestRow];
     const rx = x - best.x - rw.x0;
@@ -1771,7 +1771,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       if (Math.abs(rw.xs[k] - rx) < Math.abs(rw.xs[di] - rx)) di = k;
       else if (rw.xs[k] > rx) break;
     }
-    // hinter dem Ende einer umbrochenen Zeile: Caret hinter das Leerzeichen, aber oben anzeigen
+    // past the end of a wrapped row: caret after the space, but shown on top
     this.posUp = di === n && bestRow < best.rows.length - 1 && n > 0;
     const col = best.d2s[rw.dStart + di];
     return pos(b.start + best.line, col);
@@ -1789,7 +1789,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return null;
   }
 
-  // ================================================================ Zeichnen
+  // ================================================================ Drawing
 
   draw(ui: UI, th: Theme, x: number, y: number, w: number, h: number): void {
     const r = this.host.r;
@@ -1801,7 +1801,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
     const mobile = this.host.mobile();
     const pad = mobile ? 20 : 56;
-    // Inhaltsbreite: fest (setContentWidth), voll (<= 0) oder Theme-Standard
+    // content width: fixed (setContentWidth), full (<= 0) or theme default
     const maxW = !this.widthSeen ? L_.contentMaxWidth : this.contentWidth > 0 ? this.contentWidth : Infinity;
     const W = Math.max(120, Math.min(maxW, w - pad * 2));
     if (W !== this.W) {
@@ -1817,10 +1817,10 @@ export class EditorView implements TextTarget, Handler, Animator {
     const titleH = this.title.measureHeight(W);
     this.blocksY = this.titleY + titleH + 48;
 
-    // sichtbare Blöcke layouten (bis stabil)
+    // lay out visible blocks (until stable)
     this.ensureTops();
     if (this.reflowAnchor >= 0) {
-      // Breitenwechsel: Ausschnitt am bisherigen oberen Block verankern
+      // width change: anchor the viewport at the previous top block
       const a = this.reflowAnchor;
       this.reflowAnchor = -1;
       if (a < this.blocks.length) this.scroll.setY(this.blocksY + this.tops[a] + Math.max(0, this.reflowOff));
@@ -1835,7 +1835,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       this.ensureTops();
       if (this.topsValid && before === this.scroll.y) break;
     }
-    // Caret ins Bild
+    // caret into view
     if (this.revealPending) {
       this.revealPending = false;
       const c = this.caretCoords(this.sel.head);
@@ -1859,22 +1859,22 @@ export class EditorView implements TextTarget, Handler, Animator {
 
     ui.pushClip(x, y, w, h);
     const sy = y - this.scroll.y;
-    // Titel
+    // Title
     const ty = sy + this.titleY;
     if (ty + titleH > y && ty < y + h) this.title.draw(ui, th, this.cx, ty, W, th.text, th.textFaint);
-    // Meta-Zeile
+    // Meta line
     const metaY = ty + titleH + 22;
     const cur = this.host.store.current;
     if (cur && cur.id === this.pageId && metaY > y - 20 && metaY < y + h + 20) {
       if (this.dateCache.t !== cur.updated) {
         this.dateCache.t = cur.updated;
-        this.dateCache.s = 'Geändert ' + new Date(cur.updated).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+        this.dateCache.s = 'Edited ' + new Date(cur.updated).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
       }
       label(r, this.dateCache.s, this.cx, metaY, th.textFaint);
       r.fillRect(this.cx, metaY + 12, W, 1, th.line);
     }
 
-    // Blöcke
+    // Blocks
     const by0 = sy + this.blocksY;
     const top = this.scroll.y - this.blocksY;
     const n = this.blocks.length;
@@ -1899,7 +1899,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
     this.visibleBlocks = vis;
 
-    // Caret (steht fest, blinkt nicht)
+    // Caret (steady, does not blink)
     if (this.hasFocus && !this.readOnly && this.host.input.target === this) {
       const c = this.caretCoords(this.sel.head);
       if (c) {
@@ -1932,7 +1932,7 @@ export class EditorView implements TextTarget, Handler, Animator {
           const hov = ui.isHover(this, bl);
           if (hov) r.fillRect(this.cx - 8, yy, W + 16, 48, th.bgHover);
           r.fillRect(this.cx - 8, yy, 2, 48, hov ? th.accent : th.line);
-          r.text(fit(r, bl.title || 'Ohne Titel', fontsX.uiBold, W), this.cx + 4, yy + 18, fontsX.uiBold, th.text);
+          r.text(fit(r, bl.title || 'Untitled', fontsX.uiBold, W), this.cx + 4, yy + 18, fontsX.uiBold, th.text);
           snippet(r, th, bl.snippet, this.cx + 4, yy + 38, W - 8, fonts.uiSmall, th.textMuted);
           ui.hit(this.cx - 8, yy, W + 16, 48, this, bl, 'pointer');
         }
@@ -1942,7 +1942,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     ui.popClip();
     this.scroll.bar(r, ui, th, x + w, y, h);
     if (this.hasFocus && this.touchActive() && !this.hdrag && !this.popup) this.drawTouchBar(ui, th, by0);
-    // Formatierungsleiste über der Auswahl (auf Touch-Geräten übernimmt die Mini-Toolbar)
+    // formatting toolbar above the selection (on touch devices the mini toolbar takes over)
     if (hasSel && !this.readOnly && this.drag === 'none' && !this.searchOpen && !this.touchActive() && this.currentBlock?.type !== 'code') {
       const a = this.caretCoords(sa);
       const z = this.caretCoords(sz);
@@ -1953,14 +1953,14 @@ export class EditorView implements TextTarget, Handler, Animator {
         }, x, y, w, h);
       }
     }
-    // Link-Popover (Hover)
+    // link popover (hover)
     this.updateLinkHover(ui, by0);
     this.linkPop.draw(ui, th, x, y, w, h, !this.readOnly);
     if (this.searchOpen) this.drawSearch(ui, th);
     if (this.popup) this.updatePopupPosition();
   }
 
-  /** Link unter dem Pointer → Popover zeigen; sonst ausblenden (außer der Pointer liegt darauf) */
+  /** Link under the pointer → show the popover; otherwise hide it (unless the pointer is on it) */
   private updateLinkHover(ui: UI, by0: number): void {
     if (this.drag !== 'none' || this.hdrag || this.linkPop.editing) return;
     let info: LinkInfo | null = null;
@@ -1984,19 +1984,19 @@ export class EditorView implements TextTarget, Handler, Animator {
     else if (!this.linkPop.pointerOver(ui)) this.linkPop.hide();
   }
 
-  // ================================================================ Touch-Selektion
+  // ================================================================ Touch selection
 
   private touchActive(): boolean {
     return this.hdrag !== 0 || this.touchKey === this.selKey;
   }
 
-  /** Touch-Selektionsmodus für die aktuelle Selektion aktivieren */
+  /** Enable touch selection mode for the current selection */
   private touchMode(): void {
     this.touchKey = this.selKey;
     invalidate();
   }
 
-  /** Griff: Stiel (Caret-Höhe) + Quadrat darunter, links- bzw. rechtsbündig zur Caret-Linie */
+  /** Handle: stem (caret height) + square below, left- or right-aligned to the caret line */
   private drawHandle(ui: UI, th: Theme, c: { x: number; y: number; h: number }, by0: number, left: boolean): void {
     const r = this.host.r;
     const y = by0 + c.y;
@@ -2008,7 +2008,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     r.fillRect(x - 1, y, 2, c.h + 4, th.accent);
     r.strokeRect(sx - 1, sy - 1, S + 2, S + 2, th.bg, 1);
     r.fillRect(sx, sy, S, S, th.accent);
-    // großzügiges Touch-Ziel, seitlich versetzt, damit sich beide Griffe nicht überdecken
+    // generous touch target, offset sideways so the two handles do not overlap
     ui.hit(left ? sx - 16 : sx - 4, sy - 14, S + 20, S + 28, this, left ? 'hA' : 'hB', 'grab');
   }
 
@@ -2037,7 +2037,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     const items = this.touchTools();
     const H = 40;
     const f = fonts.ui;
-    // Innenabstand je Button: auf schmalen Bildschirmen enger
+    // inner padding per button: tighter on narrow screens
     let pad = 24;
     let w = items.length - 1;
     for (const it of items) w += Math.ceil(r.measure(it[1], f)) + pad;
@@ -2068,7 +2068,7 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   private touchAction(id: string): void {
     switch (id) {
-      // nach der Aktion bleibt die Mini-Toolbar aktiv (Auswahl bleibt, sonst nur „Einfügen“)
+      // after the action the mini toolbar stays active (selection stays, otherwise only "Paste")
       case 'tb:copy': void this.copyToClipboard(false).then(() => this.touchMode()); break;
       case 'tb:cut': void this.copyToClipboard(true).then(() => this.touchMode()); break;
       case 'tb:paste': void this.pasteFromClipboard().then(() => this.touchMode()); break;
@@ -2085,7 +2085,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     invalidate();
   }
 
-  /** Nächste sichtbare Position vor/nach p (auch über Zeilengrenzen); null = Dokumentende */
+  /** Next visible position before/after p (also across lines); null = end of document */
   private stepPos(p: Pos, dir: 1 | -1): Pos | null {
     const f = this.findBoxRow(p);
     if (f) {
@@ -2104,7 +2104,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         const to = selTo(this.sel);
         const moving = which === 'hA' ? from : to;
         const c = this.caretCoords(moving);
-        // gezogener Griff = head, der andere bleibt Anker
+        // dragged handle = head, the other stays the anchor
         this.sel = { anchor: which === 'hA' ? to : from, head: moving };
         this.selKey++;
         this.hdrag = which === 'hA' ? 1 : 2;
@@ -2121,7 +2121,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         this.autoDy = e.y < this.vy + 24 ? -(this.vy + 24 - e.y) : e.y > this.vy + this.vh - 24 ? e.y - (this.vy + this.vh - 24) : 0;
         if (this.autoDy) sched.animate(this);
         this.dragTo(e.x, e.y);
-        // Griffe nicht überkreuzen lassen: der gezogene bleibt vor (A) bzw. hinter (B) dem festen Ende
+        // do not let the handles cross: the dragged one stays before (A) or after (B) the fixed end
         const a = this.sel.anchor;
         if (this.hdrag === 1 ? cmpPos(this.sel.head, a) >= 0 : cmpPos(this.sel.head, a) <= 0) {
           const q = this.stepPos(a, this.hdrag === 1 ? -1 : 1);
@@ -2173,7 +2173,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
   }
 
-  /** Bereich [a, z] in einem Block hinterlegen (Selektion) */
+  /** Highlight the range [a, z] in a block (selection) */
   private drawRange(_i: number, lay: BlockLayout, a: Pos, z: Pos, ox: number, oy: number, color: number, eol: boolean): void {
     const r = this.host.r;
     const b = this.blocks[_i];
@@ -2220,14 +2220,14 @@ export class EditorView implements TextTarget, Handler, Animator {
     const hovering = ui.pointerIn(tx - 4, ty - 4, Math.max(t.w, this.W) + 40, t.h + 32) || ui.isHover(this, 'addRow') || ui.isHover(this, 'addCol');
     if (!hovering && !this.host.mobile()) return;
     this.hoverTable = i;
-    // + Zeile
+    // + Row
     const ry = ty + t.h + 4;
     const hr = ui.isHover(this, 'addRow');
     r.fillRect(tx, ry, t.w, 20, hr ? th.bgHover : th.bg);
     r.strokeRect(tx, ry, t.w, 20, hr ? th.lineStrong : th.line, 1);
-    label(r, '+ Zeile', tx + t.w / 2 - 28, ry + 14, hr ? th.text : th.textFaint);
+    label(r, '+ Row', tx + t.w / 2 - 17, ry + 14, hr ? th.text : th.textFaint);
     ui.hit(tx, ry, t.w, 20, this, 'addRow', 'pointer');
-    // + Spalte
+    // + Column
     const cxx = tx + t.w + 4;
     if (cxx + 20 <= ox + this.W + 40) {
       const hc = ui.isHover(this, 'addCol');
@@ -2277,7 +2277,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     return 'text';
   }
 
-  /** Sichtbares Wort an einer Position (Doppelklick / Long-Press) */
+  /** Visible word at a position (double click / long press) */
   private wordAtPos(p: Pos): [number, number] {
     const f = this.findBoxRow(p);
     if (!f) return [p.col, p.col];
@@ -2317,7 +2317,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     switch (e.type) {
       case 'down': {
         if (e.y < this.vy + this.blocksY - this.scroll.y - 8 && cy < -8) {
-          // Klick über den Blöcken (Titelbereich-Rand) → Titel fokussieren
+          // click above the blocks (title area edge) → focus the title
           if (!this.readOnly) this.title.focus();
           return true;
         }
@@ -2331,14 +2331,14 @@ export class EditorView implements TextTarget, Handler, Animator {
             }
             return true;
           }
-          // Links: Strg/Cmd+Klick, Tap (oder nur lesen) öffnet; sonst setzt der Klick den Caret
+          // links: Ctrl/Cmd+click, tap (or read-only) opens; otherwise the click sets the caret
           if (e.mod || e.touch || this.readOnly) {
             this.pendingHot = hit.hot;
             this.pendingHotLine = this.blocks[hit.bi].start + hit.hot.line;
             if (!e.touch) return true;
           }
         }
-        if (e.touch) return true; // Caret erst beim Tap (kein Scroll)
+        if (e.touch) return true; // caret only on tap (no scroll)
         const p = this.posAt(cx, cy);
         const up = this.posUp;
         if (e.clicks === 2) {
@@ -2392,7 +2392,7 @@ export class EditorView implements TextTarget, Handler, Animator {
             const [a, z] = this.wordAtPos(p);
             this.setSel({ anchor: pos(p.line, a), head: pos(p.line, z) });
             this.touchMode();
-            this.focus(false); // Wortwahl: keine Tastatur
+            this.focus(false); // word selection: no keyboard
           } else {
             this.setSel(cursor(p));
             if (up) this.upKey = this.selKey;
@@ -2404,7 +2404,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       case 'long':
       case 'context': {
         if (e.type === 'long') {
-          // Touch: Wort unter dem Finger wählen + Mini-Toolbar (kein Kontextmenü)
+          // touch: select the word under the finger + mini toolbar (no context menu)
           const p = this.posAt(cx, cy);
           const [a, z] = this.wordAtPos(p);
           const word = this.doc.lines[p.line].slice(a, z);
@@ -2427,20 +2427,20 @@ export class EditorView implements TextTarget, Handler, Animator {
         const items: MenuItem[] = [];
         const has = !selEmpty(this.sel);
         if (has) {
-          items.push({ label: 'Kopieren', hint: 'Strg+C', action: () => void this.copyToClipboard(false) });
-          if (!this.readOnly) items.push({ label: 'Ausschneiden', hint: 'Strg+X', action: () => void this.copyToClipboard(true) });
+          items.push({ label: 'Copy', hint: 'Ctrl+C', action: () => void this.copyToClipboard(false) });
+          if (!this.readOnly) items.push({ label: 'Cut', hint: 'Ctrl+X', action: () => void this.copyToClipboard(true) });
         }
-        if (!this.readOnly) items.push({ label: 'Einfügen', hint: 'Strg+V', action: () => void this.pasteFromClipboard() });
-        items.push({ label: 'Alles auswählen', hint: 'Strg+A', action: () => this.selectAll() });
+        if (!this.readOnly) items.push({ label: 'Paste', hint: 'Ctrl+V', action: () => void this.pasteFromClipboard() });
+        items.push({ label: 'Select all', hint: 'Ctrl+A', action: () => this.selectAll() });
         if (has && !this.readOnly) {
           items.push({ label: 'Format', header: true });
-          items.push({ label: 'Fett', hint: 'Strg+B', icon: 'bold', action: () => this.toggleFormatId('bold') });
-          items.push({ label: 'Kursiv', hint: 'Strg+I', action: () => this.toggleFormatId('italic') });
-          items.push({ label: 'Unterstrichen', hint: 'Strg+U', action: () => this.toggleFormatId('underline') });
-          items.push({ label: 'Durchgestrichen', hint: 'Strg+Shift+S', action: () => this.toggleFormatId('strike') });
-          items.push({ label: 'Code', hint: 'Strg+E', action: () => this.toggleFormatId('code') });
-          items.push({ label: 'Markieren', hint: 'Strg+Shift+H', action: () => this.toggleFormatId('highlight') });
-          items.push({ label: 'Link', hint: 'Strg+K', action: () => this.makeLink() });
+          items.push({ label: 'Bold', hint: 'Ctrl+B', icon: 'bold', action: () => this.toggleFormatId('bold') });
+          items.push({ label: 'Italic', hint: 'Ctrl+I', action: () => this.toggleFormatId('italic') });
+          items.push({ label: 'Underline', hint: 'Ctrl+U', action: () => this.toggleFormatId('underline') });
+          items.push({ label: 'Strikethrough', hint: 'Ctrl+Shift+S', action: () => this.toggleFormatId('strike') });
+          items.push({ label: 'Code', hint: 'Ctrl+E', action: () => this.toggleFormatId('code') });
+          items.push({ label: 'Highlight', hint: 'Ctrl+Shift+H', action: () => this.toggleFormatId('highlight') });
+          items.push({ label: 'Link', hint: 'Ctrl+K', action: () => this.makeLink() });
         }
         this.openContext(items, e.x, e.y);
         return true;
@@ -2456,7 +2456,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     this.host.openMenu(m);
   }
 
-  /** Kopieren/Ausschneiden über die asynchrone Clipboard-API (Menü, Mini-Toolbar): Markdown + HTML */
+  /** Copy/cut via the async Clipboard API (menu, mini toolbar): Markdown + HTML */
   async copyToClipboard(cut: boolean): Promise<void> {
     const t = this.copyText();
     if (t == null) return;
@@ -2470,12 +2470,12 @@ export class EditorView implements TextTarget, Handler, Animator {
             'text/html': new Blob([markdownToHtml(t)], { type: 'text/html' }),
           })]);
           ok = true;
-        } catch { /* ältere Browser: nur Text */ }
+        } catch { /* older browsers: text only */ }
       }
       if (!ok) await clip.writeText(t);
       if (cut && !this.readOnly) this.deleteRange(selFrom(this.sel), selTo(this.sel));
     } catch {
-      this.host.toast('Zwischenablage nicht verfügbar', 'error');
+      this.host.toast('Clipboard not available', 'error');
     }
   }
 
@@ -2505,7 +2505,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     invalidate();
   }
 
-  /** Auto-Scroll beim Ziehen über den Rand */
+  /** Auto-scroll while dragging past the edge */
   step(): boolean {
     if (this.drag !== 'select' || !this.autoDy) return false;
     this.scroll.setY(this.scroll.y + Math.sign(this.autoDy) * Math.min(30, Math.abs(this.autoDy) / 2 + 2));
@@ -2513,13 +2513,13 @@ export class EditorView implements TextTarget, Handler, Animator {
     return true;
   }
 
-  /** Wird beim Wechsel/Neuladen der Theme aufgerufen */
+  /** Called when the theme is switched/reloaded */
   invalidateLayout(): void {
     for (const b of this.blocks) b.lay = null;
     this.topsValid = false;
   }
 
-  /** Position im Dokument unter einem Bildschirmpunkt (für Drop) */
+  /** Position in the document under a screen point (for drop) */
   posAtScreen(x: number, y: number): Pos {
     return this.posAt(x - this.cx, y - this.vy - this.blocksY + this.scroll.y);
   }
@@ -2529,24 +2529,24 @@ export class EditorView implements TextTarget, Handler, Animator {
     return this.blocks[findBlock(this.blocks, this.sel.head.line)];
   }
 
-  /** für Tests der Performance: Anzahl Zeilen */
+  /** for performance tests: number of lines */
   get lineCount(): number {
     return this.doc.lineCount;
   }
 }
 
 const TB_ALL: [string, string][] = [
-  ['tb:copy', 'Kopieren'], ['tb:cut', 'Ausschneiden'], ['tb:paste', 'Einfügen'], ['tb:bold', 'Fett'], ['tb:link', 'Link'], ['tb:table', 'Tabelle'],
+  ['tb:copy', 'Copy'], ['tb:cut', 'Cut'], ['tb:paste', 'Paste'], ['tb:bold', 'Bold'], ['tb:link', 'Link'], ['tb:table', 'Table'],
 ];
 const TB_ITEMS: [string, string][] = [];
 
-/** <img> mit data:-URI (eingebettetes Bild aus Google Docs, Chat-Apps …) */
+/** <img> with a data: URI (embedded image from Google Docs, chat apps…) */
 const RE_DATA_IMG = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*?\bsrc\s*=\s*(?:"(data:image\/[^"]*)"|'(data:image\/[^']*)')(?:[^>"']|"[^"]*"|'[^']*')*>/i;
 
-/** Dateiname für ein Bild aus der Zwischenablage */
+/** File name for an image from the clipboard */
 function imageFile(b: Blob, mime: string): File {
   const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/svg+xml' ? 'svg' : mime.slice(6).replace(/[^\w]/g, '') || 'png';
-  return new File([b], `bild.${ext}`, { type: mime });
+  return new File([b], `image.${ext}`, { type: mime });
 }
 
 export { selEmpty };

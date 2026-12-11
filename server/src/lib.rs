@@ -1,4 +1,4 @@
-//! knowdock – selbst-hostbarer Markdown-Notizen-Server (siehe `docs/API.md`).
+//! knowdock – self-hostable Markdown notes server (see `docs/API.md`).
 
 pub mod acl;
 pub mod assets;
@@ -34,17 +34,17 @@ use crate::db::Db;
 use crate::error::ApiError;
 use crate::events::Events;
 
-/// Obergrenze für JSON-Bodies (Seiteninhalte, MCP-Requests).
+/// Upper limit for JSON bodies (page contents, MCP requests).
 const JSON_BODY_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub addr: String,
     pub data_dir: PathBuf,
-    /// `KNOWDOCK_SECRET`: Schlüssel für die TOTP-Verschlüsselung (sonst `<data>/secret.key`).
+    /// `KNOWDOCK_SECRET`: key for TOTP encryption (otherwise `<data>/secret.key`).
     pub secret: Option<String>,
     pub secure_cookie: bool,
-    /// `KNOWDOCK_TRUST_PROXY=1`: Rate-Limit nach letzter IP aus `X-Forwarded-For`.
+    /// `KNOWDOCK_TRUST_PROXY=1`: rate limit by the last IP from `X-Forwarded-For`.
     pub trust_proxy: bool,
 }
 
@@ -68,7 +68,7 @@ fn flag(v: &str) -> bool {
     v == "1" || v.eq_ignore_ascii_case("true")
 }
 
-/// `KNOWDOCK_PASSWORD` gibt es seit v2 nicht mehr (wird ignoriert).
+/// `KNOWDOCK_PASSWORD` no longer exists since v2 (ignored).
 pub fn legacy_password_set() -> bool {
     std::env::var("KNOWDOCK_PASSWORD").is_ok_and(|v| !v.is_empty())
 }
@@ -77,9 +77,9 @@ pub fn legacy_password_set() -> bool {
 pub struct AppState {
     pub db: Db,
     pub cfg: Arc<Config>,
-    /// Server-Schlüssel für die Verschlüsselung der TOTP-Secrets.
+    /// Server key for encrypting the TOTP secrets.
     pub key: [u8; 32],
-    /// Argon2-Hash, gegen den bei unbekannter E-Mail geprüft wird (konstante Laufzeit).
+    /// Argon2 hash checked against for an unknown email (constant time).
     pub dummy_hash: Arc<str>,
     pub events: Events,
     pub limiter: Arc<auth::RateLimiter>,
@@ -87,12 +87,12 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Legt den Datenordner an, öffnet/migriert die DB und lädt den Server-Schlüssel.
+    /// Creates the data directory, opens/migrates the DB and loads the server key.
     pub fn init(cfg: Config) -> Result<Self, String> {
         let assets_dir = cfg.data_dir.join("assets");
         std::fs::create_dir_all(&assets_dir)
-            .map_err(|e| format!("Datenordner {} nicht anlegbar: {e}", cfg.data_dir.display()))?;
-        let db = Db::open(&cfg.data_dir.join("knowdock.db")).map_err(|e| format!("Datenbank: {e}"))?;
+            .map_err(|e| format!("Cannot create data directory {}: {e}", cfg.data_dir.display()))?;
+        let db = Db::open(&cfg.data_dir.join("knowdock.db")).map_err(|e| format!("Database: {e}"))?;
         let key = auth::totp::load_or_create_key(&cfg.data_dir, cfg.secret.as_deref())?;
         Ok(Self {
             db,
@@ -114,7 +114,7 @@ async fn api_not_found() -> ApiError {
     ApiError::not_found()
 }
 
-/// Einladungs- und Reset-Tokens stehen im Pfad und dürfen nicht ins Log.
+/// Invite and reset tokens are in the path and must not end up in the log.
 fn redact_path(path: &str) -> String {
     for prefix in ["/api/invites/", "/api/admin/invites/"] {
         if let Some(rest) = path.strip_prefix(prefix)

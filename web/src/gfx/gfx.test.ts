@@ -5,12 +5,12 @@ import { wrapText } from './wrap';
 import { packColor } from './color';
 
 describe('LRU', () => {
-  it('verdrängt den ältesten Eintrag', () => {
+  it('evicts the oldest entry', () => {
     const evicted: string[] = [];
     const l = new LRU<string, number>(2, (k) => evicted.push(k));
     l.set('a', 1);
     l.set('b', 2);
-    l.get('a'); // a ist jetzt neuer als b
+    l.get('a'); // a is now newer than b
     l.set('c', 3);
     expect(l.has('b')).toBe(false);
     expect(l.get('a')).toBe(1);
@@ -18,7 +18,7 @@ describe('LRU', () => {
     expect(evicted).toEqual(['b']);
     expect(l.size).toBe(2);
   });
-  it('set auf existierenden Key aktualisiert ohne Verdrängung', () => {
+  it('set on an existing key updates without eviction', () => {
     const l = new LRU<string, number>(2);
     l.set('a', 1);
     l.set('b', 2);
@@ -31,7 +31,7 @@ describe('LRU', () => {
 });
 
 describe('ShelfPacker', () => {
-  it('packt überlappungsfrei und innerhalb der Seite', () => {
+  it('packs without overlap and within the page', () => {
     const p = new ShelfPacker(256, 256, 1);
     const rects: [number, number, number, number][] = [];
     let seed = 1;
@@ -56,7 +56,7 @@ describe('ShelfPacker', () => {
       }
     expect(p.fill).toBeGreaterThan(0.5);
   });
-  it('meldet voll und ist nach reset wieder leer', () => {
+  it('reports full and is empty again after reset', () => {
     const p = new ShelfPacker(32, 32, 0);
     expect(p.alloc(32, 32)).toBe(true);
     expect(p.alloc(1, 1)).toBe(false);
@@ -68,22 +68,22 @@ describe('ShelfPacker', () => {
   });
 });
 
-/** Fake-Measure: jedes UTF-16-Zeichen 10px breit */
+/** Fake measure: every UTF-16 char is 10px wide */
 const W = (s: number, e: number) => (e - s) * 10;
 const lines = (str: string, max: number) => wrapText(str, max, W).map((l) => str.slice(l.start, l.end));
 
 describe('wrap', () => {
-  it('passt in eine Zeile', () => {
-    expect(wrapText('hallo welt', 1000, W)).toEqual([{ start: 0, end: 10, width: 100 }]);
+  it('fits on one line', () => {
+    expect(wrapText('hello mars', 1000, W)).toEqual([{ start: 0, end: 10, width: 100 }]);
   });
-  it('bricht nach Leerzeichen um, Leerraum am Ende zählt nicht', () => {
+  it('breaks after spaces, trailing whitespace does not count', () => {
     const r = wrapText('aaa bbb ccc', 75, W);
     expect(r.map((l) => [l.start, l.end, l.width])).toEqual([
       [0, 8, 70],
       [8, 11, 30],
     ]);
   });
-  it('Zeilen decken den Text lückenlos ab', () => {
+  it('lines cover the text without gaps', () => {
     const s = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit sed do';
     const r = wrapText(s, 120, W);
     expect(r[0].start).toBe(0);
@@ -91,21 +91,21 @@ describe('wrap', () => {
     expect(r[r.length - 1].end).toBe(s.length);
     for (const l of r) expect(l.width).toBeLessThanOrEqual(120);
   });
-  it('bricht nach Bindestrich um', () => {
+  it('breaks after a hyphen', () => {
     expect(lines('foo-bar', 50)).toEqual(['foo-', 'bar']);
   });
-  it('bricht überlange Wörter hart um', () => {
+  it('hard-breaks overlong words', () => {
     expect(lines('abcdefghij', 30)).toEqual(['abc', 'def', 'ghi', 'j']);
     expect(lines('xx abcdefghij yy', 40)).toEqual(['xx ', 'abcd', 'efgh', 'ij ', 'yy']);
   });
-  it('mindestens ein Graphem pro Zeile auch bei maxWidth 0', () => {
+  it('at least one grapheme per line even with maxWidth 0', () => {
     expect(lines('abc', 0)).toEqual(['a', 'b', 'c']);
   });
-  it('hartes Umbrechen respektiert Grapheme', () => {
-    const s = 'ééé'; // 3 Grapheme à 2 Code-Units
+  it('hard breaking respects graphemes', () => {
+    const s = 'ééé'; // 3 graphemes of 2 code units each
     expect(lines(s, 25)).toEqual(['é', 'é', 'é']);
   });
-  it('\\n erzwingt Umbruch, leere Zeilen bleiben erhalten', () => {
+  it('\\n forces a break, empty lines are kept', () => {
     const s = 'ab\n\ncd\n';
     const r = wrapText(s, 1000, W);
     expect(r.map((l) => [l.start, l.end, l.width])).toEqual([
@@ -115,26 +115,26 @@ describe('wrap', () => {
       [7, 7, 0],
     ]);
   });
-  it('\\r\\n: \\r zählt nicht zur Breite', () => {
+  it('\\r\\n: \\r does not count toward the width', () => {
     const r = wrapText('ab\r\ncd', 1000, W);
     expect(r.map((l) => [l.start, l.end, l.width])).toEqual([
       [0, 3, 20],
       [4, 6, 20],
     ]);
   });
-  it('geschütztes Leerzeichen bricht nicht', () => {
+  it('non-breaking space does not break', () => {
     expect(lines('aa bb cc', 55)).toEqual(['aa bb ', 'cc']);
   });
-  it('leerer String ergibt eine leere Zeile', () => {
+  it('empty string yields one empty line', () => {
     expect(wrapText('', 100, W)).toEqual([{ start: 0, end: 0, width: 0 }]);
   });
-  it('mehrere Leerzeichen', () => {
+  it('multiple spaces', () => {
     expect(lines('aa    bb', 50)).toEqual(['aa    ', 'bb']);
   });
 });
 
 describe('packColor', () => {
-  it('ordnet Bytes RGBA in Speicherreihenfolge an', () => {
+  it('orders RGBA bytes in memory order', () => {
     const u = new Uint32Array([packColor(0x11223344, 1)]);
     expect([...new Uint8Array(u.buffer)]).toEqual([0x11, 0x22, 0x33, 0x44]);
     const v = new Uint32Array([packColor(0x112233ff, 0.5)]);

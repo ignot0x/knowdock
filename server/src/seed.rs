@@ -1,75 +1,75 @@
-//! Startinhalte: werden beim ersten Setup dem neuen Admin zugeordnet bzw. neu erzeugt.
+//! Starter content: assigned to the new admin or newly created on first setup.
 
 use rusqlite::{OptionalExtension, Transaction};
 
 use crate::error::ApiResult;
 use crate::pages::insert_page;
 
-pub const WELCOME_TITLE: &str = "Willkommen bei knowdock";
-pub const SHORTCUTS_TITLE: &str = "Tastenkürzel";
+pub const WELCOME_TITLE: &str = "Welcome to knowdock";
+pub const SHORTCUTS_TITLE: &str = "Keyboard shortcuts";
 
-const WELCOME: &str = r#"# Willkommen bei knowdock
+const WELCOME: &str = r#"# Welcome to knowdock
 
-knowdock ist dein selbst gehosteter Ort für Notizen in **Markdown**. Alles, was du hier schreibst, wird automatisch gespeichert.
+knowdock is your self-hosted place for notes in **Markdown**. Everything you write here is saved automatically.
 
-> [!note] Erste Schritte
-> Drücke `Strg+K` für die Befehlspalette oder tippe `/` am Zeilenanfang für das Slash-Menü.
+> [!note] Getting started
+> Press `Ctrl+K` for the command palette or type `/` at the start of a line for the slash menu.
 
-## Checkliste
+## Checklist
 
-- [x] knowdock starten
-- [ ] Diese Seite lesen
-- [ ] Eine eigene Seite anlegen
-- [ ] Mit `[[` eine andere Seite verlinken
+- [x] Start knowdock
+- [ ] Read this page
+- [ ] Create a page of your own
+- [ ] Link another page with `[[`
 
-## Formatierung
+## Formatting
 
-| Syntax | Ergebnis |
+| Syntax | Result |
 |---|---|
-| `**fett**` | **fett** |
-| `*kursiv*` | *kursiv* |
+| `**bold**` | **bold** |
+| `*italic*` | *italic* |
 | `` `code` `` | `code` |
-| `[[Seite]]` | Link auf eine Seite |
+| `[[Page]]` | Link to a page |
 
 ## Code
 
 ```rust
 fn main() {
-    println!("Hallo knowdock!");
+    println!("Hello knowdock!");
 }
 ```
 
-## Zitat
+## Quote
 
-> Schreiben ist Denken auf Papier.
+> Writing is thinking on paper.
 
-## Weiter
+## Next
 
-Alle Tastenkürzel findest du unter [[Tastenkürzel]].
+You can find all keyboard shortcuts under [[Keyboard shortcuts]].
 "#;
 
-const SHORTCUTS: &str = r#"# Tastenkürzel
+const SHORTCUTS: &str = r#"# Keyboard shortcuts
 
-| Kürzel | Funktion |
+| Shortcut | Function |
 |---|---|
-| `Strg+K` | Befehlspalette (Suche, Befehle) |
-| `/` | Slash-Menü am Zeilenanfang |
-| `Strg+B` | Fett |
-| `Strg+I` | Kursiv |
-| `Strg+U` | Unterstreichen |
-| `Strg+E` | Inline-Code |
-| `Strg+F` | In Seite suchen |
-| `[[` | Seitenlink einfügen |
-| Text markieren | Formatierungsleiste |
-| `F2` | Debug-Overlay |
+| `Ctrl+K` | Command palette (search, commands) |
+| `/` | Slash menu at the start of a line |
+| `Ctrl+B` | Bold |
+| `Ctrl+I` | Italic |
+| `Ctrl+U` | Underline |
+| `Ctrl+E` | Inline code |
+| `Ctrl+F` | Find in page |
+| `[[` | Insert page link |
+| Select text | Formatting toolbar |
+| `F2` | Debug overlay |
 
-Auf dem Mac gilt `Cmd` statt `Strg`.
+On the Mac, `Cmd` applies instead of `Ctrl`.
 
-Zurück zu [[Willkommen bei knowdock]].
+Back to [[Welcome to knowdock]].
 "#;
 
-/// Beim Setup: vorhandene Seiten/Assets ohne Besitzer (v1) dem ersten Admin zuordnen und –
-/// falls die Installation noch nie Startinhalte hatte – die Willkommensseiten anlegen.
+/// On setup: assign existing pages/assets without an owner (v1) to the first admin and –
+/// if the installation never had starter content – create the welcome pages.
 pub fn adopt_and_seed(tx: &Transaction, admin_id: &str) -> ApiResult<()> {
     tx.execute(
         "UPDATE pages SET owner_id = ?1, updated_by = COALESCE(updated_by, ?1) WHERE owner_id IS NULL",
@@ -84,7 +84,7 @@ pub fn adopt_and_seed(tx: &Transaction, admin_id: &str) -> ApiResult<()> {
             let welcome =
                 insert_page(tx, None, None, WELCOME_TITLE, WELCOME, Some("👋"), admin_id, admin_id)?;
             insert_page(tx, Some(&welcome), None, SHORTCUTS_TITLE, SHORTCUTS, Some("⌨️"), admin_id, admin_id)?;
-            tracing::info!("Startinhalte angelegt");
+            tracing::info!("Starter content created");
         }
         tx.execute("INSERT INTO meta (key, value) VALUES ('seeded', '1')", [])?;
     }

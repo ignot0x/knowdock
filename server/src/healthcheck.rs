@@ -1,10 +1,10 @@
-//! `knowdock healthcheck`: minimaler HTTP-GET auf `/api/health` (für Docker `FROM scratch`).
+//! `knowdock healthcheck`: minimal HTTP GET on `/api/health` (for Docker `FROM scratch`).
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
-/// Zieladresse aus `KNOWDOCK_ADDR`: unspezifizierte IP → Loopback.
+/// Target address from `KNOWDOCK_ADDR`: unspecified IP → loopback.
 fn target(addr: &str) -> Option<SocketAddr> {
     let sa: SocketAddr = addr.parse().ok()?;
     let ip = match sa.ip() {
@@ -37,14 +37,14 @@ fn check(addr: SocketAddr) -> std::io::Result<bool> {
     Ok(line.split_whitespace().nth(1) == Some("200"))
 }
 
-/// Liefert den Exit-Code (0 = gesund, 1 = nicht gesund).
+/// Returns the exit code (0 = healthy, 1 = unhealthy).
 pub fn run(addr: &str) -> i32 {
     let Some(mut target) = target(addr) else {
-        eprintln!("ungültige KNOWDOCK_ADDR: {addr}");
+        eprintln!("invalid KNOWDOCK_ADDR: {addr}");
         return 1;
     };
     let mut result = check(target);
-    // [::] lauscht evtl. nur auf IPv6 bzw. 0.0.0.0 nur auf IPv4 – zweiten Loopback probieren.
+    // [::] may listen only on IPv6 and 0.0.0.0 only on IPv4 – try the second loopback.
     if !matches!(result, Ok(true)) && target.ip().is_loopback() {
         let alt = if target.is_ipv6() { IpAddr::V4(Ipv4Addr::LOCALHOST) } else { IpAddr::V6(Ipv6Addr::LOCALHOST) };
         if addr.parse::<SocketAddr>().is_ok_and(|a| a.ip().is_unspecified()) {
@@ -59,7 +59,7 @@ pub fn run(addr: &str) -> i32 {
             1
         }
         Err(e) => {
-            eprintln!("healthcheck fehlgeschlagen: {e}");
+            eprintln!("healthcheck failed: {e}");
             1
         }
     }

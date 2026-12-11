@@ -1,4 +1,4 @@
-/** Textdokument als Zeilen-Array. Positionen: {line, col} in UTF-16 Code-Units. */
+/** Text document as an array of lines. Positions: {line, col} in UTF-16 code units. */
 
 export interface Pos {
   line: number;
@@ -38,7 +38,7 @@ export function cursor(p: Pos): Sel {
   return { anchor: { line: p.line, col: p.col }, head: { line: p.line, col: p.col } };
 }
 
-/** Endposition eines Texts, der bei `from` eingefügt wird. */
+/** End position of a text that is inserted at `from`. */
 export function endOf(from: Pos, text: string): Pos {
   let nl = 0;
   let last = -1;
@@ -48,9 +48,9 @@ export function endOf(from: Pos, text: string): Pos {
 
 export interface ChangeInfo {
   from: Pos;
-  /** Ende des ersetzten Bereichs im alten Dokument */
+  /** end of the replaced range in the old document */
   oldTo: Pos;
-  /** Ende des eingefügten Texts im neuen Dokument */
+  /** end of the inserted text in the new document */
   newTo: Pos;
   removed: string;
 }
@@ -118,7 +118,7 @@ export class Doc {
     return { from, oldTo: to, newTo: { line: from.line + lastIdx, col: endCol }, removed };
   }
 
-  /** Wortgrenzen um col (für Doppelklick / Strg+Pfeile) */
+  /** word boundaries around col (for double click / Ctrl+arrows) */
   wordAt(p: Pos): [number, number] {
     const s = this.lines[p.line];
     let a = p.col;
@@ -133,7 +133,7 @@ export class Doc {
 
 const RE_WORD = /[\p{L}\p{N}_]/u;
 
-/** Nächste Wortgrenze in Richtung dir (Strg+Pfeil) innerhalb einer Zeile; -1/len+1 = Zeilenwechsel */
+/** Next word boundary in direction dir (Ctrl+arrow) within a line; -1/len+1 = line change */
 export function wordStep(s: string, col: number, dir: 1 | -1): number {
   let i = col;
   if (dir < 0) {
@@ -148,7 +148,7 @@ export function wordStep(s: string, col: number, dir: 1 | -1): number {
   return i;
 }
 
-/** Schritt um ein Graphem (Surrogatpaare berücksichtigt) */
+/** Step by one grapheme (surrogate pairs taken into account) */
 export function charStep(s: string, col: number, dir: 1 | -1): number {
   if (dir < 0) {
     if (col <= 0) return -1;

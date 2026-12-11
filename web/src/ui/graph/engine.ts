@@ -2,9 +2,9 @@ import type { FromWorker, ToWorker } from './protocol';
 import { Simulation } from './physics';
 
 /**
- * Layout-Berechnung – identisch im Worker und im Inline-Fallback.
- * Die Simulation läuft in Stücken von ≤ ~12 ms, bis sie eingeschwungen ist; erst dann werden die
- * Positionen geschickt (das Ergebnis erscheint ohne sichtbare Bewegung).
+ * Layout computation – identical in the worker and in the inline fallback.
+ * The simulation runs in chunks of ≤ ~12 ms until it has settled; only then are the
+ * positions sent (the result appears without visible motion).
  */
 export class LayoutEngine {
   private sim: Simulation | null = null;

@@ -4,7 +4,7 @@ import { highlightLine, TOK_KINDS, tokColors, type TokKind } from '../highlight'
 
 type Run = [string, TokKind];
 
-/** Tokens einer Zeile als [Text, Kind]-Paare. */
+/** Tokens of a line as [text, kind] pairs. */
 function runs(lang: string, line: string, state = 0): Run[] {
   const { tokens } = highlightLine(lang, line, state);
   const out: Run[] = [];
@@ -16,17 +16,17 @@ function runs(lang: string, line: string, state = 0): Run[] {
   return out;
 }
 
-/** Kompakte Darstellung: `"text":kind`, durch Leerzeichen getrennt. */
+/** Compact form: `"text":kind`, separated by spaces. */
 function show(lang: string, line: string, state = 0): string {
   return runs(lang, line, state)
     .map(([t, k]) => `${JSON.stringify(t)}:${k}`)
     .join(' ');
 }
 
-/** Kind des Tokens, das den Offset des ersten Vorkommens von `needle` enthält. */
+/** Kind of the token that contains the offset of the first occurrence of `needle`. */
 function kindAt(lang: string, line: string, needle: string, state = 0): TokKind | undefined {
   const idx = line.indexOf(needle);
-  expect(idx, `"${needle}" fehlt in "${line}"`).toBeGreaterThanOrEqual(0);
+  expect(idx, `"${needle}" is missing in "${line}"`).toBeGreaterThanOrEqual(0);
   const { tokens } = highlightLine(lang, line, state);
   let kind: TokKind | undefined;
   for (let i = 0; i < tokens.length; i++) {
@@ -36,7 +36,7 @@ function kindAt(lang: string, line: string, needle: string, state = 0): TokKind 
   return kind;
 }
 
-/** Prüft die Token-Invarianten: lückenlos, aufsteigend, erstes Token bei 0. */
+/** Checks the token invariants: gap-free, ascending, first token at 0. */
 function expectSane(lang: string, line: string, state = 0): void {
   const { tokens } = highlightLine(lang, line, state);
   expect(tokens.length).toBeGreaterThan(0);
@@ -56,10 +56,10 @@ function expectSane(lang: string, line: string, state = 0): void {
   expect(tokens[0] >>> 8).toBe(0);
 }
 
-describe('Token-Format', () => {
-  it('erstes Token beginnt bei 0, Tokens sind lückenlos und aufsteigend', () => {
+describe('Token format', () => {
+  it('first token starts at 0, tokens are gap-free and ascending', () => {
     const samples: [string, string][] = [
-      ['js', 'const a = foo(1, "x"); // Ende'],
+      ['js', 'const a = foo(1, "x"); // end'],
       ['ts', 'let x: Foo = new Bar();'],
       ['rust', 'let s = r#"a"#;'],
       ['go', 'func main() { fmt.Println("hi") }'],
@@ -71,7 +71,7 @@ describe('Token-Format', () => {
       ['css', '.a > b:hover { color: #fff; }'],
       ['yaml', 'key: value # c'],
       ['toml', '[table]\nkey = "v"'],
-      ['md', '# Titel mit [Link](http://x)'],
+      ['md', '# Title with [Link](http://x)'],
       ['c', '#include <stdio.h>\nint main(void) { return 0; }'],
       ['java', 'public class A { void f() {} }'],
     ];
@@ -84,8 +84,8 @@ describe('Token-Format', () => {
     }
   });
 
-  it('leere Zeile → genau ein plain-Token bei 0', () => {
-    for (const lang of ['js', 'python', 'html', 'md', 'unbekannt']) {
+  it('empty line → exactly one plain token at 0', () => {
+    for (const lang of ['js', 'python', 'html', 'md', 'unknown']) {
       const { tokens, endState } = highlightLine(lang, '', 0);
       expect(tokens.length).toBe(1);
       expect(tokens[0] >>> 8).toBe(0);
@@ -94,17 +94,17 @@ describe('Token-Format', () => {
     }
   });
 
-  it('unbekannte Sprache → ein plain-Token', () => {
+  it('unknown language → one plain token', () => {
     expect(show('brainfuck', '++[->+<]')).toBe('"++[->+<]":plain');
     expect(show('', 'x')).toBe('"x":plain');
   });
 
-  it('Sprachnamen sind case-insensitiv', () => {
+  it('language names are case-insensitive', () => {
     expect(show('TS', 'const a: string = "x"')).toBe(show('ts', 'const a: string = "x"'));
     expect(show('Python', 'def f(): pass')).toBe(show('python', 'def f(): pass'));
   });
 
-  it('lange Zeile mit sehr vielen Tokens (Puffer wächst)', () => {
+  it('long line with very many tokens (buffer grows)', () => {
     const line = Array.from({ length: 2000 }, (_, i) => `a${i};`).join('');
     const { tokens } = highlightLine('js', line, 0);
     expect(tokens.length).toBeGreaterThan(1000);
@@ -113,7 +113,7 @@ describe('Token-Format', () => {
 });
 
 describe('JavaScript / TypeScript', () => {
-  it('Keywords, Strings, Zahlen, Funktionsaufrufe', () => {
+  it('Keywords, strings, numbers, function calls', () => {
     const line = 'const total = sum(1, 0x1f, 2.5e3, "a\\"b");';
     expect(kindAt('js', line, 'const')).toBe('keyword');
     expect(kindAt('js', line, 'sum')).toBe('func');
@@ -123,25 +123,25 @@ describe('JavaScript / TypeScript', () => {
     expect(kindAt('js', line, '(')).toBe('punct');
   });
 
-  it('Regex wird nur an Ausdrucksanfang als String erkannt', () => {
+  it('regex is only recognized as a string at the start of an expression', () => {
     expect(kindAt('js', 'const re = /ab+c/gi;', '/ab+c/gi')).toBe('string');
     expect(kindAt('js', 'const x = a / b / c;', '/ b /')).not.toBe('string');
     expect(kindAt('js', 'return /x/.test(s);', '/x/')).toBe('string');
   });
 
-  it('Template-Strings laufen über Zeilen, ${…} wird als Code hervorgehoben', () => {
+  it('template strings span lines, ${…} is highlighted as code', () => {
     const a = highlightLine('js', 'const s = `a ${x + 1} b', 0);
     expect(a.endState).not.toBe(0);
     expect(kindAt('js', 'const s = `a ${x + 1} b', '`a ${')).toBe('string');
     expect(kindAt('js', 'const s = `a ${x + 1} b', 'x + 1')).toBe('plain');
-    const b = highlightLine('js', 'noch ${fn(2)} Ende`;', a.endState);
+    const b = highlightLine('js', 'still ${fn(2)} end`;', a.endState);
     expect(b.endState).toBe(0);
-    expect(kindAt('js', 'noch ${fn(2)} Ende`;', 'fn', a.endState)).toBe('func');
-    expect(kindAt('js', 'noch ${fn(2)} Ende`;', '2', a.endState)).toBe('number');
-    expect(kindAt('js', 'noch ${fn(2)} Ende`;', 'Ende`', a.endState)).toBe('string');
+    expect(kindAt('js', 'still ${fn(2)} end`;', 'fn', a.endState)).toBe('func');
+    expect(kindAt('js', 'still ${fn(2)} end`;', '2', a.endState)).toBe('number');
+    expect(kindAt('js', 'still ${fn(2)} end`;', 'end`', a.endState)).toBe('string');
   });
 
-  it('Template-Ausdruck, der die Zeile nicht schließt', () => {
+  it('template expression that does not close on the line', () => {
     const a = highlightLine('js', 'const s = `a ${ { x: 1,', 0);
     expect(a.endState).not.toBe(0);
     const b = highlightLine('js', 'y: 2 } } c`;', a.endState);
@@ -151,27 +151,27 @@ describe('JavaScript / TypeScript', () => {
     expect(kindAt('js', 'y: 2 } } c`;', 'c`', a.endState)).toBe('string');
   });
 
-  it('mehrzeiliger Blockkommentar', () => {
-    const a = highlightLine('js', 'const a = 1; /* los', 0);
+  it('multi-line block comment', () => {
+    const a = highlightLine('js', 'const a = 1; /* start', 0);
     expect(a.endState).not.toBe(0);
-    const b = highlightLine('js', ' * noch drin', a.endState);
+    const b = highlightLine('js', ' * still inside', a.endState);
     expect(b.endState).toBe(a.endState);
-    expect(show('js', ' * noch drin', a.endState)).toBe('" * noch drin":comment');
-    const c = highlightLine('js', ' Ende */ const b = 2;', b.endState);
+    expect(show('js', ' * still inside', a.endState)).toBe('" * still inside":comment');
+    const c = highlightLine('js', ' end */ const b = 2;', b.endState);
     expect(c.endState).toBe(0);
-    expect(kindAt('js', ' Ende */ const b = 2;', 'const')).toBe('keyword');
+    expect(kindAt('js', ' end */ const b = 2;', 'const')).toBe('keyword');
   });
 
-  it('TS: Großgeschriebene Bezeichner sind Typen, new Foo() ebenfalls', () => {
+  it('TS: capitalized identifiers are types, new Foo() as well', () => {
     expect(kindAt('ts', 'let x: MyType = new Other();', 'MyType')).toBe('type');
     expect(kindAt('ts', 'let x: MyType = new Other();', 'Other')).toBe('type');
     expect(kindAt('ts', 'let x: string = "a";', 'string')).toBe('type');
     expect(kindAt('ts', 'const y = helper(1);', 'helper')).toBe('func');
-    // in JS gibt es keine Typen
+    // JS has no types
     expect(kindAt('js', 'let x = new Other();', 'Other')).toBe('func');
   });
 
-  it('JSX: Tags und Attribute', () => {
+  it('JSX: tags and attributes', () => {
     const line = 'const el = <div className="a" onClick={go}>x</div>;';
     expect(kindAt('jsx', line, 'div')).toBe('tag');
     expect(kindAt('jsx', line, 'className')).toBe('attr');
@@ -179,24 +179,24 @@ describe('JavaScript / TypeScript', () => {
     expect(kindAt('jsx', line, 'go')).toBe('plain');
     expect(kindAt('jsx', line, '</div>')).toBe('punct');
     expect(kindAt('tsx', 'const el = <Foo bar={1} />;', 'Foo')).toBe('tag');
-    // Vergleich ist kein Tag
+    // a comparison is not a tag
     expect(kindAt('jsx', 'if (a < b) {}', '<')).toBe('punct');
   });
 
-  it('JSX: Attributausdrücke und Kindtext sind Code bzw. Text', () => {
+  it('JSX: attribute expressions and child text are code and text', () => {
     const line = 'const el = <div onClick={() => go(1)}>Hi {name}</div>;';
     expect(kindAt('jsx', line, 'go')).toBe('func');
     expect(kindAt('jsx', line, '1')).toBe('number');
     expect(kindAt('jsx', line, 'Hi')).toBe('plain');
     expect(kindAt('jsx', line, 'name')).toBe('plain');
-    // Fragment und Tags mit Punkt
+    // fragment and tags with a dot
     const frag = 'return <><Foo.Bar a={1} {...rest} />text</>;';
     expect(kindAt('jsx', frag, 'Foo.Bar')).toBe('tag');
     expect(kindAt('jsx', frag, 'rest')).toBe('plain');
     expect(kindAt('jsx', frag, 'text')).toBe('plain');
   });
 
-  it('verschachteltes Template in ${…} bleibt im Ausdruck', () => {
+  it('nested template in ${…} stays in the expression', () => {
     const line = 'const t = `a ${b ? `c${d}` : e} f`;';
     const { endState } = highlightLine('js', line, 0);
     expect(endState).toBe(0);
@@ -205,24 +205,24 @@ describe('JavaScript / TypeScript', () => {
     expect(kindAt('js', line, 'f`')).toBe('string');
   });
 
-  it('Aliase liefern dasselbe Ergebnis', () => {
+  it('aliases give the same result', () => {
     const line = 'const a = f(1);';
     for (const lang of ['js', 'javascript', 'mjs']) expect(show(lang, line)).toBe(show('js', line));
     for (const lang of ['ts', 'typescript']) expect(show(lang, line)).toBe(show('ts', line));
   });
 
-  it('TS: Blockkommentar über Zeilen', () => {
-    const a = highlightLine('ts', 'interface A { /* los', 0);
+  it('TS: block comment across lines', () => {
+    const a = highlightLine('ts', 'interface A { /* start', 0);
     expect(a.endState).not.toBe(0);
-    expect(show('typescript', '  noch drin', a.endState)).toBe('"  noch drin":comment');
-    const c = highlightLine('ts', '  Ende */ x: string; }', a.endState);
+    expect(show('typescript', '  still inside', a.endState)).toBe('"  still inside":comment');
+    const c = highlightLine('ts', '  end */ x: string; }', a.endState);
     expect(c.endState).toBe(0);
-    expect(kindAt('ts', '  Ende */ x: string; }', 'string', a.endState)).toBe('type');
+    expect(kindAt('ts', '  end */ x: string; }', 'string', a.endState)).toBe('type');
   });
 });
 
 describe('JSON', () => {
-  it('Schlüssel sind attr, Werte string/number/keyword', () => {
+  it('keys are attr, values string/number/keyword', () => {
     const line = '{"name": "x", "n": -1.5e2, "ok": true, "nil": null}';
     expect(kindAt('json', line, '"name"')).toBe('attr');
     expect(kindAt('json', line, '"x"')).toBe('string');
@@ -232,23 +232,23 @@ describe('JSON', () => {
     expect(kindAt('json', line, '{')).toBe('punct');
   });
 
-  it('Kommentare (JSONC) inkl. mehrzeiligem Block', () => {
-    const a = highlightLine('json', '{ // los', 0);
-    expect(kindAt('json', '{ // los', '// los')).toBe('comment');
+  it('comments (JSONC) incl. multi-line block', () => {
+    const a = highlightLine('json', '{ // start', 0);
+    expect(kindAt('json', '{ // start', '// start')).toBe('comment');
     expect(a.endState).toBe(0);
-    const b = highlightLine('json', '{ /* los', 0);
+    const b = highlightLine('json', '{ /* start', 0);
     expect(b.endState).not.toBe(0);
-    const c = highlightLine('json', '  weiter */ "a": 1 }', b.endState);
+    const c = highlightLine('json', '  more */ "a": 1 }', b.endState);
     expect(c.endState).toBe(0);
-    expect(kindAt('json', '  weiter */ "a": 1 }', '"a"')).toBe('attr');
+    expect(kindAt('json', '  more */ "a": 1 }', '"a"')).toBe('attr');
   });
 });
 
 describe('Rust', () => {
-  it('Keywords, Typen, Lifetimes, Char-Literale', () => {
+  it('Keywords, types, lifetimes, char literals', () => {
     const line = "fn run<'a>(x: &'a str) -> Vec<u8> { let c = 'x'; return vec![]; }";
     expect(kindAt('rust', line, 'fn')).toBe('keyword');
-    // `run<…>` ist kein Aufruf → kein func
+    // `run<…>` is not a call → no func
     expect(kindAt('rust', line, 'run')).toBe('plain');
     expect(kindAt('rust', line, "'a>(x")).toBe('plain');
     expect(kindAt('rust', line, 'str')).toBe('type');
@@ -259,16 +259,16 @@ describe('Rust', () => {
     expect(kindAt('rust', 'fn main() {}', 'main')).toBe('func');
   });
 
-  it('Raw-Strings laufen über Zeilen', () => {
-    const a = highlightLine('rust', 'let s = r#"anfang', 0);
+  it('raw strings span lines', () => {
+    const a = highlightLine('rust', 'let s = r#"start', 0);
     expect(a.endState).not.toBe(0);
-    expect(show('rust', 'mitte " und #', a.endState)).toBe('"mitte \\" und #":string');
-    const c = highlightLine('rust', 'ende"#; let t = 1;', a.endState);
+    expect(show('rust', 'middle " and #', a.endState)).toBe('"middle \\" and #":string');
+    const c = highlightLine('rust', 'end"#; let t = 1;', a.endState);
     expect(c.endState).toBe(0);
-    expect(kindAt('rust', 'ende"#; let t = 1;', 'let', a.endState)).toBe('keyword');
+    expect(kindAt('rust', 'end"#; let t = 1;', 'let', a.endState)).toBe('keyword');
   });
 
-  it('verschachtelte Blockkommentare', () => {
+  it('nested block comments', () => {
     const a = highlightLine('rust', '/* a /* b */ c', 0);
     expect(a.endState).not.toBe(0);
     const b = highlightLine('rust', 'd */ e */ let x = 1;', a.endState);
@@ -276,14 +276,14 @@ describe('Rust', () => {
     expect(kindAt('rust', 'd */ e */ let x = 1;', 'let')).toBe('keyword');
   });
 
-  it('Some(x) ist ein Typ, nicht ein Funktionsaufruf', () => {
+  it('Some(x) is a type, not a function call', () => {
     expect(kindAt('rust', 'let v = Some(1);', 'Some')).toBe('type');
     expect(kindAt('rs', 'let v = make(1);', 'make')).toBe('func');
   });
 });
 
 describe('Python', () => {
-  it('Keywords, def, Zahlen, f-Strings', () => {
+  it('Keywords, def, numbers, f-strings', () => {
     const line = 'def calc(x: int) -> float: return len(f"{x}") + 0x1f + 1_000';
     expect(kindAt('python', line, 'def')).toBe('keyword');
     expect(kindAt('python', line, 'calc')).toBe('func');
@@ -294,13 +294,13 @@ describe('Python', () => {
     expect(kindAt('python', line, '1_000')).toBe('number');
   });
 
-  it('dreifache Anführungszeichen laufen über Zeilen', () => {
-    const a = highlightLine('python', 's = """anfang', 0);
+  it('triple quotes span lines', () => {
+    const a = highlightLine('python', 's = """start', 0);
     expect(a.endState).not.toBe(0);
-    expect(show('python', '  # kein Kommentar', a.endState)).toBe('"  # kein Kommentar":string');
-    const c = highlightLine('python', 'ende""" + 1', a.endState);
+    expect(show('python', '  # not a comment', a.endState)).toBe('"  # not a comment":string');
+    const c = highlightLine('python', 'end""" + 1', a.endState);
     expect(c.endState).toBe(0);
-    expect(kindAt('python', 'ende""" + 1', '1', a.endState)).toBe('number');
+    expect(kindAt('python', 'end""" + 1', '1', a.endState)).toBe('number');
 
     const d = highlightLine('python', "s = '''a", 0);
     expect(d.endState).not.toBe(0);
@@ -308,12 +308,12 @@ describe('Python', () => {
   });
 
   it('Zeilenkommentar', () => {
-    expect(show('py', 'x = 1  # los')).toBe('"x ":plain "=":punct " ":plain "1":number "  ":plain "# los":comment');
+    expect(show('py', 'x = 1  # start')).toBe('"x ":plain "=":punct " ":plain "1":number "  ":plain "# start":comment');
   });
 });
 
 describe('Go', () => {
-  it('Keywords, Typen, Funktionsaufrufe', () => {
+  it('Keywords, types, function calls', () => {
     const line = 'func add(a int, b int) int { return a + b }';
     expect(kindAt('go', line, 'func')).toBe('keyword');
     expect(kindAt('go', line, 'add')).toBe('func');
@@ -321,35 +321,35 @@ describe('Go', () => {
     expect(kindAt('go', line, 'return')).toBe('keyword');
   });
 
-  it('Raw-Strings über Zeilen und Kommentare', () => {
-    const a = highlightLine('go', 's := `anfang', 0);
+  it('raw strings across lines and comments', () => {
+    const a = highlightLine('go', 's := `start', 0);
     expect(a.endState).not.toBe(0);
-    const b = highlightLine('go', 'ende` // danach', a.endState);
+    const b = highlightLine('go', 'end` // after', a.endState);
     expect(b.endState).toBe(0);
-    expect(kindAt('go', 'ende` // danach', '// danach', a.endState)).toBe('comment');
-    const c = highlightLine('go', '/* los', 0);
+    expect(kindAt('go', 'end` // after', '// after', a.endState)).toBe('comment');
+    const c = highlightLine('go', '/* start', 0);
     expect(c.endState).not.toBe(0);
-    expect(highlightLine('go', 'ende */ x := 1', c.endState).endState).toBe(0);
+    expect(highlightLine('go', 'end */ x := 1', c.endState).endState).toBe(0);
   });
 
-  it('großgeschriebene Bezeichner: Aufruf bleibt func', () => {
+  it('capitalized identifiers: a call stays func', () => {
     expect(kindAt('go', 'fmt.Println("x")', 'Println')).toBe('func');
     expect(kindAt('go', 'var v MyType', 'MyType')).toBe('type');
   });
 });
 
 describe('Bash', () => {
-  it('Keywords, Variablen, Strings, Kommentar', () => {
-    const line = 'if [ -n "$HOME" ]; then echo ${PATH} | grep -q x; fi # fertig';
+  it('Keywords, variables, strings, comment', () => {
+    const line = 'if [ -n "$HOME" ]; then echo ${PATH} | grep -q x; fi # done';
     expect(kindAt('bash', line, 'if')).toBe('keyword');
     expect(kindAt('bash', line, 'then')).toBe('keyword');
     expect(kindAt('bash', line, 'fi')).toBe('keyword');
     expect(kindAt('bash', line, '"$HOME"')).toBe('string');
     expect(kindAt('bash', line, '${PATH}')).toBe('attr');
-    expect(kindAt('bash', line, '# fertig')).toBe('comment');
+    expect(kindAt('bash', line, '# done')).toBe('comment');
   });
 
-  it('# mitten im Wort ist kein Kommentar, Funktionen sind func', () => {
+  it('# inside a word is not a comment, functions are func', () => {
     expect(kindAt('sh', 'echo a#b', '#b')).not.toBe('comment');
     expect(kindAt('shell', 'greet() { echo hi; }', 'greet')).toBe('func');
     expect(kindAt('zsh', "x='a b'", "'a b'")).toBe('string');
@@ -357,7 +357,7 @@ describe('Bash', () => {
 });
 
 describe('SQL', () => {
-  it('Keywords case-insensitiv, Typen, Funktionen', () => {
+  it('keywords case-insensitive, types, functions', () => {
     const line = 'SELECT id, COUNT(*) FROM users WHERE name = \'x\';';
     expect(kindAt('sql', line, 'SELECT')).toBe('keyword');
     expect(kindAt('sql', line, 'FROM')).toBe('keyword');
@@ -367,37 +367,37 @@ describe('SQL', () => {
     expect(kindAt('sql', 'select 1', 'select')).toBe('keyword');
   });
 
-  it('Zeilen- und Blockkommentare', () => {
-    expect(show('sql', 'SELECT 1 -- los')).toBe('"SELECT":keyword " ":plain "1":number " ":plain "-- los":comment');
-    const a = highlightLine('sql', '/* los', 0);
+  it('line and block comments', () => {
+    expect(show('sql', 'SELECT 1 -- start')).toBe('"SELECT":keyword " ":plain "1":number " ":plain "-- start":comment');
+    const a = highlightLine('sql', '/* start', 0);
     expect(a.endState).not.toBe(0);
-    const b = highlightLine('sql', 'ende */ SELECT 2', a.endState);
+    const b = highlightLine('sql', 'end */ SELECT 2', a.endState);
     expect(b.endState).toBe(0);
-    expect(kindAt('sql', 'ende */ SELECT 2', 'SELECT')).toBe('keyword');
+    expect(kindAt('sql', 'end */ SELECT 2', 'SELECT')).toBe('keyword');
   });
 });
 
 describe('HTML / XML', () => {
-  it('Tags, Attribute, Werte, Text', () => {
-    const line = '<a href="https://x.y" data-n=1>Klick</a>';
+  it('Tags, attributes, values, text', () => {
+    const line = '<a href="https://x.y" data-n=1>Click</a>';
     expect(kindAt('html', line, 'a href')).toBe('tag');
     expect(kindAt('html', line, 'href')).toBe('attr');
     expect(kindAt('html', line, '"https://x.y"')).toBe('string');
     expect(kindAt('html', line, 'data-n')).toBe('attr');
-    expect(kindAt('html', line, 'Klick')).toBe('plain');
+    expect(kindAt('html', line, 'Click')).toBe('plain');
     expect(kindAt('xml', '<root><x/></root>', 'root')).toBe('tag');
   });
 
-  it('mehrzeiliger Kommentar', () => {
-    const a = highlightLine('html', '<p>a</p><!-- los', 0);
+  it('multi-line comment', () => {
+    const a = highlightLine('html', '<p>a</p><!-- start', 0);
     expect(a.endState).not.toBe(0);
-    expect(show('html', ' noch drin', a.endState)).toBe('" noch drin":comment');
-    const c = highlightLine('html', ' Ende --><p>b</p>', a.endState);
+    expect(show('html', ' still inside', a.endState)).toBe('" still inside":comment');
+    const c = highlightLine('html', ' end --><p>b</p>', a.endState);
     expect(c.endState).toBe(0);
-    expect(kindAt('html', ' Ende --><p>b</p>', 'p')).toBe('tag');
+    expect(kindAt('html', ' end --><p>b</p>', 'p')).toBe('tag');
   });
 
-  it('Tag über mehrere Zeilen', () => {
+  it('tag across several lines', () => {
     const a = highlightLine('html', '<div', 0);
     expect(a.endState).not.toBe(0);
     const b = highlightLine('html', '  class="x" id="y">', a.endState);
@@ -406,7 +406,7 @@ describe('HTML / XML', () => {
     expect(kindAt('html', '  class="x" id="y">', '"y"', a.endState)).toBe('string');
   });
 
-  it('script-Inhalt wird nicht als Tags zerlegt', () => {
+  it('script content is not split into tags', () => {
     const a = highlightLine('html', '<script>if (a < b) { x(); }', 0);
     expect(a.endState).not.toBe(0);
     expect(show('html', 'if (a < b) { x(); }', a.endState)).toBe('"if (a < b) { x(); }":plain');
@@ -417,7 +417,7 @@ describe('HTML / XML', () => {
 });
 
 describe('CSS / SCSS', () => {
-  it('Selektoren, Eigenschaften, Werte', () => {
+  it('Selectors, properties, values', () => {
     const line = 'a:hover { color: #fff; width: calc(100% - 2px); }';
     expect(kindAt('css', line, 'a:hover')).toBe('tag');
     expect(kindAt('css', line, 'hover')).toBe('attr');
@@ -427,20 +427,20 @@ describe('CSS / SCSS', () => {
     expect(kindAt('css', line, '2px')).toBe('number');
   });
 
-  it('Zustand über Zeilen: Block und Blockkommentar', () => {
+  it('state across lines: block and block comment', () => {
     const a = highlightLine('css', '.a {', 0);
     expect(a.endState).not.toBe(0);
-    const b = highlightLine('css', '  color: red; /* los', a.endState);
+    const b = highlightLine('css', '  color: red; /* start', a.endState);
     expect(b.endState).not.toBe(0);
-    expect(kindAt('css', '  color: red; /* los', 'color', a.endState)).toBe('attr');
-    expect(show('css', '  noch drin */', b.endState)).toBe('"  noch drin */":comment');
-    const c = highlightLine('css', '  noch drin */', b.endState);
-    expect(c.endState).not.toBe(0); // immer noch im Block
+    expect(kindAt('css', '  color: red; /* start', 'color', a.endState)).toBe('attr');
+    expect(show('css', '  still inside */', b.endState)).toBe('"  still inside */":comment');
+    const c = highlightLine('css', '  still inside */', b.endState);
+    expect(c.endState).not.toBe(0); // still inside the block
     const d = highlightLine('css', '}', c.endState);
     expect(d.endState).toBe(0);
   });
 
-  it('verschachtelte Selektoren in @media bleiben Selektoren', () => {
+  it('nested selectors in @media stay selectors', () => {
     const line = '@media (min-width: 768px) { .a > .b:hover { color: var(--x); } }';
     expect(kindAt('css', line, 'min-width')).toBe('attr');
     expect(kindAt('css', line, '.a >')).toBe('punct');
@@ -453,23 +453,23 @@ describe('CSS / SCSS', () => {
     expect(kindAt('css', 'a[href^="http"] { color: red }', 'href')).toBe('attr');
   });
 
-  it('SCSS: //-Kommentar, $var, @mixin', () => {
-    expect(kindAt('scss', '$c: red; // los', '$c')).toBe('attr');
-    expect(kindAt('scss', '$c: red; // los', '// los')).toBe('comment');
+  it('SCSS: // comment, $var, @mixin', () => {
+    expect(kindAt('scss', '$c: red; // start', '$c')).toBe('attr');
+    expect(kindAt('scss', '$c: red; // start', '// start')).toBe('comment');
     expect(kindAt('scss', '@mixin m { }', 'mixin')).toBe('keyword');
     expect(kindAt('css', 'a { b: c; } // x', '// x')).not.toBe('comment');
   });
 });
 
 describe('YAML', () => {
-  it('Schlüssel, Werte, Kommentar', () => {
-    const line = 'name: "knowdock"  # Titel';
+  it('keys, values, comment', () => {
+    const line = 'name: "knowdock"  # Title';
     expect(kindAt('yaml', line, 'name')).toBe('attr');
     expect(kindAt('yaml', line, '"knowdock"')).toBe('string');
-    expect(kindAt('yaml', line, '# Titel')).toBe('comment');
+    expect(kindAt('yaml', line, '# Title')).toBe('comment');
   });
 
-  it('Skalare, Anker, Listen', () => {
+  it('Scalars, anchors, lists', () => {
     const line = '- enabled: true';
     expect(kindAt('yaml', line, '-')).toBe('punct');
     expect(kindAt('yaml', line, 'enabled')).toBe('attr');
@@ -479,17 +479,17 @@ describe('YAML', () => {
     expect(kindAt('yaml', 'use: *b', '*b')).toBe('type');
   });
 
-  it('# mitten im Wort ist kein Kommentar', () => {
+  it('# inside a word is not a comment', () => {
     expect(kindAt('yaml', 'url: http://x#y', '#y')).not.toBe('comment');
   });
 
-  it('Block-Skalar: tiefer eingerückte Zeilen sind reiner Text', () => {
+  it('block scalar: more deeply indented lines are plain text', () => {
     const a = highlightLine('yaml', 'script: |', 0);
     expect(a.endState).not.toBe(0);
     expect(show('yaml', '  #!/bin/sh', a.endState)).toBe('"  #!/bin/sh":plain');
     const c = highlightLine('yaml', '  echo "hi" | grep x', a.endState);
     expect(c.endState).toBe(a.endState);
-    // Leerzeilen gehören zum Block
+    // empty lines belong to the block
     expect(highlightLine('yaml', '', a.endState).endState).toBe(a.endState);
     const d = highlightLine('yaml', 'after: 1', a.endState);
     expect(d.endState).toBe(0);
@@ -498,7 +498,7 @@ describe('YAML', () => {
 });
 
 describe('TOML', () => {
-  it('Tabellen, Schlüssel, Werte', () => {
+  it('tables, keys, values', () => {
     const line = 'name = "knowdock"';
     expect(kindAt('toml', line, 'name')).toBe('attr');
     expect(kindAt('toml', line, '"knowdock"')).toBe('string');
@@ -508,10 +508,10 @@ describe('TOML', () => {
     expect(kindAt('toml', 'debug = false', 'false')).toBe('keyword');
   });
 
-  it('mehrzeilige Strings', () => {
-    const a = highlightLine('toml', 'text = """anfang', 0);
+  it('multi-line strings', () => {
+    const a = highlightLine('toml', 'text = """start', 0);
     expect(a.endState).not.toBe(0);
-    const b = highlightLine('toml', 'ende"""', a.endState);
+    const b = highlightLine('toml', 'end"""', a.endState);
     expect(b.endState).toBe(0);
     const c = highlightLine('toml', "text = '''a", 0);
     expect(c.endState).not.toBe(0);
@@ -520,16 +520,16 @@ describe('TOML', () => {
 });
 
 describe('Markdown', () => {
-  it('Überschrift, Inline-Code, Link', () => {
-    expect(show('md', '# Titel')).toBe('"#":punct " Titel":keyword');
-    expect(kindAt('md', 'Text mit `code` drin', '`code`')).toBe('string');
-    const line = 'siehe [Doku](https://x.y) und [[Seite]]';
-    expect(kindAt('md', line, 'Doku')).toBe('type');
+  it('heading, inline code, link', () => {
+    expect(show('md', '# Title')).toBe('"#":punct " Title":keyword');
+    expect(kindAt('md', 'Text with `code` inside', '`code`')).toBe('string');
+    const line = 'see [Docs](https://x.y) and [[Page]]';
+    expect(kindAt('md', line, 'Docs')).toBe('type');
     expect(kindAt('md', line, 'https://x.y')).toBe('string');
-    expect(kindAt('md', line, 'Seite')).toBe('type');
+    expect(kindAt('md', line, 'Page')).toBe('type');
   });
 
-  it('Codeblock über Zeilen', () => {
+  it('code block across lines', () => {
     const a = highlightLine('md', '```ts', 0);
     expect(a.endState).not.toBe(0);
     expect(show('md', 'const a = 1;', a.endState)).toBe('"const a = 1;":plain');
@@ -539,7 +539,7 @@ describe('Markdown', () => {
 });
 
 describe('C / C++ / Java', () => {
-  it('C: Präprozessor, Typen, Keywords', () => {
+  it('C: preprocessor, types, keywords', () => {
     const line = '#include <stdio.h>';
     expect(kindAt('c', line, '#')).toBe('punct');
     expect(kindAt('c', line, 'include')).toBe('keyword');
@@ -551,15 +551,15 @@ describe('C / C++ / Java', () => {
     expect(kindAt('c', code, 'sizeof')).toBe('keyword');
   });
 
-  it('C: Blockkommentar über Zeilen', () => {
-    const a = highlightLine('c', '/* los', 0);
+  it('C: block comment across lines', () => {
+    const a = highlightLine('c', '/* start', 0);
     expect(a.endState).not.toBe(0);
-    const b = highlightLine('h', 'ende */ int x;', a.endState);
+    const b = highlightLine('h', 'end */ int x;', a.endState);
     expect(b.endState).toBe(0);
-    expect(kindAt('h', 'ende */ int x;', 'int')).toBe('type');
+    expect(kindAt('h', 'end */ int x;', 'int')).toBe('type');
   });
 
-  it('C++: Klassen, new, Templates', () => {
+  it('C++: classes, new, templates', () => {
     const line = 'std::vector<int> v;';
     expect(kindAt('cpp', line, 'vector')).toBe('type');
     expect(kindAt('cpp', line, 'int')).toBe('type');
@@ -568,20 +568,20 @@ describe('C / C++ / Java', () => {
     expect(kindAt('cpp', cls, 'Widget :')).toBe('type');
     expect(kindAt('cpp', cls, 'Base')).toBe('type');
     expect(kindAt('cpp', cls, 'new')).toBe('keyword');
-    // nach `new` ist auch ein Bezeichner vor `(` ein Typ
+    // after `new`, an identifier before `(` is a type too
     expect(kindAt('cpp', cls, 'Item(1)')).toBe('type');
     expect(kindAt('c++', cls, 'new')).toBe('keyword');
   });
 
-  it('C++: Blockkommentar über Zeilen', () => {
-    const a = highlightLine('cpp', '/* los', 0);
+  it('C++: block comment across lines', () => {
+    const a = highlightLine('cpp', '/* start', 0);
     expect(a.endState).not.toBe(0);
-    const b = highlightLine('hpp', 'ende */ int x;', a.endState);
+    const b = highlightLine('hpp', 'end */ int x;', a.endState);
     expect(b.endState).toBe(0);
-    expect(kindAt('hpp', 'ende */ int x;', 'int', a.endState)).toBe('type');
+    expect(kindAt('hpp', 'end */ int x;', 'int', a.endState)).toBe('type');
   });
 
-  it('Java: Keywords, Typen, new', () => {
+  it('Java: keywords, types, new', () => {
     const line = 'public class App { private int n = new Counter(1); }';
     expect(kindAt('java', line, 'public')).toBe('keyword');
     expect(kindAt('java', line, 'class')).toBe('keyword');
@@ -590,8 +590,8 @@ describe('C / C++ / Java', () => {
     expect(kindAt('java', line, 'Counter')).toBe('type');
   });
 
-  it('Java: Blockkommentar über Zeilen', () => {
-    const a = highlightLine('java', '/** los', 0);
+  it('Java: block comment across lines', () => {
+    const a = highlightLine('java', '/** start', 0);
     expect(a.endState).not.toBe(0);
     expect(show('java', ' * @param x', a.endState)).toBe('" * @param x":comment');
     const c = highlightLine('java', ' */ public void f() {}', a.endState);
@@ -601,7 +601,7 @@ describe('C / C++ / Java', () => {
 });
 
 describe('tokColors', () => {
-  it('Kommentare = textFaint, Keywords = Akzent, plain = text', () => {
+  it('Comments = textFaint, keywords = accent, plain = text', () => {
     for (const theme of [dark, light]) {
       const c = tokColors(theme);
       expect(c.comment).toBe(theme.textFaint);
@@ -611,15 +611,15 @@ describe('tokColors', () => {
     }
   });
 
-  it('alle Arten vorhanden, deckend und je Theme verschieden', () => {
+  it('all kinds present, opaque and different per theme', () => {
     for (const theme of [dark, light]) {
       const c = tokColors(theme);
       for (const k of TOK_KINDS) {
         expect(typeof c[k]).toBe('number');
-        expect(c[k]).toBeGreaterThanOrEqual(0); // vorzeichenlos wie in theme.ts
+        expect(c[k]).toBeGreaterThanOrEqual(0); // unsigned as in theme.ts
         expect(c[k] & 0xff).toBe(0xff);
       }
-      // Akzent sparsam: nur Keywords
+      // accent used sparingly: keywords only
       const accent = theme.accent >>> 8;
       const withAccent = TOK_KINDS.filter((k) => c[k] >>> 8 === accent);
       expect(withAccent).toEqual(['keyword']);
@@ -629,17 +629,17 @@ describe('tokColors', () => {
     for (const k of TOK_KINDS) expect(d[k]).not.toBe(l[k]);
   });
 
-  it('Ergebnis wird pro Theme zwischengespeichert', () => {
+  it('result is cached per theme', () => {
     expect(tokColors(dark)).toBe(tokColors(dark));
     expect(tokColors(light)).toBe(tokColors(light));
   });
 
-  it('alle Arten außer Kommentar sind auf codeBg gut lesbar (≥ 4,5:1)', () => {
+  it('all kinds except comment are clearly readable on codeBg (≥ 4.5:1)', () => {
     const lin = (c: number) => {
       c /= 255;
       return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
     };
-    // Farben sind 0xRRGGBBAA
+    // colours are 0xRRGGBBAA
     const lum = (hex: number) =>
       0.2126 * lin((hex >>> 24) & 255) + 0.7152 * lin((hex >>> 16) & 255) + 0.0722 * lin((hex >>> 8) & 255);
     const ratio = (a: number, b: number) => {
@@ -650,7 +650,7 @@ describe('tokColors', () => {
     for (const theme of [dark, light]) {
       const c = tokColors(theme);
       for (const k of TOK_KINDS) {
-        if (k === 'comment') continue; // bewusst gedämpft (textFaint)
+        if (k === 'comment') continue; // deliberately muted (textFaint)
         expect(ratio(c[k], theme.codeBg), `${theme.name}/${k}`).toBeGreaterThanOrEqual(4.5);
       }
     }

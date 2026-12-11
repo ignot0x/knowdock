@@ -4,31 +4,31 @@ import { parseInline, BOLD, ITALIC, CODE, LINK, WIKI, MARK, STRIKE, stripInline 
 
 const types = (bs: Block[]) => bs.map((b) => b.type);
 
-describe('Block-Parser', () => {
-  it('erkennt alle Blocktypen', () => {
+describe('block parser', () => {
+  it('recognizes all block types', () => {
     const src = [
-      '# Titel',
+      '# Title',
       '#### H4',
-      'Absatz mit **fett**',
+      'Paragraph with **bold**',
       '',
-      '- eins',
-      '  - zwei',
-      '    1. drei',
-      '- [ ] offen',
-      '- [x] fertig',
-      '> Zitat',
-      '> weiter',
-      '> [!note] Hinweis',
+      '- one',
+      '  - two',
+      '    1. three',
+      '- [ ] open',
+      '- [x] done',
+      '> Quote',
+      '> more',
+      '> [!note] Note',
       '> Text',
       '```ts',
       'const a = 1;',
       '```',
       '---',
-      '![Bild](/api/assets/1)',
+      '![Image](/api/assets/1)',
       '| a | b |',
       '| --- | :-: |',
       '| 1 | 2 |',
-      'Ende',
+      'End',
     ];
     const bs = parseBlocks(src);
     expect(types(bs)).toEqual([
@@ -53,21 +53,21 @@ describe('Block-Parser', () => {
     expect(bs[14].count).toBe(3);
   });
 
-  it('Trennlinie vs. Liste, Hashtag ohne Leerzeichen ist Absatz', () => {
-    expect(types(parseBlocks(['- - -', '***', '#tag', '**fett**']))).toEqual(['hr', 'hr', 'para', 'para']);
+  it('divider vs. list, hashtag without space is a paragraph', () => {
+    expect(types(parseBlocks(['- - -', '***', '#tag', '**bold**']))).toEqual(['hr', 'hr', 'para', 'para']);
   });
 
-  it('ungeschlossener Codeblock läuft bis zum Ende', () => {
+  it('unclosed code block runs to the end', () => {
     const bs = parseBlocks(['```', 'a', '# b']);
     expect(bs.length).toBe(1);
     expect(bs[0].closed).toBe(false);
   });
 
-  it('inkrementelles Reparsen entspricht vollem Parsen', () => {
+  it('incremental reparse equals full parse', () => {
     const lines = ['# A', 'text', '- a', '  - b', 'x', '```', 'code', '```', 'end', '| a | b |', '|---|---|', '| 1 | 2 |'];
     const edits: [number, number, string[]][] = [
-      [1, 1, ['text', '```']], // öffnet Code
-      [5, 5, []], // entfernt Fence
+      [1, 1, ['text', '```']], // opens code
+      [5, 5, []], // removes fence
       [3, 3, ['- c', '- d']],
       [0, 0, ['## B']],
       [11, 11, ['| 3 | 4 |', '| 5 | 6 |']],
@@ -87,7 +87,7 @@ describe('Block-Parser', () => {
     }
   });
 
-  it('erhält unveränderte Block-Objekte', () => {
+  it('keeps unchanged block objects', () => {
     const lines = ['a', 'b', 'c', 'd', 'e'];
     const bs = parseBlocks(lines);
     const first = bs[0];
@@ -99,13 +99,13 @@ describe('Block-Parser', () => {
   });
 });
 
-describe('Inline-Parser', () => {
+describe('inline parser', () => {
   const flagsOf = (s: string, text: string) => {
     const sp = parseInline(s);
     const i = s.indexOf(text);
     return sp.find((x) => x.start <= i && x.end > i)!.flags;
   };
-  it('fett, kursiv, durchgestrichen, code', () => {
+  it('bold, italic, strikethrough, code', () => {
     expect(flagsOf('a **b** c', 'b')).toBe(BOLD);
     expect(flagsOf('a *b* c', 'b')).toBe(ITALIC);
     expect(flagsOf('a _b_ c', 'b')).toBe(ITALIC);
@@ -114,23 +114,23 @@ describe('Inline-Parser', () => {
     expect(flagsOf('***x***', 'x')).toBe(BOLD | ITALIC);
     expect(flagsOf('a **b** c', '**') & MARK).toBe(MARK);
   });
-  it('keine Hervorhebung bei snake_case oder einzelnen Sternen', () => {
+  it('no emphasis for snake_case or single asterisks', () => {
     expect(flagsOf('foo_bar_baz', 'bar')).toBe(0);
     expect(flagsOf('2 * 3 * 4', '3')).toBe(0);
   });
-  it('Links und Wikilinks', () => {
-    const s = 'siehe [Doku](https://x.y) und [[Seite|Alias]] oder https://a.b/c.';
+  it('links and wikilinks', () => {
+    const s = 'see [docs](https://x.y) and [[Page|Alias]] or https://a.b/c.';
     const sp = parseInline(s);
     const link = sp.find((x) => x.flags === LINK)!;
-    expect(s.slice(link.start, link.end)).toBe('Doku');
+    expect(s.slice(link.start, link.end)).toBe('docs');
     expect(link.href).toBe('https://x.y');
     const wiki = sp.find((x) => x.flags === WIKI)!;
     expect(s.slice(wiki.start, wiki.end)).toBe('Alias');
-    expect(wiki.href).toBe('Seite');
+    expect(wiki.href).toBe('Page');
     const bare = sp.filter((x) => x.flags === LINK)[1];
     expect(bare.href).toBe('https://a.b/c');
   });
-  it('Spans decken lückenlos ab', () => {
+  it('spans cover without gaps', () => {
     const s = 'x **a _b_ `c`** [l](u) [[w]] \\* y';
     const sp = parseInline(s);
     let p = 0;
@@ -143,7 +143,7 @@ describe('Inline-Parser', () => {
 });
 
 describe('Reparse-Fuzz', () => {
-  it('zufällige Edits wie im Editor', async () => {
+  it('random edits like in the editor', async () => {
     const { Doc } = await import('../editor/doc');
     const frags = ['- a', '\t- b', '1. x', '- [ ] t', '```', '~~~', '# h', '> q', '> [!tip] c', '| a | b |', '|---|---|', '---', '', 'text', '![i](u)', '  ', '\n', '\n\n', '|', 'x'];
     let seed = 42;

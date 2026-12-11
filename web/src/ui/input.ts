@@ -1,7 +1,7 @@
 /**
- * Versteckte <textarea> für Tastatur, IME, Clipboard und Mobile-Tastatur.
- * Ein Sentinel-Zeichen sorgt dafür, dass Rückschritt auf Android auch bei „leerem“ Feld ankommt.
- * Bei Selektion wird der markierte Text gespiegelt, damit copy/cut-Events zuverlässig feuern.
+ * Hidden <textarea> for keyboard, IME, clipboard and mobile keyboard.
+ * A sentinel character makes sure Backspace arrives on Android even when the field is “empty”.
+ * With a selection, the selected text is mirrored so that copy/cut events fire reliably.
  */
 import { invalidate } from '../core/scheduler';
 
@@ -9,7 +9,7 @@ export interface Key {
   key: string;
   code: string;
   shift: boolean;
-  /** Strg oder Cmd */
+  /** Ctrl or Cmd */
   mod: boolean;
   alt: boolean;
   repeat: boolean;
@@ -18,19 +18,19 @@ export interface Key {
 export interface TextTarget {
   onText(text: string): void;
   onKey(k: Key): boolean;
-  /** markierter Text als Markdown (null = keine Auswahl) */
+  /** selected text as Markdown (null = no selection) */
   copyText(): string | null;
-  /** markierter Text als einfacher Text (optional, sonst copyText) */
+  /** selected text as plain text (optional, otherwise copyText) */
   copyPlain?(): string | null;
-  /** markierter Text als einfaches gerendertes HTML (optional, für text/html) */
+  /** selected text as simple rendered HTML (optional, for text/html) */
   copyHtml?(): string | null;
   cut(): void;
   paste(dt: DataTransfer): void;
-  /** Laufende IME-Komposition (null = beendet) */
+  /** Running IME composition (null = finished) */
   composition?(text: string | null): void;
-  /** Caret-Rechteck in CSS-px (für IME-Fenster / Mobile-Scroll) */
+  /** Caret rectangle in CSS px (for IME window / mobile scroll) */
   caretRect(): { x: number; y: number; h: number } | null;
-  /** ändert sich, wenn sich die Selektion ändert (für das Spiegeln) */
+  /** changes when the selection changes (for mirroring) */
   selectionKey(): number;
   blur?(): void;
 }
@@ -41,7 +41,7 @@ export class Input {
   readonly ta: HTMLTextAreaElement;
   target: TextTarget | null = null;
   composing = false;
-  /** globale Tasten (vor dem Ziel), true = verarbeitet */
+  /** global keys (before the target), true = handled */
   onGlobalKey: ((k: Key) => boolean) | null = null;
   private mirrorKey = -1;
   private mirrored = '';
@@ -54,7 +54,7 @@ export class Input {
     ta.setAttribute('autocorrect', 'off');
     ta.setAttribute('autocapitalize', 'off');
     ta.setAttribute('spellcheck', 'false');
-    ta.setAttribute('aria-label', 'Editor-Eingabe');
+    ta.setAttribute('aria-label', 'Editor input');
     ta.setAttribute('tabindex', '0');
     Object.assign(ta.style, {
       position: 'fixed', left: '0px', top: '0px', width: '2px', height: '20px', opacity: '0', padding: '0',
@@ -87,7 +87,7 @@ export class Input {
       invalidate();
     });
     ta.addEventListener('blur', () => {
-      // Fokus verloren (z.B. Fensterwechsel): Ziel behalten, aber neu zeichnen
+      // focus lost (e.g. window switch): keep the target, but redraw
       invalidate();
     });
   }
@@ -117,7 +117,7 @@ export class Input {
     invalidate();
   }
 
-  /** Touch-Gerät? (Tastatur nur bei expliziter Interaktion öffnen) */
+  /** Touch device? (open the keyboard only on explicit interaction) */
   get coarse(): boolean {
     return matchMedia('(pointer: coarse)').matches;
   }
@@ -127,7 +127,7 @@ export class Input {
     this.ta.setSelectionRange(SENT.length, this.ta.value.length);
   }
 
-  /** Nach jedem Frame: Selektion spiegeln + Textarea an den Caret setzen */
+  /** After every frame: mirror the selection + move the textarea to the caret */
   sync(): void {
     const t = this.target;
     if (!t || this.composing) return;
@@ -169,7 +169,7 @@ export class Input {
     if (tgt && tgt !== this.ta && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA')) return;
     if (e.isComposing || e.keyCode === 229) return;
     const k = this.fillKey(e);
-    // Copy/Cut/Paste der Browser-Logik überlassen (Events auf der Textarea)
+    // leave copy/cut/paste to the browser (events on the textarea)
     if (k.mod && !k.shift && !k.alt && (k.key === 'c' || k.key === 'x' || k.key === 'v' || k.key === 'C' || k.key === 'X' || k.key === 'V')) {
       if (this.target && !this.focused) this.ta.focus({ preventScroll: true });
       return;
@@ -181,7 +181,7 @@ export class Input {
       e.stopPropagation();
       invalidate();
     } else if (k.key === 'Tab') {
-      e.preventDefault(); // Fokus nie aus dem Canvas verlieren
+      e.preventDefault(); // never lose focus from the canvas
     }
   };
 
@@ -212,7 +212,7 @@ export class Input {
     let v = this.ta.value;
     if (v.startsWith(SENT)) v = v.slice(SENT.length);
     else v = v.replace(SENT, '');
-    if (v === this.mirrored) return; // nichts Neues
+    if (v === this.mirrored) return; // nothing new
     if (v) this.target.onText(v.replace(/\r\n?/g, '\n'));
     this.reset();
     invalidate();

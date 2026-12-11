@@ -1,6 +1,6 @@
 /**
- * Link-Popover: erscheint beim Hover über einem Link, zeigt die URL und bietet „Bearbeiten“
- * (URL ändern oder Link entfernen). Klick auf die URL öffnet sie.
+ * Link popover: appears when hovering a link, shows the URL and offers "Edit"
+ * (change the URL or remove the link). Clicking the URL opens it.
  */
 import type { Renderer } from '../../contracts';
 import { invalidate } from '../../core/scheduler';
@@ -11,13 +11,13 @@ import { fonts, type Theme } from '../theme';
 import type { Handler, UI, UIEvent } from '../ui';
 
 export interface LinkInfo {
-  /** absolute Zeile */
+  /** absolute line */
   line: number;
-  /** Quelltext-Spalte innerhalb des Links */
+  /** source column inside the link */
   col: number;
   href: string;
   wiki: boolean;
-  /** Bildschirm-Rechteck des sichtbaren Linktexts */
+  /** screen rectangle of the visible link text */
   x: number;
   y: number;
   w: number;
@@ -26,9 +26,9 @@ export interface LinkInfo {
 
 export interface LinkHost {
   open(info: LinkInfo): void;
-  /** URL setzen (leer = Link entfernen) */
+  /** set the URL (empty = remove link) */
   setUrl(info: LinkInfo, url: string): void;
-  /** Fokus zurück in den Editor */
+  /** focus back into the editor */
   focusEditor(): void;
 }
 
@@ -72,12 +72,12 @@ export class LinkPopover implements Handler {
     }
   }
 
-  /** Pointer liegt über dem Popover? (damit es beim Wechsel vom Link nicht verschwindet) */
+  /** Is the pointer over the popover? (so it does not vanish when moving over from the link) */
   pointerOver(ui: UI): boolean {
     return this.info !== null && ui.pointerInside && ui.px >= this.x && ui.py >= this.y && ui.px < this.x + this.w && ui.py < this.y + this.h;
   }
 
-  /** Bearbeiten-Modus starten (auch für „Strg+K“ mit Auswahl) */
+  /** Start edit mode (also for "Ctrl+K" with a selection) */
   edit(info: LinkInfo): void {
     this.info = info;
     this.editing = true;
@@ -107,7 +107,7 @@ export class LinkPopover implements Handler {
     const info = this.info;
     if (!info) return;
     const r = this.r;
-    const url = info.href || (info.wiki ? 'Seite' : '—');
+    const url = info.href || (info.wiki ? 'Page' : '—');
     const btnW = canEdit ? 96 : 0;
     const urlW = Math.min(MAXW - btnW - 24, Math.max(120, Math.ceil(r.measure(url, fonts.ui))));
     this.w = urlW + btnW + 24;
@@ -130,13 +130,13 @@ export class LinkPopover implements Handler {
       const bh = ui.isHover(this, 'edit');
       if (bh) r.fillRect(bx, y + 4, btnW - 8, H - 8, th.bgHover);
       r.strokeRect(bx, y + 4, btnW - 8, H - 8, bh ? th.textFaint : th.lineStrong, 1);
-      r.text('Bearbeiten', bx + 10, baseline(r, fonts.ui, y, H), fonts.ui, th.text);
+      r.text('Edit', bx + 10, baseline(r, fonts.ui, y, H), fonts.ui, th.text);
       ui.hit(bx, y + 4, btnW - 8, H - 8, this, 'edit', 'pointer');
     }
   }
 
   ev(e: UIEvent, arg: unknown): boolean {
-    if (e.type === 'wheel') return false; // Scrollen nicht schlucken
+    if (e.type === 'wheel') return false; // do not swallow scrolling
     if (e.type !== 'click') return true;
     const info = this.info;
     if (!info) return true;

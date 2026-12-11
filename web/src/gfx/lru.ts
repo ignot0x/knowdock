@@ -6,9 +6,9 @@ interface Node<K, V> {
 }
 
 /**
- * LRU-Cache: Map key → Knoten + doppelt verkettete Liste (head = ältester, tail = neuester).
- * Treffer verschieben nur Zeiger – keine Allokation und kein Map-Umbau im Hot Path
- * (Map delete+set würde Tombstones erzeugen und periodisch rehashen).
+ * LRU cache: map key → node + doubly linked list (head = oldest, tail = newest).
+ * Hits only move pointers – no allocation and no map rebuild in the hot path
+ * (map delete+set would create tombstones and rehash periodically).
  */
 export class LRU<K, V> {
   private map = new Map<K, Node<K, V>>();
@@ -31,7 +31,7 @@ export class LRU<K, V> {
     return n.value;
   }
 
-  /** Lesen ohne die Reihenfolge zu ändern. */
+  /** Read without changing the order. */
   peek(key: K): V | undefined {
     return this.map.get(key)?.value;
   }

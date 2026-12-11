@@ -1,4 +1,4 @@
-// Vorkomprimiert dist/ (brotli + gzip) für die Auslieferung durch den Rust-Server.
+// Pre-compresses dist/ (brotli + gzip) for delivery by the Rust server.
 import { readdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { brotliCompressSync, gzipSync, constants } from 'node:zlib';
@@ -21,4 +21,4 @@ async function walk(dir) {
   }
 }
 await walk(root);
-console.log(`compress: ${(saved / 1024).toFixed(1)} KiB gespart (brotli)`);
+console.log(`compress: ${(saved / 1024).toFixed(1)} KiB saved (brotli)`);

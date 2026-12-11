@@ -1,4 +1,4 @@
-/** Zwischenablage & Download (die einzigen DOM-Helfer der Canvas-UI neben der Textarea). */
+/** Clipboard & download (the only DOM helpers of the canvas UI besides the textarea). */
 
 export async function copyText(s: string): Promise<boolean> {
   try {

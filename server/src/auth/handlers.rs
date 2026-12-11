@@ -1,4 +1,4 @@
-//! Endpunkte: Ersteinrichtung, Registrierung, Login (inkl. 2FA), Konto, Passwort, TOTP, Reset.
+//! Endpoints: initial setup, registration, login (incl. 2FA), account, password, TOTP, reset.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -20,10 +20,10 @@ use crate::error::{ApiError, ApiJson, ApiResult};
 use crate::seed;
 
 fn invalid_code() -> ApiError {
-    ApiError::new(StatusCode::UNAUTHORIZED, "invalid_code", "Code ist falsch")
+    ApiError::new(StatusCode::UNAUTHORIZED, "invalid_code", "Code is incorrect")
 }
 
-/// Prüft TOTP-Code oder Backup-Code und verbraucht ihn (kein Wiederverwenden desselben Codes).
+/// Checks a TOTP code or backup code and consumes it (no reuse of the same code).
 pub fn consume_second_factor(c: &Connection, key: &[u8; 32], user: &UserRow, code: &str) -> ApiResult<bool> {
     let code = code.trim();
     let looks_like_totp = code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit());
@@ -47,7 +47,7 @@ pub fn consume_second_factor(c: &Connection, key: &[u8; 32], user: &UserRow, cod
 }
 
 // ---------------------------------------------------------------------------
-// Ersteinrichtung & Registrierung
+// Initial setup & registration
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
@@ -69,7 +69,7 @@ pub async fn setup(
         return Err(ApiError::too_many_requests());
     }
     if !valid_email(&email) {
-        return Err(ApiError::bad_request("invalid_email", "Ungültige E-Mail-Adresse"));
+        return Err(ApiError::bad_request("invalid_email", "Invalid email address"));
     }
     let name = clean_name(&req.name)?;
     password::check_policy(&req.password)?;
@@ -82,7 +82,7 @@ pub async fn setup(
                 return Err(ApiError::new(
                     StatusCode::CONFLICT,
                     "setup_done",
-                    "Die Einrichtung wurde bereits durchgeführt",
+                    "Setup has already been completed",
                 ));
             }
             let id = uuid::Uuid::now_v7().to_string();
@@ -109,7 +109,7 @@ pub struct RegisterReq {
 }
 
 fn invalid_invite() -> ApiError {
-    ApiError::new(StatusCode::NOT_FOUND, "invalid_invite", "Einladung ist ungültig oder wurde bereits eingelöst")
+    ApiError::new(StatusCode::NOT_FOUND, "invalid_invite", "Invite is invalid or has already been redeemed")
 }
 
 pub async fn register(
@@ -124,7 +124,7 @@ pub async fn register(
         return Err(ApiError::too_many_requests());
     }
     if !valid_email(&email) {
-        return Err(ApiError::bad_request("invalid_email", "Ungültige E-Mail-Adresse"));
+        return Err(ApiError::bad_request("invalid_email", "Invalid email address"));
     }
     let name = clean_name(&req.name)?;
     password::check_policy(&req.password)?;
@@ -148,14 +148,14 @@ pub async fn register(
             {
                 return Err(ApiError::bad_request(
                     "email_mismatch",
-                    "Diese Einladung gilt für eine andere E-Mail-Adresse",
+                    "This invite is for a different email address",
                 ));
             }
             if load_user_by_email(c, &email)?.is_some() {
                 return Err(ApiError::new(
                     StatusCode::CONFLICT,
                     "email_taken",
-                    "Diese E-Mail-Adresse ist bereits vergeben",
+                    "This email address is already in use",
                 ));
             }
             let id = uuid::Uuid::now_v7().to_string();
@@ -209,7 +209,7 @@ pub async fn login(
     if !st.limiter.check_ip(ip) || !st.limiter.check_key(&email) {
         return Err(ApiError::too_many_requests());
     }
-    // Überlange Eingaben gar nicht erst verarbeiten (Antwort wie bei falschem Passwort).
+    // Do not process overlong input at all (same response as for a wrong password).
     if email.len() > super::MAX_EMAIL || req.password.len() > password::MAX_LEN {
         return Err(ApiError::invalid_credentials());
     }
@@ -217,11 +217,11 @@ pub async fn login(
         let mail = email.clone();
         st.db.read(move |c| Ok(load_user_by_email(c, &mail)?)).await?
     };
-    // Unbekannte E-Mail: gegen den Dummy-Hash prüfen (gleiche Laufzeit, verrät nichts).
+    // Unknown email: check against the dummy hash (same timing, reveals nothing).
     let hash = user.as_ref().map(|u| u.pw_hash.clone()).unwrap_or_else(|| st.dummy_hash.to_string());
     let ok = verify_password(req.password, hash).await;
     let Some(user) = user.filter(|_| ok) else {
-        tracing::warn!(%ip, "fehlgeschlagener login");
+        tracing::warn!(%ip, "failed login");
         return Err(ApiError::invalid_credentials());
     };
     st.limiter.reset_key(&email);
@@ -302,13 +302,13 @@ pub async fn login_totp(
                 let token = new_session(c, &uid2, old.as_deref())?;
                 return Ok(Some((user, token)));
             }
-            // Fehlversuch zählen; nach zu vielen Versuchen verfällt das Ticket.
+            // Count the failed attempt; after too many attempts the ticket expires.
             c.execute("UPDATE login_tickets SET attempts = attempts + 1 WHERE ticket_hash = ?1", [&th2])?;
             Ok(None)
         })
         .await?;
     let Some((user, token)) = result else {
-        tracing::warn!(%ip, "fehlgeschlagener 2fa-login");
+        tracing::warn!(%ip, "failed 2fa login");
         return Err(ApiError::invalid_credentials());
     };
     st.limiter.reset_key(&uid);
@@ -329,7 +329,7 @@ pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult
     Ok(clear_session_cookie(&st, StatusCode::NO_CONTENT.into_response()))
 }
 
-/// `{ setup: bool, user: User | null }` – nie 401.
+/// `{ setup: bool, user: User | null }` – never 401.
 pub async fn me(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let setup = st.db.read(|c| Ok(count_users(c)? == 0)).await?;
     let user = optional_user(&st, &headers).await;
@@ -337,7 +337,7 @@ pub async fn me(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<Jso
 }
 
 // ---------------------------------------------------------------------------
-// Konto
+// Account
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
@@ -379,7 +379,7 @@ pub async fn account_password(
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "invalid_credentials",
-            "Das aktuelle Passwort ist falsch",
+            "The current password is incorrect",
         ));
     }
     password::check_policy(&req.next)?;
@@ -388,7 +388,7 @@ pub async fn account_password(
     st.db
         .write(move |c| {
             c.execute("UPDATE users SET pw_hash = ?2 WHERE id = ?1", params![auth.id, hash])?;
-            // Alle anderen Sessions des Benutzers beenden.
+            // End all other sessions of the user.
             match &keep {
                 Some(k) => {
                     c.execute("DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2", params![auth.id, k])?;
@@ -416,10 +416,10 @@ pub async fn totp_setup(
     let uid = auth.id.clone();
     let user = st.db.read(move |c| Ok(load_user(c, &uid)?)).await?.ok_or_else(ApiError::not_found)?;
     if !verify_password(req.password, user.pw_hash).await {
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "invalid_credentials", "Passwort ist falsch"));
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "invalid_credentials", "Password is incorrect"));
     }
     if user.totp_enabled {
-        return Err(ApiError::new(StatusCode::CONFLICT, "totp_already_enabled", "2FA ist bereits aktiviert"));
+        return Err(ApiError::new(StatusCode::CONFLICT, "totp_already_enabled", "2FA is already enabled"));
     }
     let secret = totp::generate_secret()?;
     let blob = totp::encrypt(&st.key, &secret)?;
@@ -453,10 +453,10 @@ pub async fn totp_enable(
         .write(move |c| {
             let user = load_user(c, &uid)?.ok_or_else(ApiError::not_found)?;
             if user.totp_enabled {
-                return Err(ApiError::new(StatusCode::CONFLICT, "totp_already_enabled", "2FA ist bereits aktiviert"));
+                return Err(ApiError::new(StatusCode::CONFLICT, "totp_already_enabled", "2FA is already enabled"));
             }
             let Some(blob) = &user.totp_secret else {
-                return Err(ApiError::bad_request("totp_not_prepared", "Bitte zuerst 2FA einrichten"));
+                return Err(ApiError::bad_request("totp_not_prepared", "Please set up 2FA first"));
             };
             let secret = totp::decrypt(&key, blob)?;
             let Some(step) = totp::verify(&secret, &req.code, now_ms(), None) else { return Err(invalid_code()) };
@@ -485,21 +485,21 @@ pub async fn totp_disable(
     let uid = auth.id.clone();
     let user = st.db.read(move |c| Ok(load_user(c, &uid)?)).await?.ok_or_else(ApiError::not_found)?;
     if !user.totp_enabled {
-        return Err(ApiError::bad_request("totp_not_enabled", "2FA ist nicht aktiviert"));
+        return Err(ApiError::bad_request("totp_not_enabled", "2FA is not enabled"));
     }
     if !verify_password(req.password, user.pw_hash).await {
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "invalid_credentials", "Passwort ist falsch"));
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "invalid_credentials", "Password is incorrect"));
     }
     let key = st.key;
     let (uid2, uid3, code) = (auth.id.clone(), auth.id.clone(), req.code.clone());
-    // Benutzer in der Schreib-Transaktion neu laden: sonst könnten zwei parallele Requests
-    // denselben TOTP-Code verwenden (veralteter `totp_last_step`).
+    // Reload the user in the write transaction: otherwise two parallel requests could
+    // use the same TOTP code (stale `totp_last_step`).
     let ok = st
         .db
         .write(move |c| {
             let user = load_user(c, &uid2)?.ok_or_else(ApiError::not_found)?;
             if !user.totp_enabled {
-                return Err(ApiError::bad_request("totp_not_enabled", "2FA ist nicht aktiviert"));
+                return Err(ApiError::bad_request("totp_not_enabled", "2FA is not enabled"));
             }
             consume_second_factor(c, &key, &user, &code)
         })
@@ -521,7 +521,7 @@ pub async fn totp_disable(
 }
 
 // ---------------------------------------------------------------------------
-// Passwort-Reset
+// Password reset
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
@@ -545,7 +545,7 @@ pub async fn reset(
     let th = crypto::sha256_hex(req.token.as_bytes());
     st.db
         .write(move |c| {
-            let invalid = || ApiError::bad_request("invalid_token", "Link ist ungültig oder abgelaufen");
+            let invalid = || ApiError::bad_request("invalid_token", "Link is invalid or expired");
             let row: Option<(String, i64)> = c
                 .prepare_cached("SELECT user_id, expires FROM password_resets WHERE token_hash = ?1")?
                 .query_row([&th], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -565,7 +565,7 @@ pub async fn reset(
             c.execute("DELETE FROM totp_backup_codes WHERE user_id = ?1", [&uid])?;
             c.execute("DELETE FROM sessions WHERE user_id = ?1", [&uid])?;
             c.execute("DELETE FROM login_tickets WHERE user_id = ?1", [&uid])?;
-            // Ein Reset ist die Reaktion auf ein kompromittiertes Konto → auch API-Tokens widerrufen.
+            // A reset is the response to a compromised account → also revoke API tokens.
             c.execute("DELETE FROM api_tokens WHERE user_id = ?1", [&uid])?;
             c.execute("DELETE FROM password_resets WHERE user_id = ?1", [&uid])?;
             Ok(())
@@ -574,7 +574,7 @@ pub async fn reset(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Hilfsfunktion für `admin`: Reset-Link erzeugen (24 h, einmalig).
+/// Helper for `admin`: create a reset link (24 h, single use).
 pub fn create_reset_token(c: &Connection, user_id: &str) -> ApiResult<String> {
     let token = crypto::random_token(32).map_err(ApiError::internal)?;
     c.execute("DELETE FROM password_resets WHERE user_id = ?1", [user_id])?;

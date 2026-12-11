@@ -1,4 +1,4 @@
-//! Integrationstests: MCP unter `POST /mcp` (JSON-RPC 2.0, Streamable HTTP, zustandslos).
+//! Integration tests: MCP at `POST /mcp` (JSON-RPC 2.0, Streamable HTTP, stateless).
 
 mod common;
 
@@ -25,7 +25,7 @@ async fn initialize_tools_and_full_flow() {
     let a = app().await;
     let t = agent(&a, &token_for(&a, "write").await);
 
-    // initialize: Versionsverhandlung
+    // initialize: version negotiation
     let r = mcp(&t, rpc(1, "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {} }))).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.headers[header::CONTENT_TYPE], "application/json");
@@ -34,14 +34,14 @@ async fn initialize_tools_and_full_flow() {
     assert_eq!(res["serverInfo"]["name"], "knowdock");
     assert!(res["capabilities"]["tools"].is_object());
     let instructions = res["instructions"].as_str().unwrap();
-    assert!(instructions.contains("[[Titel]]") && instructions.contains("Markdown") && instructions.contains("parentId"));
+    assert!(instructions.contains("[[Title]]") && instructions.contains("Markdown") && instructions.contains("parentId"));
 
     let r = mcp(&t, rpc(2, "initialize", json!({ "protocolVersion": "2025-03-26" }))).await;
     assert_eq!(r.json()["result"]["protocolVersion"], "2025-03-26");
     let r = mcp(&t, rpc(3, "initialize", json!({ "protocolVersion": "2024-11-05" }))).await;
-    assert_eq!(r.json()["result"]["protocolVersion"], "2025-06-18", "unbekannte Version → neueste eigene");
+    assert_eq!(r.json()["result"]["protocolVersion"], "2025-06-18", "unknown version → our newest one");
 
-    // Notification → 202 ohne Body
+    // notification → 202 without body
     let r = mcp(&t, json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await;
     assert_eq!(r.status, StatusCode::ACCEPTED);
     assert!(r.bytes.is_empty());
@@ -55,7 +55,7 @@ async fn initialize_tools_and_full_flow() {
     let tools = r.json()["result"]["tools"].as_array().unwrap().clone();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     for n in ["search_pages", "list_pages", "get_page", "get_backlinks", "create_page", "update_page", "move_page", "delete_page"] {
-        assert!(names.contains(&n), "{n} fehlt");
+        assert!(names.contains(&n), "{n} is missing");
     }
     for tool in &tools {
         assert_eq!(tool["inputSchema"]["type"], "object");
@@ -63,10 +63,10 @@ async fn initialize_tools_and_full_flow() {
     }
 
     // create_page
-    let r = mcp(&t, rpc(6, "tools/call", json!({ "name": "create_page", "arguments": { "title": "Notiz", "content": "# Hallo\n\nText mit [[Ziel]]." } }))).await;
+    let r = mcp(&t, rpc(6, "tools/call", json!({ "name": "create_page", "arguments": { "title": "Note", "content": "# Hello\n\nText with [[Target]]." } }))).await;
     let created: Value = serde_json::from_str(&tool_text(&r.json())).unwrap();
     let pid = created["id"].as_str().unwrap().to_string();
-    assert_eq!(created["title"], "Notiz");
+    assert_eq!(created["title"], "Note");
     assert_eq!(r.json()["result"]["isError"], false);
 
     // list_pages
@@ -76,40 +76,40 @@ async fn initialize_tools_and_full_flow() {
     assert_eq!(list[0]["id"], pid.as_str());
     assert_eq!(list[0]["hasChildren"], false);
 
-    // get_page (per id und per Titel)
+    // get_page (by id and by title)
     let r = mcp(&t, rpc(8, "tools/call", json!({ "name": "get_page", "arguments": { "id": pid } }))).await;
     let text = tool_text(&r.json());
     assert!(text.contains("id: ") && text.contains(&pid));
-    assert!(text.contains("title: Notiz"));
-    assert!(text.contains("path: Notiz"));
-    assert!(text.contains("# Hallo"));
-    let r = mcp(&t, rpc(9, "tools/call", json!({ "name": "get_page", "arguments": { "title": "notiz" } }))).await;
-    assert!(tool_text(&r.json()).contains("# Hallo"));
+    assert!(text.contains("title: Note"));
+    assert!(text.contains("path: Note"));
+    assert!(text.contains("# Hello"));
+    let r = mcp(&t, rpc(9, "tools/call", json!({ "name": "get_page", "arguments": { "title": "note" } }))).await;
+    assert!(tool_text(&r.json()).contains("# Hello"));
 
     // update_page: replace / append / prepend
-    let r = mcp(&t, rpc(10, "tools/call", json!({ "name": "update_page", "arguments": { "id": pid, "content": "neu", "mode": "replace" } }))).await;
+    let r = mcp(&t, rpc(10, "tools/call", json!({ "name": "update_page", "arguments": { "id": pid, "content": "new", "mode": "replace" } }))).await;
     assert_eq!(r.json()["result"]["isError"], false);
-    let r = mcp(&t, rpc(11, "tools/call", json!({ "name": "update_page", "arguments": { "id": pid, "content": " hinten", "mode": "append" } }))).await;
+    let r = mcp(&t, rpc(11, "tools/call", json!({ "name": "update_page", "arguments": { "id": pid, "content": " back", "mode": "append" } }))).await;
     assert_eq!(r.json()["result"]["isError"], false);
-    let r = mcp(&t, rpc(12, "tools/call", json!({ "name": "update_page", "arguments": { "id": pid, "content": "vorne ", "mode": "prepend", "title": "Notiz 2" } }))).await;
+    let r = mcp(&t, rpc(12, "tools/call", json!({ "name": "update_page", "arguments": { "id": pid, "content": "front ", "mode": "prepend", "title": "Note 2" } }))).await;
     assert_eq!(r.json()["result"]["isError"], false);
     let page = a.call("GET", &format!("/api/pages/{pid}"), None).await.json();
-    assert_eq!(page["content"], "vorne neu hinten");
-    assert_eq!(page["title"], "Notiz 2");
+    assert_eq!(page["content"], "front new back");
+    assert_eq!(page["title"], "Note 2");
 
     // search_pages
-    let r = mcp(&t, rpc(13, "tools/call", json!({ "name": "search_pages", "arguments": { "query": "vorne" } }))).await;
+    let r = mcp(&t, rpc(13, "tools/call", json!({ "name": "search_pages", "arguments": { "query": "front" } }))).await;
     let hits: Value = serde_json::from_str(&tool_text(&r.json())).unwrap();
     assert_eq!(hits["results"].as_array().unwrap().len(), 1);
     assert_eq!(hits["results"][0]["id"], pid.as_str());
 
-    // get_backlinks: Link auf die noch fehlende Seite „Ziel" bleibt unaufgelöst
+    // get_backlinks: the link to the still missing page "Target" stays unresolved
     let r = mcp(&t, rpc(14, "tools/call", json!({ "name": "get_backlinks", "arguments": { "id": pid } }))).await;
     let bl: Value = serde_json::from_str(&tool_text(&r.json())).unwrap();
     assert!(bl["pages"].as_array().unwrap().is_empty());
 
     // move_page + delete_page
-    let child = mcp(&t, rpc(15, "tools/call", json!({ "name": "create_page", "arguments": { "title": "Kind" } }))).await;
+    let child = mcp(&t, rpc(15, "tools/call", json!({ "name": "create_page", "arguments": { "title": "Child" } }))).await;
     let cid = serde_json::from_str::<Value>(&tool_text(&child.json())).unwrap()["id"].as_str().unwrap().to_string();
     let r = mcp(&t, rpc(16, "tools/call", json!({ "name": "move_page", "arguments": { "id": cid, "parentId": pid } }))).await;
     assert_eq!(r.json()["result"]["isError"], false);
@@ -123,17 +123,17 @@ async fn initialize_tools_and_full_flow() {
     assert_eq!(a.call("GET", &format!("/api/pages/{cid}"), None).await.status, StatusCode::NOT_FOUND);
     assert_eq!(a.call("GET", "/api/trash", None).await.json()["pages"].as_array().unwrap().len(), 1);
 
-    // Fehler: unbekanntes Tool, fehlende Parameter, unbekannte Seite
-    let r = mcp(&t, rpc(19, "tools/call", json!({ "name": "gibtsnicht", "arguments": {} }))).await;
+    // errors: unknown tool, missing parameters, unknown page
+    let r = mcp(&t, rpc(19, "tools/call", json!({ "name": "nonexistent", "arguments": {} }))).await;
     assert_eq!(r.json()["error"]["code"], -32602);
     let r = mcp(&t, rpc(20, "tools/call", json!({ "name": "create_page", "arguments": {} }))).await;
     assert_eq!(r.json()["error"]["code"], -32602);
-    // move_page ohne parentId ist ein Parameterfehler (kein stilles Verschieben auf die Wurzel)
+    // move_page without parentId is a parameter error (no silent move to the root)
     let r = mcp(&t, rpc(23, "tools/call", json!({ "name": "move_page", "arguments": { "id": pid } }))).await;
     assert_eq!(r.json()["error"]["code"], -32602);
-    let r = mcp(&t, rpc(21, "tools/call", json!({ "name": "get_page", "arguments": { "id": "gibtsnicht" } }))).await;
+    let r = mcp(&t, rpc(21, "tools/call", json!({ "name": "get_page", "arguments": { "id": "nonexistent" } }))).await;
     assert_eq!(r.json()["result"]["isError"], true);
-    let r = mcp(&t, rpc(22, "gibtsnicht", json!({}))).await;
+    let r = mcp(&t, rpc(22, "nonexistent", json!({}))).await;
     assert_eq!(r.json()["error"]["code"], -32601);
 }
 
@@ -146,22 +146,22 @@ async fn read_token_has_no_write_tools() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["search_pages", "list_pages", "get_page", "get_backlinks"]);
 
-    // Schreibendes Tool → normales Ergebnis mit isError (kein HTTP-Fehler)
+    // write tool → normal result with isError (no HTTP error)
     let r = mcp(&t, rpc(2, "tools/call", json!({ "name": "create_page", "arguments": { "title": "x" } }))).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["result"]["isError"], true);
     let text = tool_text(&r.json());
-    assert!(text.contains("Leserechte"), "{text}");
+    assert!(text.contains("read-only"), "{text}");
     assert!(text.contains("write"), "{text}");
-    assert!(r.json().get("error").is_none(), "kein JSON-RPC-Fehler");
-    // es wurde nichts angelegt
+    assert!(r.json().get("error").is_none(), "no JSON-RPC error");
+    // nothing was created
     assert!(t.tree().await.is_empty());
 }
 
 #[tokio::test]
 async fn auth_and_transport_rules() {
     let a = app().await;
-    // ohne Bearer: 401 – auch mit gültiger Cookie-Session
+    // without bearer: 401 – even with a valid cookie session
     let r = mcp(&a, rpc(1, "ping", json!({}))).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     let t = agent(&a, &token_for(&a, "read").await);
@@ -175,7 +175,7 @@ async fn auth_and_transport_rules() {
         assert_eq!(r.headers[header::ALLOW], "POST");
     }
 
-    // Origin muss zum Host passen
+    // origin must match the host
     let req = t
         .req("POST", "/mcp")
         .header(header::CONTENT_TYPE, "application/json")
@@ -193,7 +193,7 @@ async fn auth_and_transport_rules() {
         .unwrap();
     assert_eq!(t.send(req).await.status, StatusCode::OK);
 
-    // kaputtes JSON → Parse-Error
+    // broken JSON → parse error
     let req = t
         .req("POST", "/mcp")
         .header(header::CONTENT_TYPE, "application/json")
@@ -216,31 +216,31 @@ async fn auth_and_transport_rules() {
 async fn mcp_respects_access_control() {
     let a = app().await;
     let b = a.add_user("b@test.de").await;
-    let pa = id(&a.create(json!({ "title": "Geheim", "content": "nur A" })).await);
-    let pb = id(&b.create(json!({ "title": "B-Seite", "content": "nur B" })).await);
+    let pa = id(&a.create(json!({ "title": "Secret", "content": "only A" })).await);
+    let pb = id(&b.create(json!({ "title": "B page", "content": "only B" })).await);
     let t = agent(&a, &token_for(&a, "write").await);
 
-    // fremde Seite: Tool-Fehler statt Datenleck
+    // foreign page: tool error instead of data leak
     let r = mcp(&t, rpc(1, "tools/call", json!({ "name": "get_page", "arguments": { "id": pb } }))).await;
     assert_eq!(r.json()["result"]["isError"], true);
-    let r = mcp(&t, rpc(2, "tools/call", json!({ "name": "get_page", "arguments": { "title": "B-Seite" } }))).await;
+    let r = mcp(&t, rpc(2, "tools/call", json!({ "name": "get_page", "arguments": { "title": "B page" } }))).await;
     assert_eq!(r.json()["result"]["isError"], true);
     let r = mcp(&t, rpc(3, "tools/call", json!({ "name": "list_pages", "arguments": {} }))).await;
     let list: Value = serde_json::from_str(&tool_text(&r.json())).unwrap();
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["id"], pa.as_str());
-    let r = mcp(&t, rpc(4, "tools/call", json!({ "name": "search_pages", "arguments": { "query": "nur" } }))).await;
+    let r = mcp(&t, rpc(4, "tools/call", json!({ "name": "search_pages", "arguments": { "query": "only" } }))).await;
     let hits: Value = serde_json::from_str(&tool_text(&r.json())).unwrap();
     assert_eq!(hits["results"].as_array().unwrap().len(), 1);
 
-    // Schreiben auf fremder Seite schlägt fehl
+    // writing to a foreign page fails
     let r = mcp(&t, rpc(5, "tools/call", json!({ "name": "update_page", "arguments": { "id": pb, "content": "x" } }))).await;
     assert_eq!(r.json()["result"]["isError"], true);
     let r = mcp(&t, rpc(6, "tools/call", json!({ "name": "delete_page", "arguments": { "id": pb } }))).await;
     assert_eq!(r.json()["result"]["isError"], true);
     assert_eq!(b.call("GET", &format!("/api/pages/{pb}"), None).await.status, StatusCode::OK);
 
-    // geteilte Seite: B darf sie lesen, aber nicht schreiben
+    // shared page: B may read it, but not write
     a.call("PUT", &format!("/api/pages/{pa}/shares"), Some(json!({ "email": "b@test.de", "role": "read" }))).await;
     let tb = agent(&b, &token_for(&b, "write").await);
     let r = mcp(&tb, rpc(7, "tools/call", json!({ "name": "get_page", "arguments": { "id": pa } }))).await;

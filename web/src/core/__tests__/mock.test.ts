@@ -5,15 +5,15 @@ import { MockApi } from '../mock';
 
 let seq = 0;
 
-/** Mock ohne Latenz und ohne localStorage (läuft in Node rein im Speicher) */
+/** mock without latency and without localStorage (runs purely in memory in Node) */
 function mk(): MockApi {
   const m = new MockApi('kd-mock-test-' + seq++, { reset: true });
   (m as unknown as { latency: number }).latency = 0;
   return m;
 }
 
-const ANNA = { email: 'Anna@Example.com', name: 'Anna', password: 'anna-passwort-1' };
-const BOB = { email: 'bob@example.com', name: 'Bob', password: 'bob-passwort-1' };
+const ANNA = { email: 'Anna@Example.com', name: 'Anna', password: 'anna-password-1' };
+const BOB = { email: 'bob@example.com', name: 'Bob', password: 'bob-password-1' };
 
 async function withBob<T>(m: MockApi, fn: () => Promise<T>): Promise<T> {
   await m.logout();
@@ -27,8 +27,8 @@ async function withAnna<T>(m: MockApi, fn: () => Promise<T>): Promise<T> {
   return fn();
 }
 
-describe('Mock: Konto', () => {
-  it('Ersteinrichtung legt den ersten Benutzer als Admin an', async () => {
+describe('Mock: account', () => {
+  it('initial setup creates the first user as admin', async () => {
     const m = mk();
     expect(await m.me()).toEqual({ setup: true, user: null });
     const u = await m.setup(ANNA);
@@ -41,31 +41,31 @@ describe('Mock: Konto', () => {
     const tree = await m.tree();
     expect(tree.pages.length).toBeGreaterThan(3);
     expect(tree.sharedRoots).toEqual([]);
-    await expect(m.setup({ email: 'b@x.de', name: 'B', password: 'noch-ein-passwort' })).rejects.toMatchObject({ status: 409 });
+    await expect(m.setup({ email: 'b@x.de', name: 'B', password: 'another-password' })).rejects.toMatchObject({ status: 409 });
   });
 
-  it('Einladung ist einmalig, die E-Mail muss passen', async () => {
+  it('invite is single-use, the email must match', async () => {
     const m = mk();
     await m.setup(ANNA);
     const inv = await m.adminCreateInvite(BOB.email);
     expect(inv.url).toBe('/invite/' + inv.token);
     expect((await m.invite(inv.token)).email).toBe(BOB.email);
-    await expect(m.register({ token: inv.token, email: 'fremd@example.com', name: 'F', password: 'fremdes-passwort' })).rejects.toMatchObject({ status: 400 });
+    await expect(m.register({ token: inv.token, email: 'stranger@example.com', name: 'F', password: 'stranger-password' })).rejects.toMatchObject({ status: 400 });
     const bob = await m.register({ token: inv.token, email: 'BOB@example.com', name: BOB.name, password: BOB.password });
     expect(bob.isAdmin).toBe(false);
     expect((await m.me()).user?.id).toBe(bob.id);
     await expect(m.invite(inv.token)).rejects.toMatchObject({ status: 404 });
-    await expect(m.invite('gibtsnicht')).rejects.toMatchObject({ status: 404 });
+    await expect(m.invite('doesnotexist')).rejects.toMatchObject({ status: 404 });
     expect(await withAnna(m, () => m.adminInvites())).toEqual([]);
   });
 
-  it('Login verrät nicht, ob eine E-Mail existiert', async () => {
+  it('login does not reveal whether an email exists', async () => {
     const m = mk();
     await m.setup(ANNA);
     await m.logout();
     expect((await m.me()).user).toBeNull();
-    const a = await m.login({ email: ANNA.email, password: 'falsch-falsch' }).catch((e: unknown) => e);
-    const b = await m.login({ email: 'gibtsnicht@example.com', password: 'falsch-falsch' }).catch((e: unknown) => e);
+    const a = await m.login({ email: ANNA.email, password: 'wrong-wrong' }).catch((e: unknown) => e);
+    const b = await m.login({ email: 'doesnotexist@example.com', password: 'wrong-wrong' }).catch((e: unknown) => e);
     expect(a).toBeInstanceOf(ApiError);
     expect(b).toBeInstanceOf(ApiError);
     expect((a as ApiError).code).toBe('invalid_credentials');
@@ -74,24 +74,24 @@ describe('Mock: Konto', () => {
     expect(ok.user?.name).toBe('Anna');
   });
 
-  it('schwache Passwörter werden abgelehnt', async () => {
+  it('weak passwords are rejected', async () => {
     const m = mk();
-    await expect(m.setup({ email: 'a@b.de', name: 'A', password: 'passwort123' })).rejects.toMatchObject({ code: 'weak_password' });
-    await expect(m.setup({ email: 'a@b.de', name: 'A', password: 'kurz' })).rejects.toMatchObject({ code: 'weak_password' });
+    await expect(m.setup({ email: 'a@b.de', name: 'A', password: 'password123' })).rejects.toMatchObject({ code: 'weak_password' });
+    await expect(m.setup({ email: 'a@b.de', name: 'A', password: 'short' })).rejects.toMatchObject({ code: 'weak_password' });
   });
 
-  it('Passwort ändern und Konto umbenennen', async () => {
+  it('change password and rename account', async () => {
     const m = mk();
     const u = await m.setup(ANNA);
-    await expect(m.changePassword({ current: 'falsch', next: 'neues-passwort-1' })).rejects.toMatchObject({ status: 401 });
-    await m.changePassword({ current: ANNA.password, next: 'neues-passwort-1' });
+    await expect(m.changePassword({ current: 'wrong', next: 'new-password-1' })).rejects.toMatchObject({ status: 401 });
+    await m.changePassword({ current: ANNA.password, next: 'new-password-1' });
     const renamed = await m.updateAccount({ name: 'Anna B.' });
     expect(renamed.name).toBe('Anna B.');
     await m.logout();
-    expect((await m.login({ email: u.email, password: 'neues-passwort-1' })).user?.name).toBe('Anna B.');
+    expect((await m.login({ email: u.email, password: 'new-password-1' })).user?.name).toBe('Anna B.');
   });
 
-  it('ohne Anmeldung: 401', async () => {
+  it('without login: 401', async () => {
     const m = mk();
     await m.setup(ANNA);
     await m.logout();
@@ -101,7 +101,7 @@ describe('Mock: Konto', () => {
 });
 
 describe('Mock: 2FA', () => {
-  it('TOTP einrichten, Login mit Code und Backup-Code, deaktivieren', async () => {
+  it('set up TOTP, log in with code and backup code, disable', async () => {
     const m = mk();
     const u = await m.setup(ANNA);
     const s = await m.totpSetup(ANNA.password);
@@ -121,21 +121,21 @@ describe('Mock: 2FA', () => {
     const code = en.backupCodes[0];
     expect((await m.loginTotp({ ticket: r.ticket!, code })).user.id).toBe(u.id);
 
-    // Backup-Code ist einmalig
+    // backup code is single-use
     await m.logout();
     const r2 = await m.login({ email: u.email, password: ANNA.password });
     await expect(m.loginTotp({ ticket: r2.ticket!, code })).rejects.toMatchObject({ status: 401 });
     const r3 = await m.login({ email: u.email, password: ANNA.password });
     expect((await m.loginTotp({ ticket: r3.ticket!, code: en.backupCodes[2] })).user.id).toBe(u.id);
 
-    await expect(m.totpDisable({ password: 'falsch', code: en.backupCodes[1] })).rejects.toMatchObject({ status: 401 });
+    await expect(m.totpDisable({ password: 'wrong', code: en.backupCodes[1] })).rejects.toMatchObject({ status: 401 });
     await m.totpDisable({ password: ANNA.password, code: en.backupCodes[1] });
     expect((await m.me()).user?.totpEnabled).toBe(false);
   });
 });
 
-describe('Mock: Teilen', () => {
-  it('Baum, Rollen, Freigaben und Zugriffsregeln', async () => {
+describe('Mock: sharing', () => {
+  it('tree, roles, shares and access rules', async () => {
     const m = mk();
     const anna = await m.setup(ANNA);
     const inv = await m.adminCreateInvite();
@@ -147,23 +147,23 @@ describe('Mock: Teilen', () => {
     const { proj, roadmap, welcome } = await withAnna(m, async () => {
       const pages = (await m.tree()).pages;
       return {
-        proj: pages.find((p) => p.title === 'Projekte')!,
+        proj: pages.find((p) => p.title === 'Projects')!,
         roadmap: pages.find((p) => p.title === 'Roadmap')!,
-        welcome: pages.find((p) => p.title === 'Willkommen')!,
+        welcome: pages.find((p) => p.title === 'Welcome')!,
       };
     });
     expect(proj.shared).toBe(false);
     expect(await m.shares(proj.id)).toEqual([]);
     const shares = await m.setShare(proj.id, { email: BOB.email, role: 'edit' });
     expect(shares).toEqual([{ userId: bob.id, email: BOB.email, name: 'Bob', role: 'edit' }]);
-    await expect(m.setShare(proj.id, { email: 'gibtsnicht@example.com', role: 'read' })).rejects.toMatchObject({ status: 404, code: 'user_not_found' });
+    await expect(m.setShare(proj.id, { email: 'doesnotexist@example.com', role: 'read' })).rejects.toMatchObject({ status: 404, code: 'user_not_found' });
     await expect(m.setShare(proj.id, { email: anna.email, role: 'read' })).rejects.toMatchObject({ status: 400 });
     expect((await m.tree()).pages.find((p) => p.id === proj.id)?.shared).toBe(true);
     expect((await m.tree()).pages.find((p) => p.id === roadmap.id)?.shared).toBe(true);
     await new Promise((r) => setTimeout(r, 30));
     expect(events.some((e) => e.type === 'access')).toBe(true);
 
-    // Bob sieht den geteilten Teilbaum, sonst nichts
+    // Bob sees the shared subtree, nothing else
     await withBob(m, async () => {
       const tree = await m.tree();
       expect(tree.sharedRoots).toEqual([{ id: proj.id, role: 'edit', ownerName: 'Anna' }]);
@@ -176,20 +176,20 @@ describe('Mock: Teilen', () => {
       expect(br.parentId).toBe(proj.id);
       expect(tree.pages.some((p) => p.id === welcome.id)).toBe(false);
       await expect(m.getPage(welcome.id)).rejects.toMatchObject({ status: 404 });
-      expect((await m.search('Willkommen')).some((x) => x.id === welcome.id)).toBe(false);
+      expect((await m.search('Welcome')).some((x) => x.id === welcome.id)).toBe(false);
 
-      // bearbeiten erlaubt, teilen und Wurzel löschen nicht
+      // editing allowed, sharing and deleting the root not
       const page = await m.getPage(proj.id);
-      const upd = await m.updatePage(proj.id, { rev: page.rev, content: '# Geändert von Bob' });
+      const upd = await m.updatePage(proj.id, { rev: page.rev, content: '# Edited by Bob' });
       expect(upd.rev).toBe(page.rev + 1);
       expect(upd.updatedBy).toBe('Bob');
-      await expect(m.updatePage(proj.id, { rev: page.rev, content: 'veraltet' })).rejects.toBeInstanceOf(ConflictError);
+      await expect(m.updatePage(proj.id, { rev: page.rev, content: 'stale' })).rejects.toBeInstanceOf(ConflictError);
       await expect(m.shares(proj.id)).rejects.toMatchObject({ status: 403 });
       await expect(m.deletePage(proj.id)).rejects.toMatchObject({ status: 403 });
       await expect(m.movePage(proj.id, { parentId: null })).rejects.toMatchObject({ status: 403 });
 
-      // Unterseite anlegen (Owner bleibt Anna), innerhalb des Teilbaums verschieben
-      const sub = await m.createPage({ parentId: proj.id, title: 'Von Bob' });
+      // create a subpage (owner stays Anna), move within the subtree
+      const sub = await m.createPage({ parentId: proj.id, title: 'From Bob' });
       expect(sub.ownerId).toBe(anna.id);
       expect(sub.role).toBe('edit');
       await expect(m.movePage(sub.id, { parentId: null })).rejects.toMatchObject({ status: 403 });
@@ -198,17 +198,17 @@ describe('Mock: Teilen', () => {
       expect(await m.deletePage(sub.id)).toBeUndefined();
     });
 
-    // Rolle auf „nur lesen“ ändern
+    // change role to "read-only"
     await withAnna(m, () => m.setShare(proj.id, { email: BOB.email, role: 'read' }));
     await withBob(m, async () => {
       const tree = await m.tree();
       expect(tree.sharedRoots[0].role).toBe('read');
       const p2 = await m.getPage(proj.id);
       await expect(m.updatePage(proj.id, { rev: p2.rev, content: 'x' })).rejects.toMatchObject({ status: 403 });
-      await expect(m.createPage({ parentId: proj.id, title: 'Nein' })).rejects.toMatchObject({ status: 403 });
+      await expect(m.createPage({ parentId: proj.id, title: 'No' })).rejects.toMatchObject({ status: 403 });
     });
 
-    // Freigabe entfernen → kein Zugriff mehr
+    // remove share → no more access
     await withAnna(m, () => m.removeShare(proj.id, bob.id));
     await withBob(m, async () => {
       expect((await m.tree()).pages).toEqual([]);
@@ -216,13 +216,13 @@ describe('Mock: Teilen', () => {
     });
   });
 
-  it('Papierkorb und Wiederherstellen gelten nur für eigene Seiten', async () => {
+  it('trash and restore apply only to own pages', async () => {
     const m = mk();
     await m.setup(ANNA);
     const inv = await m.adminCreateInvite();
     await m.register({ token: inv.token, email: BOB.email, name: BOB.name, password: BOB.password });
-    const own = await m.createPage({ title: 'Bobs Seite' });
-    const annaPage = await withAnna(m, async () => (await m.tree()).pages.find((p) => p.title === 'Willkommen')!);
+    const own = await m.createPage({ title: "Bob's page" });
+    const annaPage = await withAnna(m, async () => (await m.tree()).pages.find((p) => p.title === 'Welcome')!);
     await withBob(m, async () => {
       await m.deletePage(own.id);
       const trash = await m.trash();
@@ -235,8 +235,8 @@ describe('Mock: Teilen', () => {
   });
 });
 
-describe('Mock: API-Tokens', () => {
-  it('erstellen, auflisten, widerrufen', async () => {
+describe('Mock: API tokens', () => {
+  it('create, list, revoke', async () => {
     const m = mk();
     await m.setup(ANNA);
     expect(await m.tokens()).toEqual([]);
@@ -249,7 +249,7 @@ describe('Mock: API-Tokens', () => {
 });
 
 describe('Mock: Admin', () => {
-  it('Reset-Link setzt das Passwort neu und deaktiviert 2FA', async () => {
+  it('reset link sets a new password and disables 2FA', async () => {
     const m = mk();
     await m.setup(ANNA);
     const inv = await m.adminCreateInvite();
@@ -264,24 +264,24 @@ describe('Mock: Admin', () => {
       const { url } = await m.adminReset(bob.id);
       expect(url).toMatch(/^\/reset\//);
       await m.logout();
-      await expect(m.resetPassword({ token: 'gibtsnicht', password: 'ganz-neues-passwort' })).rejects.toMatchObject({ status: 404 });
-      await m.resetPassword({ token: url.slice('/reset/'.length), password: 'ganz-neues-passwort' });
-      // Sitzung von Bob wurde beendet, 2FA ist aus
+      await expect(m.resetPassword({ token: 'doesnotexist', password: 'brand-new-password' })).rejects.toMatchObject({ status: 404 });
+      await m.resetPassword({ token: url.slice('/reset/'.length), password: 'brand-new-password' });
+      // Bob's session was ended, 2FA is off
       expect((await m.me()).user).toBeNull();
-      const r = await m.login({ email: BOB.email, password: 'ganz-neues-passwort' });
+      const r = await m.login({ email: BOB.email, password: 'brand-new-password' });
       expect(r.user?.totpEnabled).toBe(false);
     });
   });
 
-  it('Benutzer löschen entfernt Seiten und Freigaben, sich selbst nicht', async () => {
+  it('deleting a user removes pages and shares, not oneself', async () => {
     const m = mk();
     const anna = await m.setup(ANNA);
     const inv = await m.adminCreateInvite();
     const bob = await m.register({ token: inv.token, email: BOB.email, name: BOB.name, password: BOB.password });
-    const bobPage = await m.createPage({ title: 'Bobs Seite' });
+    const bobPage = await m.createPage({ title: "Bob's page" });
     await withAnna(m, async () => {
       await expect(m.adminDeleteUser(anna.id)).rejects.toMatchObject({ status: 400 });
-      const proj = (await m.tree()).pages.find((p) => p.title === 'Projekte')!;
+      const proj = (await m.tree()).pages.find((p) => p.title === 'Projects')!;
       await m.setShare(proj.id, { email: BOB.email, role: 'read' });
       await m.adminDeleteUser(bob.id);
       expect((await m.adminUsers()).map((u) => u.id)).toEqual([anna.id]);
@@ -290,7 +290,7 @@ describe('Mock: Admin', () => {
     });
   });
 
-  it('Nicht-Admins haben keinen Zugriff auf Admin-Endpunkte', async () => {
+  it('non-admins have no access to admin endpoints', async () => {
     const m = mk();
     await m.setup(ANNA);
     const inv = await m.adminCreateInvite();

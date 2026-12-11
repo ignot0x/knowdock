@@ -1,33 +1,33 @@
 /**
- * Mapping sichtbare Position ↔ Quelltext-Offset (pro Text-Box).
+ * Mapping visible position ↔ source offset (per text box).
  *
- * Der Editor zeigt Markdown nie als Syntax: Zeichen mit dem Flag MARK (aus `parseInline`) sowie
- * Block-Präfixe sind unsichtbar. `s2d` bildet jede Quelltext-Spalte auf einen Anzeige-Index ab,
- * `d2s` jeden Anzeige-Index zurück auf die *kanonische* Quelltext-Spalte – die einzigen Stellen,
- * an denen Caret und Selektion stehen dürfen.
+ * The editor never shows Markdown as syntax: characters with the flag MARK (from `parseInline`) and
+ * block prefixes are invisible. `s2d` maps every source column to a display index, `d2s` maps every
+ * display index back to the *canonical* source column – the only places where caret and selection
+ * may stand.
  *
- * Kanonisch ist eine Spalte genau dann, wenn `d2s[s2d[col]] === col` gilt. Innerhalb versteckter
- * Syntax (z.B. `**`) liefert `snapCol()` die nächstgelegene sichtbare Grenze.
+ * A column is canonical exactly if `d2s[s2d[col]] === col` holds. Inside hidden syntax (e.g. `**`)
+ * `snapCol()` returns the nearest visible boundary.
  */
 import { MARK, type Span } from '../md/inline';
 import { wordStep } from './doc';
 
 export interface VisMap {
-  /** erste Quelltext-Spalte der Box */
+  /** first source column of the box */
   sStart: number;
-  /** letzte Quelltext-Spalte der Box (exklusiv) */
+  /** last source column of the box (exclusive) */
   sEnd: number;
-  /** Quelltext-Spalte (relativ zu sStart) → Anzeige-Index */
+  /** source column (relative to sStart) → display index */
   s2d: Int32Array;
-  /** Anzeige-Index → absolute (kanonische) Quelltext-Spalte */
+  /** display index → absolute (canonical) source column */
   d2s: Int32Array;
-  /** sichtbarer Text */
+  /** visible text */
   disp: string;
 }
 
 /**
- * Baut das Mapping für [s0, s1) einer Zeile. Spans mit MARK werden ausgeblendet, Tabs als vier
- * Leerzeichen angezeigt (ein Quelltext-Zeichen → vier Anzeige-Zeichen).
+ * Builds the mapping for [s0, s1) of a line. Spans with MARK are hidden, tabs are shown as four
+ * spaces (one source character → four display characters).
  */
 export function buildVisMap(s: string, s0: number, s1: number, spans: Span[]): VisMap {
   const n = Math.max(0, s1 - s0);
@@ -65,35 +65,35 @@ export function buildVisMap(s: string, s0: number, s1: number, spans: Span[]): V
   return { sStart: s0, sEnd: s1, s2d, d2s: Int32Array.from(d2sArr), disp: parts.join('') };
 }
 
-/** Anzahl sichtbarer Zeichen */
+/** Number of visible characters */
 export function dispLen(m: VisMap): number {
   return m.d2s.length - 1;
 }
 
-/** Anzeige-Index einer Quelltext-Spalte (auf die Box begrenzt) */
+/** Display index of a source column (clamped to the box) */
 export function dispIndex(m: VisMap, col: number): number {
   const k = Math.max(0, Math.min(m.sEnd - m.sStart, col - m.sStart));
   return m.s2d[k];
 }
 
-/** Kanonische Quelltext-Spalte zu einem Anzeige-Index */
+/** Canonical source column for a display index */
 export function colAt(m: VisMap, d: number): number {
   return m.d2s[Math.max(0, Math.min(m.d2s.length - 1, d))];
 }
 
-/** Nächste kanonische Quelltext-Spalte zu `col` (versteckte Syntax wird übersprungen) */
+/** Next canonical source column for `col` (hidden syntax is skipped) */
 export function snapCol(m: VisMap, col: number): number {
   return colAt(m, dispIndex(m, col));
 }
 
-/** Steht der Caret an einer sichtbaren Position? */
+/** Is the caret at a visible position? */
 export function isCanonical(m: VisMap, col: number): boolean {
   return col >= m.sStart && col <= m.sEnd && colAt(m, dispIndex(m, col)) === col;
 }
 
 /**
- * Nächste sichtbare Position in Richtung `dir` innerhalb der Box.
- * `null`, wenn die Box in dieser Richtung keine sichtbare Position mehr hat (Zeilenwechsel nötig).
+ * Next visible position in direction `dir` within the box.
+ * `null` if the box has no visible position left in this direction (line change needed).
  */
 export function stepCol(m: VisMap, col: number, dir: 1 | -1): number | null {
   const d = dispIndex(m, col) + dir;
@@ -101,14 +101,14 @@ export function stepCol(m: VisMap, col: number, dir: 1 | -1): number | null {
   return colAt(m, d);
 }
 
-/** Wie stepCol(), springt aber über Wortgrenzen (Strg+Pfeil) – nur über sichtbare Zeichen. */
+/** Like stepCol(), but jumps across word boundaries (Ctrl+arrow) – only over visible characters. */
 export function wordStepCol(m: VisMap, col: number, dir: 1 | -1): number | null {
   const d = wordStep(m.disp, dispIndex(m, col), dir);
   if (d < 0 || d > m.disp.length) return null;
   return colAt(m, d);
 }
 
-/** Sichtbares Wort um einen Anzeige-Index (Doppelklick): [von, bis) als Quelltext-Spalten */
+/** Visible word around a display index (double click): [from, to) as source columns */
 export function wordAtCol(m: VisMap, col: number): [number, number] {
   const d = Math.min(dispLen(m), dispIndex(m, col));
   const s = m.disp;

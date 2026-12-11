@@ -1,18 +1,18 @@
-# Auftrag: Agent `backend`
+# Task: Agent `backend`
 
-Du bist einer von drei parallelen Agents (Koordinator + `gfx` + `app`). Lies zuerst `CLAUDE.md` und `docs/API.md`. Du bearbeitest NUR `server/**`. Keine git-Commits.
+You are one of three parallel agents (coordinator + `gfx` + `app`). First read `CLAUDE.md` and `docs/API.md`. You edit ONLY `server/**`. No git commits.
 
-Baue den Rust-Server in `server/` (Crate-Name `knowdock`, Binary `knowdock`) exakt nach `docs/API.md`:
-- axum (aktuelle Version), tokio, rusqlite mit `bundled` (FTS5 aktiv), serde, uuid v7, argon2, rust-embed (Ordner `../web/dist`, Feature so, dass ein fehlendes dist beim `cargo build` nicht scheitert – z.B. leeren Ordner per build.rs anlegen), tower-http (compression nur für API-JSON; statische Dateien werden vorkomprimiert ausgeliefert), zip für Export, tracing.
-- SQLite: WAL-Modus, `synchronous=NORMAL`, Migrationen beim Start, ein Writer-Connection hinter Mutex + kleiner Read-Pool (oder `spawn_blocking`) – blockiere nie den async-Runtime.
-- Fractional Indexing für `sortKey` (Base62) selbst implementieren + Unit-Tests.
-- Wikilink-Parser (`[[Titel]]`, `[[Titel|Alias]]`, ignoriere Code-Spans/Codeblöcke) + Link-Auflösung inkl. später auflösbarer Links.
-- FTS5-Tabelle mit Triggern oder manuell synchron; Suche mit Präfix-Matching, robust gegen Sonderzeichen in der Query (escapen!).
+Build the Rust server in `server/` (crate name `knowdock`, binary `knowdock`) exactly according to `docs/API.md`:
+- axum (current version), tokio, rusqlite with `bundled` (FTS5 enabled), serde, uuid v7, argon2, rust-embed (folder `../web/dist`, feature such that a missing dist does not fail `cargo build` – e.g. create an empty folder via build.rs), tower-http (compression only for API JSON; static files are served pre-compressed), zip for export, tracing.
+- SQLite: WAL mode, `synchronous=NORMAL`, migrations at startup, one writer connection behind a mutex + small read pool (or `spawn_blocking`) – never block the async runtime.
+- Implement fractional indexing for `sortKey` (Base62) yourself + unit tests.
+- Wikilink parser (`[[Title]]`, `[[Title|Alias]]`, ignore code spans/code blocks) + link resolution including links that can be resolved later.
+- FTS5 table with triggers or manual sync; search with prefix matching, robust against special characters in the query (escape!).
 - SSE `/api/events` via tokio broadcast.
-- Login-Rate-Limit in-memory pro IP.
-- Konfiguration über env (siehe API.md). Lokal Default-Datenordner `./data`, wenn `/data` nicht existiert.
-- Integrationstests (`server/tests/`) mit echtem Router gegen temporäre DB: Auth an/aus, CRUD, 409-Konflikt, Move inkl. Zyklus-Ablehnung, Soft-Delete/Restore/Purge, Suche, Backlinks, Asset-Upload, Export-ZIP-Struktur.
-- Release-Profil: `lto = true`, `codegen-units = 1`, `opt-level = 3`, `strip = true`, `panic = "abort"`.
-- Muss mit `x86_64-unknown-linux-musl` (Alpine) bauen – keine Abhängigkeiten auf OpenSSL/System-Libs.
+- Login rate limit in-memory per IP.
+- Configuration via env (see API.md). Local default data folder `./data` if `/data` does not exist.
+- Integration tests (`server/tests/`) with the real router against a temporary DB: auth on/off, CRUD, 409 conflict, move incl. cycle rejection, soft delete/restore/purge, search, backlinks, asset upload, export ZIP structure.
+- Release profile: `lto = true`, `codegen-units = 1`, `opt-level = 3`, `strip = true`, `panic = "abort"`.
+- Must build with `x86_64-unknown-linux-musl` (Alpine) – no dependencies on OpenSSL/system libs.
 
-Fertig, wenn `cargo test` und `cargo clippy -- -D warnings` grün sind und `cargo run` auf :8080 läuft. Melde am Ende kurz: Struktur, Abweichungen vom Vertrag (sollte keine geben – bei Unklarheiten lieber fragen), offene Punkte.
+Done when `cargo test` and `cargo clippy -- -D warnings` are green and `cargo run` listens on :8080. At the end report briefly: structure, deviations from the contract (there should be none – if in doubt, better ask), open items.

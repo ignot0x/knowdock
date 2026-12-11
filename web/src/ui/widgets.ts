@@ -1,7 +1,7 @@
 /**
- * Kleine Formular-Bausteine für Canvas-Overlays (Einstellungen, Teilen): Layout-Cursor mit
- * Eingabefeld, Buttons, segmentierter Auswahl, Hinweisbox, Listenzeile, Code-Box und QR-Code.
- * Aktionen sind stabile Objekte (Hover/Pressed-Identität), der Cursor wird pro Frame wiederverwendet.
+ * Small form building blocks for canvas overlays (settings, share): layout cursor with
+ * input field, buttons, segmented control, notice box, list row, code box and QR code.
+ * Actions are stable objects (hover/pressed identity), the cursor is reused per frame.
  */
 import type { FontSpec, Renderer } from '../contracts';
 import { baseline, fit, label, textButton, textButtonWidth } from './draw';
@@ -22,14 +22,14 @@ export interface Btn {
   danger?: boolean;
 }
 
-/** Schlüssel der Farb-Tokens */
+/** Keys of the color tokens */
 type ColorKey = { [K in keyof Theme]: Theme[K] extends number ? K : never }[keyof Theme];
 
 export function mkBtn(label: string, run: () => void, primary = false, danger = false): Btn {
   return { label, act: { run }, primary, danger };
 }
 
-/** Farbe der Stärke-Segmente je Score (0 = zu kurz) */
+/** Color of the strength segments per score (0 = too short) */
 const METER_COLORS: ColorKey[] = ['danger', 'danger', 'warn', 'ok', 'ok'];
 
 export class Ctx {
@@ -39,13 +39,13 @@ export class Ctx {
   x = 0;
   w = 0;
   y = 0;
-  /** während einer laufenden Aktion sind Buttons gesperrt */
+  /** buttons are disabled while an action is running */
   busy = false;
   private wrapCache = new Map<string, string[]>();
 
   constructor(readonly h: Handler) {}
 
-  /** Umgebrochene Zeilen (gecacht, damit pro Frame nicht neu umbrochen wird) */
+  /** Wrapped lines (cached, so they are not re-wrapped every frame) */
   private wrapLines(t: string, font: FontSpec, w: number): string[] {
     const key = font.family + font.size + font.weight + '|' + Math.round(w) + '|' + t;
     let out = this.wrapCache.get(key);
@@ -70,7 +70,7 @@ export class Ctx {
     this.y += 20;
   }
 
-  /** Fließtext (umbruchend) */
+  /** Body text (wrapping) */
   text(t: string, color: number = this.th.textMuted, font: FontSpec = fonts.ui): void {
     for (const line of this.wrapLines(t, font, this.w)) {
       this.r.text(line, this.x, this.y + 14, font, color);
@@ -79,7 +79,7 @@ export class Ctx {
     this.y += 4;
   }
 
-  /** Hinweis-/Fehlermeldung */
+  /** Notice/error message */
   note(t: string, err: boolean): void {
     const lines = this.wrapLines(t, fonts.ui, this.w - 24);
     const h = Math.max(1, lines.length) * 20 + 16;
@@ -93,7 +93,7 @@ export class Ctx {
     this.y += h + 12;
   }
 
-  /** Beschriftetes Eingabefeld */
+  /** Labeled input field */
   field(lbl: string, f: TextField): void {
     label(this.r, lbl, this.x, this.y + 10, this.th.textFaint);
     this.y += 18;
@@ -103,7 +103,7 @@ export class Ctx {
     this.y += 44;
   }
 
-  /** Zeile von Buttons (linksbündig) */
+  /** Row of buttons (left-aligned) */
   buttons(...items: (Btn | null)[]): void {
     let bx = this.x;
     for (const b of items) {
@@ -117,7 +117,7 @@ export class Ctx {
     this.y += 40;
   }
 
-  /** Segmentierte Auswahl (optional rechtsbündig) */
+  /** Segmented control (optionally right-aligned) */
   seg(options: string[], sel: number, acts: Act[], right = false, compact = false): void {
     const h = compact ? 28 : 32;
     const pad = compact ? 20 : 28;
@@ -139,7 +139,7 @@ export class Ctx {
     this.y += h + (compact ? 0 : 8);
   }
 
-  /** Passwort-Stärke */
+  /** Password strength */
   meter(pw: string): void {
     const s = passwordStrength(pw);
     const segW = (this.w - 12) / 4;
@@ -158,7 +158,7 @@ export class Ctx {
     this.y += 24;
   }
 
-  /** Monospace-Box (Befehle, Tokens, Links) */
+  /** Monospace box (commands, tokens, links) */
   code(text: string): void {
     const pad = 10;
     const lines = this.wrapLines(text, fontsX.codeSmall, this.w - pad * 2);
@@ -173,7 +173,7 @@ export class Ctx {
     this.y += h + 8;
   }
 
-  /** Listenzeile: Titel + Metazeile, rechts Buttons */
+  /** List row: title + meta line, buttons on the right */
   row(title: string, sub: string, btns: Btn[]): void {
     let bw = 0;
     for (const b of btns) bw += textButtonWidth(this.r, b.label) + 8;
@@ -191,7 +191,7 @@ export class Ctx {
     this.r.fillRect(this.x, this.y - 1, this.w, 1, this.th.line);
   }
 
-  /** QR-Code (dunkel auf weiß, mit Ruhezone) */
+  /** QR code (dark on white, with quiet zone) */
   qr(qr: QrCode, m: number): void {
     const q = 4;
     const size = (qr.size + q * 2) * m;
@@ -204,7 +204,7 @@ export class Ctx {
         if (dark) {
           if (start < 0) start = col;
         } else if (start >= 0) {
-          // zusammenhängende dunkle Module einer Zeile zu einem Rechteck zusammenfassen
+          // merge contiguous dark modules of a row into one rectangle
           this.r.fillRect(x + (start + q) * m, this.y + (row + q) * m, (col - start) * m, m, 0x000000ff);
           start = -1;
         }

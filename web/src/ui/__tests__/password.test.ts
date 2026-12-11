@@ -1,31 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_LEN, MIN_LEN, passwordError, passwordStrength } from '../password';
 
-describe('Passwort-Stärke', () => {
-  it('zu kurze Passwörter erhalten 0 und einen Hinweis', () => {
+describe('Password strength', () => {
+  it('too short passwords get 0 and a hint', () => {
     const s = passwordStrength('Ab1!');
     expect(s.score).toBe(0);
-    expect(s.label).toBe('zu kurz');
-    expect(s.hint).toContain(`${MIN_LEN - 4} Zeichen`);
+    expect(s.label).toBe('too short');
+    expect(s.hint).toContain(`${MIN_LEN - 4} more characters`);
     expect(passwordStrength('').score).toBe(0);
   });
-  it('häufige Passwörter sind schwach', () => {
+  it('common passwords are weak', () => {
     expect(passwordStrength('passwort123').score).toBe(1);
     expect(passwordStrength('Passwort123').score).toBe(1);
     expect(passwordStrength('1234567890').score).toBe(1);
   });
-  it('lange, vielfältige Passwörter sind stark', () => {
-    const s = passwordStrength('Tr0ub4dor&3-korrekt!');
+  it('long, varied passwords are strong', () => {
+    const s = passwordStrength('Tr0ub4dor&3-correct!');
     expect(s.score).toBe(4);
-    expect(s.label).toBe('stark');
+    expect(s.label).toBe('strong');
     expect(s.hint).toBe('');
   });
-  it('Wiederholungen und reine Ziffern werden abgewertet', () => {
+  it('repetitions and digits only are penalized', () => {
     expect(passwordStrength('aaaaaaaaaa').score).toBe(1);
     expect(passwordStrength('1111111111').score).toBe(1);
     expect(passwordStrength('0123456789').score).toBe(1);
   });
-  it('längere Passwörter sind nie schwächer', () => {
+  it('longer passwords are never weaker', () => {
     const base = 'Xy7#';
     let prev = 0;
     for (let n = MIN_LEN; n <= 24; n += 2) {
@@ -34,17 +34,17 @@ describe('Passwort-Stärke', () => {
       prev = s.score;
     }
   });
-  it('zu lange Passwörter erhalten 0', () => {
+  it('too long passwords get 0', () => {
     expect(passwordStrength('a'.repeat(MAX_LEN + 1)).score).toBe(0);
   });
 });
 
 describe('passwordError', () => {
-  it('prüft Mindestlänge, Höchstlänge und Wiederholung', () => {
-    expect(passwordError('kurz')).toContain(`${MIN_LEN}`);
+  it('checks minimum length, maximum length and repeat', () => {
+    expect(passwordError('short')).toContain(`${MIN_LEN}`);
     expect(passwordError('a'.repeat(MAX_LEN + 1))).toContain(`${MAX_LEN}`);
-    expect(passwordError('GutesPasswort1!', 'GutesPasswort1?')).toContain('stimmen nicht überein');
-    expect(passwordError('GutesPasswort1!', 'GutesPasswort1!')).toBeNull();
-    expect(passwordError('GutesPasswort1!')).toBeNull();
+    expect(passwordError('GoodPassword1!', 'GoodPassword1?')).toContain('do not match');
+    expect(passwordError('GoodPassword1!', 'GoodPassword1!')).toBeNull();
+    expect(passwordError('GoodPassword1!')).toBeNull();
   });
 });

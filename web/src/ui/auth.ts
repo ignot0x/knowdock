@@ -1,6 +1,6 @@
 /**
- * Auth-Screens (einzige DOM-UI): Ersteinrichtung, Login (mit 2FA-Schritt), Einladung annehmen,
- * Passwort zurücksetzen. Schlicht, eckig, gleiche Farben wie die App, passwortmanager-freundlich.
+ * Auth screens (the only DOM UI): initial setup, login (with 2FA step), accept invite,
+ * reset password. Plain, square, same colors as the app, password-manager friendly.
  */
 import type { User } from '../contracts';
 import { ApiError, apiErrorText, type Api } from '../core/api';
@@ -11,11 +11,11 @@ export type AuthMode = 'setup' | 'login' | 'invite' | 'reset';
 
 export interface AuthOpts {
   mode: AuthMode;
-  /** Einladungs- bzw. Reset-Token (aus /invite/<token> oder /reset/<token>) */
+  /** Invite or reset token (from /invite/<token> or /reset/<token>) */
   token?: string;
-  /** Hinweis über dem Formular (z.B. „Sitzung abgelaufen“) */
+  /** Notice above the form (e.g. “Session expired”) */
   notice?: string;
-  /** aktuell angemeldeter Benutzer – Einladungslink öffnen, während man angemeldet ist */
+  /** currently logged-in user – opening an invite link while logged in */
   currentUser?: User | null;
 }
 
@@ -78,18 +78,18 @@ function styles(th: Theme): string {
 }
 
 const PASSWORD_FIELDS = (autofocus: boolean): string => `
-  <label for="kd-password">Passwort</label>
+  <label for="kd-password">Password</label>
   <input id="kd-password" name="password" type="password" autocomplete="new-password" minlength="${MIN_LEN}" required${autofocus ? ' autofocus' : ''} />
   <div class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   <div class="meter-label" id="kd-strength" aria-live="polite"></div>
-  <label for="kd-password2">Passwort wiederholen</label>
+  <label for="kd-password2">Repeat password</label>
   <input id="kd-password2" name="password-confirm" type="password" autocomplete="new-password" required />`;
 
 const EMAIL_ATTRS = 'type="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" required';
 
 /**
- * Zeigt den passenden Auth-Screen und löst mit dem angemeldeten Benutzer auf.
- * Einladung: `/invite/<token>`, Passwort zurücksetzen: `/reset/<token>` (Pfad im Browser).
+ * Shows the matching auth screen and resolves with the logged-in user.
+ * Invite: `/invite/<token>`, reset password: `/reset/<token>` (path in the browser).
  */
 export function showAuth(api: Api, opts: AuthOpts): Promise<User | null> {
   let pref: string | null = null;
@@ -104,7 +104,7 @@ export function showAuth(api: Api, opts: AuthOpts): Promise<User | null> {
   wrap.setAttribute('role', 'main');
   document.body.appendChild(wrap);
   document.documentElement.style.colorScheme = th.name;
-  // Fokus aus der App (versteckte Textarea) lösen, damit Tastatureingaben im Formular landen
+  // release focus from the app (hidden textarea) so keyboard input lands in the form
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 
   return new Promise<User | null>((resolve) => {
@@ -132,96 +132,96 @@ export function showAuth(api: Api, opts: AuthOpts): Promise<User | null> {
 
     const noteBox = (): string => {
       const parts: string[] = [];
-      // Hinweis auf das angemeldete Konto nur beim Konto-Wechsel (Einladung/Reset)
+      // notice about the logged-in account only when switching accounts (invite/reset)
       if (opts.currentUser && (view === 'invite' || view === 'reset')) {
-        parts.push(`Angemeldet als <b>${esc(opts.currentUser.name)}</b> (${esc(opts.currentUser.email)}). Wenn du fortfährst, wechselst du das Konto.`);
+        parts.push(`Logged in as <b>${esc(opts.currentUser.name)}</b> (${esc(opts.currentUser.email)}). If you continue, you will switch accounts.`);
       }
       if (notice) parts.push(esc(notice));
       return parts.length ? `<div class="note">${parts.join('<br>')}</div>` : '';
     };
     const backLink = (): string =>
       opts.currentUser && (view === 'invite' || view === 'reset')
-        ? '<div class="alt"><button type="button" class="link" data-act="app">Zurück zur App</button></div>'
+        ? '<div class="alt"><button type="button" class="link" data-act="app">Back to the app</button></div>'
         : '';
 
     const html = (): string => {
       switch (view) {
         case 'setup':
           return `<form autocomplete="on" novalidate>${BRAND}
-            <h1>Ersteinrichtung</h1>
-            <p class="sub">Lege das erste Konto an – es wird Administrator dieser Instanz.</p>
+            <h1>Initial setup</h1>
+            <p class="sub">Create the first account – it becomes the administrator of this instance.</p>
             ${noteBox()}
             <label for="kd-name">Name</label>
             <input id="kd-name" name="name" type="text" autocomplete="name" required autofocus />
-            <label for="kd-email">E-Mail</label>
+            <label for="kd-email">Email</label>
             <input id="kd-email" name="email" ${EMAIL_ATTRS} />
             ${PASSWORD_FIELDS(false)}
-            <button type="submit">Konto anlegen</button>
+            <button type="submit">Create account</button>
             <div class="err" role="alert"></div>
           </form>`;
         case 'login':
           return `<form autocomplete="on" novalidate>${BRAND}
-            <h1>Anmelden</h1>
+            <h1>Log in</h1>
             ${noteBox()}
-            <label for="kd-email">E-Mail</label>
+            <label for="kd-email">Email</label>
             <input id="kd-email" name="email" ${EMAIL_ATTRS} autofocus />
-            <label for="kd-password">Passwort</label>
+            <label for="kd-password">Password</label>
             <input id="kd-password" name="password" type="password" autocomplete="current-password" required />
-            <button type="submit">Anmelden</button>
+            <button type="submit">Log in</button>
             <div class="err" role="alert"></div>
             ${backLink()}
           </form>`;
         case 'totp':
           return `<form autocomplete="on" novalidate>${BRAND}
-            <h1>Zwei-Faktor-Bestätigung</h1>
-            <p class="sub">Gib den 6-stelligen Code aus deiner Authenticator-App ein.</p>
-            <label for="kd-email">E-Mail</label>
+            <h1>Two-factor verification</h1>
+            <p class="sub">Enter the 6-digit code from your authenticator app.</p>
+            <label for="kd-email">Email</label>
             <input id="kd-email" name="email" ${EMAIL_ATTRS} readonly />
             <label for="kd-totp">Code</label>
             <input id="kd-totp" name="totp" class="otp" type="text" inputmode="numeric" autocomplete="one-time-code"
               pattern="[0-9]*" maxlength="6" required autofocus />
-            <button type="submit">Bestätigen</button>
-            <div class="alt"><button type="button" class="link" data-act="backup">Backup-Code verwenden</button></div>
+            <button type="submit">Verify</button>
+            <div class="alt"><button type="button" class="link" data-act="backup">Use a backup code</button></div>
             <div class="err" role="alert"></div>
           </form>`;
         case 'backup':
           return `<form autocomplete="on" novalidate>${BRAND}
-            <h1>Backup-Code</h1>
-            <p class="sub">Jeder Backup-Code kann nur einmal verwendet werden.</p>
-            <label for="kd-backup">Backup-Code</label>
+            <h1>Backup code</h1>
+            <p class="sub">Each backup code can only be used once.</p>
+            <label for="kd-backup">Backup code</label>
             <input id="kd-backup" name="backup-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus />
-            <button type="submit">Bestätigen</button>
-            <div class="alt"><button type="button" class="link" data-act="totp">Authenticator-Code verwenden</button></div>
+            <button type="submit">Verify</button>
+            <div class="alt"><button type="button" class="link" data-act="totp">Use an authenticator code</button></div>
             <div class="err" role="alert"></div>
           </form>`;
         case 'invite':
           return `<form autocomplete="on" novalidate>${BRAND}
-            <h1>Einladung annehmen</h1>
-            <p class="sub">Erstelle dein Konto. Die Einladung ist einmalig gültig.</p>
+            <h1>Accept invite</h1>
+            <p class="sub">Create your account. The invite can only be used once.</p>
             ${noteBox()}
             <label for="kd-name">Name</label>
             <input id="kd-name" name="name" type="text" autocomplete="name" required autofocus />
-            <label for="kd-email">E-Mail</label>
+            <label for="kd-email">Email</label>
             <input id="kd-email" name="email" ${EMAIL_ATTRS}${inviteEmail ? ' readonly' : ''} />
             ${PASSWORD_FIELDS(false)}
-            <button type="submit">Konto erstellen</button>
+            <button type="submit">Create account</button>
             <div class="err" role="alert"></div>
             ${backLink()}
           </form>`;
         case 'invite-invalid':
           return `<form novalidate>${BRAND}
-            <h1>Einladung ungültig</h1>
-            <p class="sub">Dieser Einladungslink ist abgelaufen oder wurde bereits eingelöst. Bitte den Administrator um eine neue Einladung.</p>
-            <button type="button" class="link" data-act="login">Zur Anmeldung</button>
+            <h1>Invalid invite</h1>
+            <p class="sub">This invite link has expired or has already been used. Ask the administrator for a new invite.</p>
+            <button type="button" class="link" data-act="login">Go to login</button>
             ${backLink()}
           </form>`;
         case 'reset':
           return `<form autocomplete="on" novalidate>${BRAND}
-            <h1>Neues Passwort</h1>
-            <p class="sub">Lege ein neues Passwort fest. Zwei-Faktor-Schutz und bestehende Sitzungen werden dabei zurückgesetzt.</p>
+            <h1>New password</h1>
+            <p class="sub">Set a new password. Two-factor protection and existing sessions will be reset.</p>
             ${noteBox()}
             ${PASSWORD_FIELDS(true)}
-            <button type="submit">Passwort speichern</button>
+            <button type="submit">Save password</button>
             <div class="err" role="alert"></div>
             ${backLink()}
           </form>`;
@@ -278,28 +278,28 @@ export function showAuth(api: Api, opts: AuthOpts): Promise<User | null> {
         setBusy(true);
         try {
           if (view === 'setup') {
-            if (!name!.value.trim()) { setErr('Bitte gib deinen Namen ein.'); return; }
+            if (!name!.value.trim()) { setErr('Please enter your name.'); return; }
             email = em!.value.trim();
-            if (!EMAIL_RE.test(email)) { setErr('Bitte gib eine gültige E-Mail-Adresse ein.'); return; }
+            if (!EMAIL_RE.test(email)) { setErr('Please enter a valid email address.'); return; }
             const pe = passwordError(pw!.value, pw2!.value);
             if (pe) { setErr(pe); return; }
             finish(await api.setup({ email, name: name!.value.trim(), password: pw!.value }));
           } else if (view === 'login') {
             email = em!.value.trim();
-            if (!email || !pw!.value) { setErr('Bitte E-Mail und Passwort eingeben.'); return; }
+            if (!email || !pw!.value) { setErr('Please enter email and password.'); return; }
             const res = await api.login({ email, password: pw!.value });
             if (res.totpRequired && res.ticket) { ticket = res.ticket; go('totp'); }
             else if (res.user) finish(res.user);
-            else setErr('Anmeldung fehlgeschlagen.');
+            else setErr('Login failed.');
           } else if (view === 'totp' || view === 'backup') {
             const code = (view === 'totp' ? otp!.value : backup!.value).trim();
-            if (code.replace(/[\s-]/g, '').length < 6) { setErr(view === 'totp' ? 'Bitte gib den 6-stelligen Code ein.' : 'Bitte gib einen Backup-Code ein.'); return; }
+            if (code.replace(/[\s-]/g, '').length < 6) { setErr(view === 'totp' ? 'Please enter the 6-digit code.' : 'Please enter a backup code.'); return; }
             const res = await api.loginTotp({ ticket, code });
             finish(res.user);
           } else if (view === 'invite') {
-            if (!name!.value.trim()) { setErr('Bitte gib deinen Namen ein.'); return; }
+            if (!name!.value.trim()) { setErr('Please enter your name.'); return; }
             email = em!.value.trim();
-            if (!EMAIL_RE.test(email)) { setErr('Bitte gib eine gültige E-Mail-Adresse ein.'); return; }
+            if (!EMAIL_RE.test(email)) { setErr('Please enter a valid email address.'); return; }
             const pe = passwordError(pw!.value, pw2!.value);
             if (pe) { setErr(pe); return; }
             finish(await api.register({ token: opts.token ?? '', email, name: name!.value.trim(), password: pw!.value }));
@@ -307,11 +307,11 @@ export function showAuth(api: Api, opts: AuthOpts): Promise<User | null> {
             const pe = passwordError(pw!.value, pw2!.value);
             if (pe) { setErr(pe); return; }
             await api.resetPassword({ token: opts.token ?? '', password: pw!.value });
-            go('login', 'Das Passwort wurde geändert. Bitte melde dich an.');
+            go('login', 'The password has been changed. Please log in.');
           }
         } catch (ex) {
           if (view === 'setup' && ex instanceof ApiError && ex.status === 409) {
-            go('login', 'Die Einrichtung wurde bereits durchgeführt. Bitte melde dich an.');
+            go('login', 'Setup has already been completed. Please log in.');
             return;
           }
           if (view === 'invite' && ex instanceof ApiError && ex.status === 404) { go('invite-invalid'); return; }
@@ -328,7 +328,7 @@ export function showAuth(api: Api, opts: AuthOpts): Promise<User | null> {
         const otp = $<HTMLInputElement>('#kd-totp');
         const digits = (s: string): string => s.replace(/\D/g, '').slice(0, 6);
         const send = (): void => { if (!busy) form.requestSubmit(); };
-        // Auto-Submit, sobald 6 Ziffern da sind
+        // auto-submit as soon as 6 digits are entered
         otp.addEventListener('input', () => {
           const d = digits(otp.value);
           if (d !== otp.value) otp.value = d;
@@ -343,7 +343,7 @@ export function showAuth(api: Api, opts: AuthOpts): Promise<User | null> {
             otp.value = d;
             send();
           } else if (t.replace(/[\s-]/g, '').length >= 6) {
-            backupCode = t; // sieht nach Backup-Code aus
+            backupCode = t; // looks like a backup code
             go('backup');
           } else otp.value = d;
         });
@@ -357,14 +357,14 @@ export function showAuth(api: Api, opts: AuthOpts): Promise<User | null> {
 
     const start = async (): Promise<void> => {
       if (opts.mode === 'invite') {
-        wrap.innerHTML = `<form>${BRAND}<p class="sub">Lädt …</p></form>`;
+        wrap.innerHTML = `<form>${BRAND}<p class="sub">Loading…</p></form>`;
         try {
           const info = await api.invite(opts.token ?? '');
           inviteEmail = info.email;
           if (inviteEmail) email = inviteEmail;
         } catch (ex) {
           if (ex instanceof ApiError && ex.status === 404) view = 'invite-invalid';
-          else notice = `${apiErrorText(ex)} Bitte lade die Seite neu.`;
+          else notice = `${apiErrorText(ex)} Please reload the page.`;
         }
       }
       if (!dead) render();

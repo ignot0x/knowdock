@@ -1,4 +1,4 @@
-/** Listen-Menü (Kontextmenü, Slash-Menü, Autocomplete, „⋯“-Menü). Eckig, harter Schatten. */
+/** List menu (context menu, slash menu, autocomplete, “⋯” menu). Square corners, hard shadow. */
 import type { Renderer } from '../contracts';
 import { invalidate } from '../core/scheduler';
 import { baseline, fit, icon, label, panel, type IconName } from './draw';
@@ -10,12 +10,12 @@ export interface MenuItem {
   label: string;
   hint?: string;
   icon?: IconName;
-  /** Emoji/Zeichen statt Icon */
+  /** Emoji/character instead of an icon */
   glyph?: string;
   danger?: boolean;
-  /** Abschnitts-Überschrift (nicht wählbar) */
+  /** Section heading (not selectable) */
   header?: boolean;
-  /** Fuzzy-Treffer-Indizes im Label */
+  /** Fuzzy match indices in the label */
   matches?: number[];
   action?: () => void;
 }
@@ -23,13 +23,13 @@ export interface MenuItem {
 export class Menu implements Handler {
   items: MenuItem[] = [];
   sel = 0;
-  /** Editor bekommt weiterhin Tastatureingaben (Slash/Autocomplete) */
+  /** Editor keeps receiving keyboard input (slash/autocomplete) */
   passthrough = false;
   onClose: (() => void) | null = null;
   title = '';
   private x = 0;
   private y = 0;
-  /** Anker unterhalb dieser Höhe (für Platzierung über dem Anker, wenn unten kein Platz) */
+  /** Anchor below this height (for placement above the anchor when there is no room below) */
   private anchorH = 0;
   private rx = 0;
   private ry = 0;

@@ -1,7 +1,7 @@
 /**
- * Block-Layout: erzeugt pro Block gecachte Zeichen-Items, Text-Boxen mit
- * Quelltext↔Anzeige-Mapping (für Caret, Selektion, Hit-Test) und klickbare Bereiche.
- * Markdown-Syntax wird NIE angezeigt – auch nicht im Block mit dem Caret.
+ * Block layout: produces cached draw items per block, text boxes with
+ * source↔display mapping (for caret, selection, hit testing) and clickable areas.
+ * Markdown syntax is NEVER shown – not even in the block with the caret.
  */
 import type { Color, FontSpec, ImageHandle, Renderer, TextRun } from '../../contracts';
 import { calloutPrefixLen, quotePrefixLen, type Block } from '../../core/md/blocks';
@@ -30,35 +30,35 @@ export interface Item {
 }
 
 export interface Row {
-  /** relativ zum Block */
+  /** relative to the block */
   y: number;
   h: number;
   base: number;
-  /** x-Versatz der Zeile innerhalb der Box (Ausrichtung) */
+  /** x offset of the row inside the box (alignment) */
   x0: number;
   dStart: number;
   dEnd: number;
-  /** x je Anzeige-Index dStart..dEnd (relativ zu box.x + x0) */
+  /** x per display index dStart..dEnd (relative to box.x + x0) */
   xs: Float32Array;
 }
 
 export interface TBox {
-  /** Zeile relativ zum Blockanfang */
+  /** line relative to the block start */
   line: number;
   sStart: number;
   sEnd: number;
-  /** Quelltext-Spalte (relativ zu sStart) → Anzeige-Index */
+  /** source column (relative to sStart) → display index */
   s2d: Int32Array;
-  /** Anzeige-Index → absolute Quelltext-Spalte (kanonische Caret-Positionen) */
+  /** display index → absolute source column (canonical caret positions) */
   d2s: Int32Array;
-  /** sichtbarer Text */
+  /** visible text */
   disp: string;
   rows: Row[];
   x: number;
   y: number;
   w: number;
   h: number;
-  /** Tabelle: Zeilenindex*1000 + Spalte, sonst -1 */
+  /** table: row index*1000 + column, otherwise -1 */
   cell: number;
 }
 
@@ -71,9 +71,9 @@ export interface Hot {
   h: number;
   kind: HotKind;
   href: string;
-  /** relative Zeile */
+  /** relative line */
   line: number;
-  /** Quelltext-Spalte des sichtbaren Bereichs (für Link-Bearbeitung) */
+  /** source column of the visible range (for link editing) */
   src: number;
 }
 
@@ -86,7 +86,7 @@ export interface TableGeom {
   colW: number[];
   rowY: number[];
   rowH: number[];
-  /** rel. Quelltextzeile je Tabellenzeile (0 = Kopf) */
+  /** relative source line per table row (0 = header) */
   rowLine: number[];
   align: Align[];
 }
@@ -112,7 +112,7 @@ export interface LCtx {
   image(url: string): ImageHandle;
 }
 
-// ------------------------------------------------------------------ Fonts / Metriken
+// ------------------------------------------------------------------ Fonts / metrics
 
 const variantCache = new Map<string, FontSpec>();
 export function variant(base: FontSpec, flags: number): FontSpec {
@@ -146,11 +146,11 @@ export const CODE_LH = lineH(fonts.code, leading.code);
 const LIST_INDENT = 24;
 const PARA_PAD = 1;
 
-// ------------------------------------------------------------------ Text-Box
+// ------------------------------------------------------------------ Text box
 
 interface BoxOpts {
   raw: boolean;
-  /** Quelltext bis hierhin ist Präfix-Syntax (wird immer ausgeblendet) */
+  /** source up to here is prefix syntax (always hidden) */
   markTo: number;
   font: FontSpec;
   color: Color;
@@ -161,22 +161,22 @@ interface BoxOpts {
   extraFlags: number;
   align: Align;
   cell: number;
-  /** Syntax-Tokens der Zeile (Codeblock): Zeichnen pro Token-Lauf */
+  /** syntax tokens of the line (code block): draw per token run */
   toks?: Uint32Array | null;
-  /** Farben je Token-Art */
+  /** colours per token kind */
   tokCols?: Record<TokKind, Color> | null;
 }
 
 const RAW_SPAN: Span[] = [];
 
-// ------------------------------------------------------------------ Syntax-Tokens (pro Block gecacht)
+// ------------------------------------------------------------------ Syntax tokens (cached per block)
 
 interface TokLine {
   src: string;
-  /** Zustand am Zeilenanfang */
+  /** state at the start of the line */
   start: number;
   toks: Uint32Array;
-  /** Zustand am Zeilenende */
+  /** state at the end of the line */
   end: number;
 }
 
@@ -188,8 +188,8 @@ interface TokCache {
 const tokCache = new WeakMap<Block, TokCache>();
 
 /**
- * Tokens der Codezeilen [from, to) eines Blocks. Nur Zeilen, deren Text oder Eingangszustand sich
- * geändert hat, werden neu zerlegt (der Cache hängt am Block-Objekt und wird am Quelltext geprüft).
+ * Tokens of the code lines [from, to) of a block. Only lines whose text or entry state has
+ * changed are re-tokenized (the cache hangs off the block object and is checked against the source).
  */
 export function tokensFor(b: Block, lang: string, lines: string[], from: number, to: number): TokCache {
   let c = tokCache.get(b);
@@ -239,7 +239,7 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
     for (let i = 0; i < inl.length; i++) spans.push(inl[i]);
   }
 
-  // Sichtbarer Text + Mapping Quelltext ↔ Anzeige (Syntax ist immer ausgeblendet)
+  // visible text + source ↔ display mapping (syntax is always hidden)
   const map = buildVisMap(s, s0, s1, spans);
   const { s2d, d2s, disp } = map;
   const runs: TextRun[] = [];
@@ -265,7 +265,7 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
     }
   }
 
-  // Umbruch
+  // Wrapping
   let wl: { start: number; end: number }[];
   if (!disp.length) wl = [{ start: 0, end: 0 }];
   else if (runs.length === 1) wl = r.wrap(disp, runs[0].font, o.maxW);
@@ -277,7 +277,7 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
   const fm = r.fontMetrics(o.font);
   const toks = o.toks ?? null;
   const tokCols = o.tokCols ?? null;
-  /** laufender Token-Index (Tokens sind aufsteigend, die Zeilen laufen in Anzeige-Reihenfolge) */
+  /** running token index (tokens are ascending, rows run in display order) */
   let ti = 0;
   for (let li = 0; li < wl.length; li++) {
     const dStart = li === 0 ? 0 : wl[li].start;
@@ -299,11 +299,11 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
       const w = cp[b - a];
       const flags = runFlags[ri];
       const col = colorFor(th, flags, o.color);
-      // Items vorerst relativ; x wird nach Ausrichtung gesetzt
+      // items relative for now; x is set after alignment
       if (flags & CODE) bgItems.push(item(K_RECT, acc - 2, rowY + 3, w + 4, o.lh - 6, th.codeBg));
       if (flags & HIGHLIGHT) bgItems.push(item(K_RECT, acc - 1, rowY + 2, w + 2, o.lh - 4, withAlpha(th.accent, 0.24)));
       if (toks && tokCols) {
-        // Zeichnen pro Token-Lauf
+        // draw per token run
         const nt = toks.length;
         let k = a;
         while (k < b) {
@@ -312,7 +312,7 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
           const kind = toks[ti] & 0xff;
           let e = k + 1;
           while (e < b && (ti + 1 >= nt || (toks[ti + 1] >>> 8) > d2s[e])) e++;
-          // führenden Leerraum nicht mitzeichnen, aber seine Breite einrechnen
+          // do not draw leading whitespace, but include its width
           const seg = disp.slice(k, e);
           const txt = seg.trimEnd();
           const lead = seg.length - seg.trimStart().length;
@@ -359,7 +359,7 @@ function buildBox(L: LCtx, lay: BlockLayout, relLine: number, s: string, s0: num
   return box;
 }
 
-// ------------------------------------------------------------------ Blöcke
+// ------------------------------------------------------------------ Blocks
 
 function headingFont(level: number): FontSpec {
   return level === 1 ? fonts.h1 : level === 2 ? fonts.h2 : level === 3 ? fonts.h3 : fonts.h4;
@@ -379,8 +379,8 @@ function newLayout(width: number, themeId: number): BlockLayout {
 }
 
 /**
- * Layoutet einen Block. Markdown-Syntax wird immer ausgeblendet; das Layout hängt daher nicht
- * mehr vom Caret ab (Cache bleibt über Cursor-Bewegungen hinweg gültig).
+ * Lays out a block. Markdown syntax is always hidden, so the layout no longer
+ * depends on the caret (the cache stays valid across cursor movements).
  */
 export function layoutBlock(L: LCtx, b: Block, W: number): BlockLayout {
   const lay = newLayout(W, L.themeId);
@@ -485,10 +485,10 @@ export function layoutBlock(L: LCtx, b: Block, W: number): BlockLayout {
       const pad = 12;
       const mt = 6;
       let y = mt + pad;
-      // Fences sind Syntax: nur die Codezeilen selbst bekommen eine Box (kein Caret in den Fences)
+      // Fences are syntax: only the code lines themselves get a box (no caret in the fences)
       const from = 1;
       const to = b.closed ? b.count - 1 : b.count;
-      // Tokens der Codezeilen (ohne Fences); ohne Sprache kein Highlighting
+      // tokens of the code lines (without fences); no language, no highlighting
       const toks = b.info ? tokensFor(b, b.info, lines, b.start + 1, b.start + b.count - (b.closed ? 1 : 0)) : null;
       const tokCols = toks ? tokColors(th) : null;
       for (let i = from; i < to; i++) {
@@ -512,7 +512,7 @@ export function layoutBlock(L: LCtx, b: Block, W: number): BlockLayout {
       break;
     }
     case 'hr': {
-      // reine Syntax-Zeile: keine Box → der Caret kann hier nicht stehen
+      // pure syntax line: no box → the caret cannot be placed here
       lay.fg.push(item(K_RECT, 0, 14, W, 1, th.lineStrong));
       lay.height = 28;
       break;
@@ -533,7 +533,7 @@ export function layoutBlock(L: LCtx, b: Block, W: number): BlockLayout {
         const h = 120;
         lay.bg.push(item(K_RECT, 0, y, W, h, th.codeBg));
         lay.bg.push(item(K_STROKE, 0, y, W, h, th.line));
-        const lbl = img.failed ? 'BILD NICHT GEFUNDEN' : 'BILD LÄDT …';
+        const lbl = img.failed ? 'IMAGE NOT FOUND' : 'IMAGE LOADING…';
         const lw = r.measure(lbl, fonts.uiLabel);
         lay.fg.push(item(K_TEXT, (W - lw) / 2, y + h / 2 + 4, lw, 0, img.failed ? th.danger : th.textFaint, lbl, fonts.uiLabel));
         y += h;
@@ -559,7 +559,7 @@ function layoutTable(L: LCtx, lay: BlockLayout, b: Block, W: number): void {
   const cellsPerRow = rowLine.map((rl) => splitRow(lines[b.start + rl]));
   const PADX = 10;
   const PADY = 6;
-  // natürliche Spaltenbreiten
+  // natural column widths
   const nat: number[] = new Array(nCols).fill(48);
   for (let ri = 0; ri < cellsPerRow.length; ri++) {
     const cells = cellsPerRow[ri];
@@ -603,16 +603,16 @@ function layoutTable(L: LCtx, lay: BlockLayout, b: Block, W: number): void {
     y += maxH + PADY * 2;
   }
   const h = y - mt;
-  // Gitter
+  // Grid
   lay.bg.unshift(item(K_RECT, 0, mt, tw, rowH[0], th.codeBg));
   lay.fg.push(item(K_STROKE, 0, mt, tw, h, th.lineStrong));
   for (let ri = 1; ri < rowY.length; ri++) lay.fg.push(item(K_RECT, 0, rowY[ri], tw, 1, ri === 1 ? th.lineStrong : th.line));
   for (let c = 1; c < nCols; c++) lay.fg.push(item(K_RECT, colX[c], mt, 1, h, th.line));
   lay.table = { x: 0, y: mt, w: tw, h, colX, colW, rowY, rowH, rowLine, align: model.align };
-  lay.height = mt + h + 28; // Platz für „+ Zeile“
+  lay.height = mt + h + 28; // room for "+ Row"
 }
 
-/** Schätzung ohne Layout (für Virtualisierung) */
+/** Estimate without layout (for virtualization) */
 export function estimateHeight(b: Block, lines: string[], W: number): number {
   const cpl = Math.max(20, W / 8.6);
   switch (b.type) {

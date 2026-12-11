@@ -1,6 +1,6 @@
 /**
- * Store/Sync: Seitenbaum (eigene Seiten + geteilte Teilbäume), geöffnete Seite, debounced Autosave
- * mit rev, Konflikte (409), SSE-Live-Updates, Offline-Queue (IndexedDB) und Seiten-Cache.
+ * Store/sync: page tree (own pages + shared subtrees), open page, debounced autosave
+ * with rev, conflicts (409), SSE live updates, offline queue (IndexedDB) and page cache.
  */
 import type { Page, PageMeta, ServerEvent, SharedRoot } from '../contracts';
 import { ApiError, ConflictError, NetworkError, type Api, type ConnState, type PageRole } from './api';
@@ -10,7 +10,7 @@ export type SaveState = 'saved' | 'pending' | 'saving' | 'offline' | 'conflict' 
 
 export type StoreEvent =
   | { type: 'tree' }
-  /** Seite (neu) in den Editor laden; remote = Aktualisierung von außen */
+  /** load the page (anew) into the editor; remote = update from outside */
   | { type: 'page'; page: Page; remote: boolean }
   | { type: 'status' }
   | { type: 'conflict' }
@@ -21,7 +21,7 @@ interface Pending {
   title?: string;
   icon?: string | null;
   content?: string;
-  /** liefert den aktuellen Inhalt erst beim Senden (vermeidet join() pro Tastendruck) */
+  /** provides the current content only when sending (avoids join() per keystroke) */
   contentFn?: () => string;
 }
 
@@ -39,7 +39,7 @@ function cmpKey(a: PageMeta, b: PageMeta): number {
 
 export class Store {
   pages = new Map<string, PageMeta>();
-  /** Wurzeln der mit mir geteilten Teilbäume (fremde Seiten) */
+  /** roots of the subtrees shared with me (foreign pages) */
   sharedRoots: SharedRoot[] = [];
   treeVersion = 0;
   treeLoaded = false;
@@ -88,7 +88,7 @@ export class Store {
     for (const l of this.listeners) l(e);
   }
 
-  // ---------------------------------------------------------------- Baum
+  // ---------------------------------------------------------------- Tree
 
   async loadTree(): Promise<void> {
     const prev = this.currentId;
@@ -112,7 +112,7 @@ export class Store {
     this.treeLoaded = true;
     this.treeChanged();
     this.updateState();
-    // Seite ist nicht mehr zugänglich (z.B. Freigabe entzogen)
+    // page is no longer accessible (e.g. share revoked)
     if (had && prev !== null && !this.pages.has(prev)) {
       this.currentId = null;
       this.current = null;
@@ -141,14 +141,14 @@ export class Store {
   applyMeta(m: PageMeta, force = false): void {
     const old = this.pages.get(m.id);
     if (old && !force && old.rev > m.rev) return;
-    // lokale, noch nicht gespeicherte Titel/Icons nicht überschreiben
+    // do not overwrite local, not yet saved titles/icons
     const p = this.pending.get(m.id);
     const merged = { ...m };
     if (p?.title !== undefined) merged.title = p.title;
     if (p?.icon !== undefined) merged.icon = p.icon;
     this.pages.set(m.id, merged);
     if (this.current && this.current.id === m.id) {
-      // rev der geöffneten Seite NICHT anheben: sie bezieht sich auf den geladenen Inhalt
+      // do NOT raise the rev of the open page: it refers to the loaded content
       this.current.title = merged.title;
       this.current.icon = merged.icon;
       this.current.parentId = m.parentId;
@@ -158,12 +158,12 @@ export class Store {
     this.saveTreeSoon();
   }
 
-  /** Kinder einer Seite, sortiert nach sortKey. children(null) = eigene Wurzeln (ohne geteilte Teilbäume). */
+  /** Children of a page, sorted by sortKey. children(null) = own roots (without shared subtrees). */
   children(parentId: string | null): PageMeta[] {
     if (this.kidsVersion !== this.treeVersion) {
       this.kids.clear();
       for (const p of this.pages.values()) {
-        if (p.parentId === null && this.sharedIds.has(p.id)) continue; // fremde Teilbäume separat
+        if (p.parentId === null && this.sharedIds.has(p.id)) continue; // foreign subtrees separately
         const k = p.parentId && this.pages.has(p.parentId) ? p.parentId : null;
         let arr = this.kids.get(k);
         if (!arr) this.kids.set(k, (arr = []));
@@ -175,7 +175,7 @@ export class Store {
     return this.kids.get(parentId) ?? EMPTY;
   }
 
-  /** Wurzeln der mit mir geteilten Teilbäume (in der Reihenfolge des Servers) */
+  /** Roots of the subtrees shared with me (in the order of the server) */
   sharedPages(): PageMeta[] {
     const out: PageMeta[] = [];
     for (const r of this.sharedRoots) {
@@ -185,12 +185,12 @@ export class Store {
     return out;
   }
 
-  /** Besitzer einer geteilten Wurzel */
+  /** Owner of a shared root */
   sharedOwner(id: string): string {
     return this.sharedRoots.find((r) => r.id === id)?.ownerName ?? '';
   }
 
-  /** Oberste Seite des Teilbaums, in dem die Seite liegt */
+  /** Topmost page of the subtree the page is in */
   rootOf(id: string): string | null {
     let p = this.pages.get(id);
     if (!p) return null;
@@ -202,31 +202,31 @@ export class Store {
     return p.id;
   }
 
-  // ---------------------------------------------------------------- Berechtigungen
+  // ---------------------------------------------------------------- Permissions
 
   role(id: string | null): PageRole | null {
     return id ? this.pages.get(id)?.role ?? null : null;
   }
 
-  /** Inhalt/Titel/Icon ändern */
+  /** Change content/title/icon */
   canEdit(id: string | null): boolean {
     const r = this.role(id);
     return r === 'owner' || r === 'edit';
   }
 
-  /** Unterseite anlegen (Wurzelebene immer) */
+  /** Create subpage (root level always) */
   canCreate(parentId: string | null): boolean {
     return parentId === null || this.canEdit(parentId);
   }
 
-  /** In den Papierkorb legen (die Freigabe-Wurzel eines fremden Teilbaums nicht) */
+  /** Move to trash (not the share root of a foreign subtree) */
   canDelete(id: string): boolean {
     const p = this.pages.get(id);
     if (!p || p.role === 'read') return false;
     return p.role === 'owner' || !this.sharedIds.has(id);
   }
 
-  /** Verschieben: eigene Seiten nur in den eigenen Baum, fremde nur innerhalb ihres Teilbaums */
+  /** Move: own pages only into the own tree, foreign ones only within their subtree */
   canMove(id: string, parentId: string | null): boolean {
     const p = this.pages.get(id);
     if (!p || p.role === 'read') return false;
@@ -245,7 +245,7 @@ export class Store {
     return this.children(id).length > 0;
   }
 
-  /** Vorfahren (Wurzel zuerst), ohne die Seite selbst */
+  /** Ancestors (root first), without the page itself */
   ancestors(id: string): PageMeta[] {
     const out: PageMeta[] = [];
     let p = this.pages.get(id);
@@ -285,7 +285,7 @@ export class Store {
     this.treeChanged();
   }
 
-  // ---------------------------------------------------------------- Seiten
+  // ---------------------------------------------------------------- Pages
 
   async open(id: string): Promise<void> {
     this.flush();
@@ -313,9 +313,9 @@ export class Store {
       if (e instanceof NetworkError) {
         this.offline = true;
         this.updateState();
-        if (!cached) this.emit({ type: 'error', message: 'Offline – Seite ist nicht im Cache' });
+        if (!cached) this.emit({ type: 'error', message: 'Offline – page is not in the cache' });
       } else if (e instanceof ApiError && e.status === 404) {
-        this.emit({ type: 'error', message: 'Seite nicht gefunden' });
+        this.emit({ type: 'error', message: 'Page not found' });
         this.pages.delete(id);
         this.treeChanged();
         if (this.currentId === id) this.emit({ type: 'current-deleted' });
@@ -323,9 +323,9 @@ export class Store {
     }
   }
 
-  /** Lokale Änderung vormerken (debounced Autosave). */
+  /** Note a local change (debounced autosave). */
   edit(id: string, patch: Pending): void {
-    if (!this.canEdit(id)) return; // nur lesen
+    if (!this.canEdit(id)) return; // read-only
     const p = this.pending.get(id) ?? {};
     if (patch.title !== undefined) p.title = patch.title;
     if (patch.icon !== undefined) p.icon = patch.icon;
@@ -350,13 +350,13 @@ export class Store {
     this.timer = window.setTimeout(() => this.flush(), ms);
   }
 
-  /** Sendet alle vorgemerkten Änderungen sofort. */
+  /** Sends all noted changes immediately. */
   flush(): void {
     clearTimeout(this.timer);
     for (const [id, p] of [...this.pending]) {
       if (this.inflight.has(id) || (this.conflict && this.conflict.id === id)) continue;
       this.pending.delete(id);
-      if (!this.canEdit(id)) continue; // z.B. Freigabe auf „nur lesen“ geändert
+      if (!this.canEdit(id)) continue; // e.g. share changed to "read-only"
       void this.send(id, p);
     }
     this.updateState();
@@ -386,7 +386,7 @@ export class Store {
         if (snap.content !== undefined) this.current.content = snap.content;
       }
       this.applyMeta(page);
-      // Cache mit gesendetem Stand
+      // cache with the sent state
       if (snap.content !== undefined || this.current?.id === id) {
         void idb.putPage(this.current?.id === id ? { ...this.current } : page);
       }
@@ -412,14 +412,14 @@ export class Store {
         this.retryTimer = window.setTimeout(() => this.flush(), 5000);
       } else {
         this.lastError = e instanceof Error ? e.message : String(e);
-        this.emit({ type: 'error', message: 'Speichern fehlgeschlagen: ' + this.lastError });
+        this.emit({ type: 'error', message: 'Saving failed: ' + this.lastError });
         this.saveState = 'error';
       }
     }
     this.updateState();
   }
 
-  /** Konflikt lösen: eigene Version (überschreibt Server) oder Server-Version übernehmen. */
+  /** Resolve a conflict: keep the own version (overwrites the server) or take the server version. */
   resolveConflict(keepMine: boolean, mineContentFn?: () => string): void {
     const c = this.conflict;
     if (!c) return;
@@ -454,7 +454,7 @@ export class Store {
     await idb.putQueue(q);
   }
 
-  /** Offline-Queue aus der letzten Sitzung laden und senden. */
+  /** Load the offline queue from the last session and send it. */
   async restoreQueue(): Promise<void> {
     const q = await idb.getQueue();
     if (!q || !q.length) return;
@@ -497,7 +497,7 @@ export class Store {
     }
   }
 
-  // ---------------------------------------------------------------- Struktur-Operationen
+  // ---------------------------------------------------------------- Structure operations
 
   private async guard<T>(what: string, fn: () => Promise<T>): Promise<T | null> {
     try {
@@ -506,9 +506,9 @@ export class Store {
       if (e instanceof NetworkError) {
         this.offline = true;
         this.updateState();
-        this.emit({ type: 'error', message: `Offline – ${what} nicht möglich` });
+        this.emit({ type: 'error', message: `Offline – ${what} not possible` });
       } else {
-        this.emit({ type: 'error', message: `${what} fehlgeschlagen: ${e instanceof Error ? e.message : e}` });
+        this.emit({ type: 'error', message: `${what} failed: ${e instanceof Error ? e.message : e}` });
       }
       return null;
     }
@@ -516,10 +516,10 @@ export class Store {
 
   async create(parentId: string | null, afterId: string | null = null, title = '', content = ''): Promise<Page | null> {
     if (!this.canCreate(parentId)) {
-      this.emit({ type: 'error', message: 'Hier kann keine Unterseite angelegt werden (nur lesen)' });
+      this.emit({ type: 'error', message: 'No subpage can be created here (read-only)' });
       return null;
     }
-    const p = await this.guard('Seite anlegen', () => this.api.createPage({ parentId, afterId, title, content }));
+    const p = await this.guard('Create page', () => this.api.createPage({ parentId, afterId, title, content }));
     if (!p) return null;
     this.applyMeta(p, true);
     void idb.putPage(p);
@@ -529,14 +529,14 @@ export class Store {
 
   async move(id: string, parentId: string | null, beforeId: string | null, afterId: string | null): Promise<void> {
     if (parentId === id || (parentId && this.isDescendant(parentId, id))) {
-      this.emit({ type: 'error', message: 'Seite kann nicht in eigene Unterseite verschoben werden' });
+      this.emit({ type: 'error', message: 'Page cannot be moved into its own subpage' });
       return;
     }
     if (!this.canMove(id, parentId)) {
-      this.emit({ type: 'error', message: 'Hierhin kann die Seite nicht verschoben werden' });
+      this.emit({ type: 'error', message: 'The page cannot be moved there' });
       return;
     }
-    const m = await this.guard('Verschieben', () => this.api.movePage(id, { parentId, beforeId, afterId }));
+    const m = await this.guard('Move', () => this.api.movePage(id, { parentId, beforeId, afterId }));
     if (m) {
       this.applyMeta(m, true);
       if (parentId) this.setExpanded(parentId, true);
@@ -545,10 +545,10 @@ export class Store {
 
   async remove(id: string): Promise<boolean> {
     if (!this.canDelete(id)) {
-      this.emit({ type: 'error', message: 'Diese Seite kann nicht gelöscht werden' });
+      this.emit({ type: 'error', message: 'This page cannot be deleted' });
       return false;
     }
-    const ok = await this.guard('Löschen', async () => { await this.api.deletePage(id); return true; });
+    const ok = await this.guard('Delete', async () => { await this.api.deletePage(id); return true; });
     if (!ok) return false;
     this.dropSubtree(id);
     return true;
@@ -574,18 +574,18 @@ export class Store {
     if (cur) this.emit({ type: 'current-deleted' });
   }
 
-  trash() { return this.guard('Papierkorb laden', () => this.api.trash()); }
+  trash() { return this.guard('Load trash', () => this.api.trash()); }
 
   async restore(id: string): Promise<void> {
-    const m = await this.guard('Wiederherstellen', () => this.api.restore(id));
+    const m = await this.guard('Restore', () => this.api.restore(id));
     if (m) await this.loadTree();
   }
 
   async purge(id: string): Promise<boolean> {
-    return !!(await this.guard('Endgültig löschen', async () => { await this.api.purge(id); return true; }));
+    return !!(await this.guard('Delete permanently', async () => { await this.api.purge(id); return true; }));
   }
 
-  // ---------------------------------------------------------------- Live-Updates
+  // ---------------------------------------------------------------- Live updates
 
   connect(): void {
     this.unsub?.();
@@ -633,7 +633,7 @@ export class Store {
     } else if (e.type === 'restored') {
       void this.loadTree();
     } else if (e.type === 'access') {
-      // meine Freigaben haben sich geändert → Baum neu laden
+      // my shares have changed → reload tree
       void this.loadTree().then(() => this.refreshCurrent()).catch(() => undefined);
     }
   }

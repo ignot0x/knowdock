@@ -1,4 +1,4 @@
-//! API-Datentypen und gemeinsame Datenbank-Helfer für Seiten.
+//! API data types and shared database helpers for pages.
 
 use std::collections::HashSet;
 
@@ -20,11 +20,11 @@ pub struct PageMeta {
     pub updated: i64,
     pub has_children: bool,
     pub owner_id: String,
-    /// Effektive Rolle des aktuellen Benutzers.
+    /// Effective role of the current user.
     pub role: Role,
-    /// Seite (oder ein Vorfahr) ist mit jemandem geteilt.
+    /// Page (or an ancestor) is shared with someone.
     pub shared: bool,
-    /// Name des letzten Bearbeiters.
+    /// Name of the last editor.
     pub updated_by: Option<String>,
 }
 
@@ -37,7 +37,7 @@ pub struct Page {
     pub created: i64,
 }
 
-/// Rohdaten einer Seitenzeile (ohne benutzerabhängige Felder).
+/// Raw data of a page row (without user-dependent fields).
 #[derive(Debug, Clone)]
 pub struct PageRow {
     pub id: String,
@@ -86,8 +86,8 @@ impl PageRow {
     }
 }
 
-/// Spalten für `PageMeta` (Tabellenalias `p`). `hasChildren` zählt bei lebenden Seiten nur
-/// lebende Kinder, bei gelöschten Seiten alle Kinder.
+/// Columns for `PageMeta` (table alias `p`). For live pages `hasChildren` counts only
+/// live children, for deleted pages all children.
 macro_rules! meta_cols {
     () => {
         "p.id, p.parent_id, p.title, p.icon, p.sort_key, p.rev, p.updated, \
@@ -98,7 +98,7 @@ macro_rules! meta_cols {
 }
 pub(crate) use meta_cols;
 
-/// FROM-Teil für `meta_cols!()` (liefert den Namen des letzten Bearbeiters mit).
+/// FROM part for `meta_cols!()` (also returns the name of the last editor).
 macro_rules! meta_from {
     () => {
         " FROM pages p LEFT JOIN users u ON u.id = p.updated_by"
@@ -106,8 +106,8 @@ macro_rules! meta_from {
 }
 pub(crate) use meta_from;
 
-/// Zusatzspalten für eine einzelne Seite: Rollen-Rang, `shared`, sichtbarer Parent.
-/// Der Vorfahren-CTE liegt die Seite `?2` zugrunde, `?1` ist der Benutzer.
+/// Extra columns for a single page: role rank, `shared`, visible parent.
+/// The ancestor CTE is based on page `?2`; `?1` is the user.
 macro_rules! page_extra_cols {
     () => {
         "(SELECT MAX(CASE WHEN s.role = 'edit' THEN 2 ELSE 1 END) FROM shares s JOIN anc a ON a.id = s.page_id \
@@ -125,9 +125,9 @@ const ANC_CTE: &str = "WITH RECURSIVE anc(id, parent_id, owner_id) AS (\
      SELECT id, parent_id, owner_id FROM pages WHERE id = ?2 \
      UNION SELECT p.id, p.parent_id, p.owner_id FROM pages p JOIN anc a ON p.id = a.parent_id) ";
 
-/// Lädt eine Seite aus Sicht von `user_id` (mit Rolle, `shared`, sichtbarem Parent).
-/// `None`, wenn die Seite nicht existiert, gelöscht ist (außer `alive_only = false`)
-/// oder der Benutzer keinen Zugriff hat.
+/// Loads a page from the perspective of `user_id` (with role, `shared`, visible parent).
+/// `None` if the page does not exist, is deleted (unless `alive_only = false`)
+/// or the user has no access.
 pub fn load_page_for(
     conn: &Connection,
     user_id: &str,
@@ -166,7 +166,7 @@ pub fn load_page_for(
         .map(Option::flatten)
 }
 
-/// Wie `load_page_for`, aber nur die Metadaten.
+/// Like `load_page_for`, but only the metadata.
 pub fn load_meta_for(
     conn: &Connection,
     user_id: &str,
@@ -196,12 +196,12 @@ pub fn load_meta_for(
         .map(Option::flatten)
 }
 
-/// Besitzer einer Seite (`None`, wenn die Seite fehlt oder noch niemandem gehört).
+/// Owner of a page (`None` if the page is missing or does not belong to anyone yet).
 pub fn page_owner(conn: &Connection, page_id: &str) -> rusqlite::Result<Option<String>> {
     conn.prepare_cached("SELECT owner_id FROM pages WHERE id = ?1")?.query_row([page_id], |r| r.get(0)).optional()
 }
 
-/// Grundzustand einer Seite (beliebiger Lösch-Status).
+/// Basic state of a page (any deletion status).
 pub struct PageState {
     pub parent_id: Option<String>,
     pub title_norm: String,
@@ -226,7 +226,7 @@ pub fn page_state(conn: &Connection, id: &str) -> rusqlite::Result<Option<PageSt
     .optional()
 }
 
-/// Neueste lebende Seite mit diesem (normalisierten) Titel, auf die `user_id` zugreifen darf.
+/// Newest live page with this (normalized) title that `user_id` may access.
 pub fn newest_accessible_by_title(
     conn: &Connection,
     user_id: &str,
@@ -239,8 +239,8 @@ pub fn newest_accessible_by_title(
     conn.prepare_cached(&sql)?.query_row(rusqlite::params![user_id, norm], |r| r.get(0)).optional()
 }
 
-/// Löst alle Links mit diesem (normalisierten) Zieltitel neu auf – jeweils aus Sicht des
-/// Besitzers der Quellseite, damit kein Link auf eine fremde, unzugängliche Seite zeigt.
+/// Re-resolves all links with this (normalized) target title – each from the perspective of
+/// the source page's owner, so that no link points to a foreign, inaccessible page.
 pub fn resolve_title(conn: &Connection, norm: &str) -> rusqlite::Result<()> {
     if norm.is_empty() {
         return Ok(());
@@ -263,8 +263,8 @@ pub fn resolve_title(conn: &Connection, norm: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Indiziert die Wikilinks einer Seite neu. Aufgelöst wird nur über Seiten, auf die der
-/// Schreibende (`user_id`) zugreifen darf.
+/// Re-indexes the wikilinks of a page. Resolution only considers pages that the
+/// writer (`user_id`) may access.
 pub fn index_links(conn: &Connection, src: &str, content: &str, user_id: &str) -> rusqlite::Result<()> {
     conn.prepare_cached("DELETE FROM links WHERE src = ?1")?.execute([src])?;
     let sql = format!(
@@ -283,7 +283,7 @@ pub fn index_links(conn: &Connection, src: &str, content: &str, user_id: &str) -
     Ok(())
 }
 
-/// IDs der Seite und aller Nachfahren. `alive_only`: nur über nicht gelöschte Seiten absteigen.
+/// IDs of the page and all descendants. `alive_only`: descend only through non-deleted pages.
 pub fn subtree_ids(conn: &Connection, id: &str, alive_only: bool) -> rusqlite::Result<Vec<String>> {
     let sql = if alive_only {
         "WITH RECURSIVE d(id) AS (SELECT ?1 UNION SELECT p.id FROM pages p JOIN d ON p.parent_id = d.id \

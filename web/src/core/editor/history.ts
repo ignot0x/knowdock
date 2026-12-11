@@ -1,6 +1,6 @@
 /**
- * Undo/Redo mit Gruppierung: aufeinanderfolgende Tipp- bzw. Lösch-Aktionen derselben Art werden
- * zusammengefasst, solange sie zusammenhängend sind und weniger als `groupDelay` ms auseinander liegen.
+ * Undo/redo with grouping: consecutive typing or deletion actions of the same kind are
+ * merged as long as they are contiguous and less than `groupDelay` ms apart.
  */
 import { Pos, Sel, endOf, eqPos } from './doc';
 
@@ -10,7 +10,7 @@ export interface Change {
   inserted: string;
 }
 
-/** 'type' = Tippen, 'del' = Rückschritt/Entfernen, sonst nicht gruppierbar */
+/** 'type' = typing, 'del' = backspace/delete, otherwise not groupable */
 export type EditKind = 'type' | 'del' | 'other';
 
 export interface Entry {
@@ -32,7 +32,7 @@ export class History {
   limit = 1000;
   private open = false;
 
-  /** Nächste Aktion startet eine neue Gruppe (z.B. nach Cursor-Bewegung). */
+  /** The next action starts a new group (e.g. after a cursor movement). */
   breakGroup(): void {
     this.open = false;
   }
@@ -47,10 +47,10 @@ export class History {
       const ch = changes[0];
       let merge = false;
       if (kind === 'type') {
-        // direkt hinter dem vorherigen Einfügen weitergetippt; Wortgrenze (Leerzeichen nach Wort) bricht nicht
+        // typed on directly after the previous insertion; word boundary (space after word) does not break
         merge = eqPos(endOf(prev.from, prev.inserted), ch.from) && ch.removed === '' && !ch.inserted.includes('\n');
       } else if (kind === 'del') {
-        // Rückschritt: neues Ende == vorheriger Anfang; Entf: gleiche Position
+        // Backspace: new end == previous start; Delete: same position
         merge = ch.inserted === '' && (eqPos(endOf(ch.from, ch.removed), prev.from) || eqPos(ch.from, prev.from));
       }
       if (merge) {

@@ -1,5 +1,5 @@
-//! Stellt sicher, dass `../web/dist` existiert, damit `rust-embed` auch ohne
-//! gebautes Frontend kompiliert (dann wird eben nichts eingebettet).
+//! Ensures that `../web/dist` exists so that `rust-embed` compiles even without
+//! a built frontend (nothing gets embedded then).
 fn main() {
     let dist = std::path::Path::new("../web/dist");
     if !dist.exists() {

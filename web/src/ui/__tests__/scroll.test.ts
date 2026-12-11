@@ -16,7 +16,7 @@ function view(): ScrollView {
   return s;
 }
 
-/** Feder laufen lassen, bis sie steht; liefert die Anzahl der Schritte */
+/** Run the spring until it settles; returns the number of steps */
 function settle(s: ScrollView): number {
   let now = performance.now();
   let steps = 0;
@@ -24,16 +24,16 @@ function settle(s: ScrollView): number {
   return steps;
 }
 
-describe('ScrollView: Mausrad vs. Trackpad', () => {
-  it('Mausrad (Zeilen-Delta) gleitet weich zum Ziel', () => {
+describe('ScrollView: mouse wheel vs. trackpad', () => {
+  it('mouse wheel (line delta) glides smoothly to the target', () => {
     const s = view();
     expect(s.ev(wheel(48, 1), 'area')).toBe(true);
-    expect(s.y).toBe(0); // noch nicht bewegt
+    expect(s.y).toBe(0); // not moved yet
     expect(settle(s)).toBeGreaterThan(3);
     expect(s.y).toBe(48);
   });
 
-  it('Mausrad (einzelne Pixel-Rastung, z.B. Windows) gleitet weich zum Ziel', () => {
+  it('mouse wheel (single pixel notch, e.g. Windows) glides smoothly to the target', () => {
     const s = view();
     s.ev(wheel(100), 'area');
     expect(s.y).toBe(0);
@@ -41,34 +41,34 @@ describe('ScrollView: Mausrad vs. Trackpad', () => {
     expect(s.y).toBe(100);
   });
 
-  it('einzelnes Pixel-Ereignis ohne feste Rastung (Trackpad) scrollt direkt', () => {
+  it('single pixel event without a fixed notch (trackpad) scrolls directly', () => {
     const s = view();
     s.ev(wheel(37), 'area');
     expect(s.y).toBe(37);
     expect(s.step(performance.now() + 1000)).toBe(false);
   });
 
-  it('Trackpad (Pixel-Ereignisse) scrollt 1:1, nichts bleibt hängen', () => {
+  it('trackpad (pixel events) scrolls 1:1, nothing lags behind', () => {
     const s = view();
     s.ev(wheel(12.5), 'area');
     s.ev(wheel(30), 'area');
     s.ev(wheel(18.25), 'area');
-    expect(s.y).toBeCloseTo(60.75, 5); // Summe aller Deltas
-    expect(s.step(performance.now() + 1000)).toBe(false); // keine Feder läuft nach
+    expect(s.y).toBeCloseTo(60.75, 5); // sum of all deltas
+    expect(s.step(performance.now() + 1000)).toBe(false); // no spring keeps running
     expect(s.y).toBeCloseTo(60.75, 5);
   });
 
-  it('Trackpad: ein Ereignis mit Rastungs-Größe wird ausgeglichen, nichts geht verloren', () => {
+  it('trackpad: an event of notch size is compensated, nothing is lost', () => {
     const s = view();
-    s.ev(wheel(100), 'area'); // sieht wie eine Rastung aus → Feder
+    s.ev(wheel(100), 'area'); // looks like a notch → spring
     expect(s.y).toBe(0);
-    s.ev(wheel(37.5), 'area'); // nächstes Trackpad-Ereignis: direkt, Rest der Feder mitnehmen
+    s.ev(wheel(37.5), 'area'); // next trackpad event: direct, take along the rest of the spring
     expect(s.y).toBeCloseTo(137.5, 5);
     expect(s.step(performance.now() + 1000)).toBe(false);
     expect(s.y).toBeCloseTo(137.5, 5);
   });
 
-  it('Trackpad stoppt eine laufende Mausrad-Feder sofort', () => {
+  it('trackpad stops a running mouse wheel spring immediately', () => {
     const s = view();
     s.ev(wheel(300, 1), 'area');
     const now = performance.now();
@@ -76,20 +76,20 @@ describe('ScrollView: Mausrad vs. Trackpad', () => {
     s.step(now + 33.4);
     expect(s.y).toBeGreaterThan(0);
     expect(s.y).toBeLessThan(300);
-    s.ev(wheel(4), 'area'); // Finger auflegen
+    s.ev(wheel(4), 'area'); // finger touches down
     expect(s.y).toBeCloseTo(304, 5);
     expect(s.step(now + 1000)).toBe(false);
     expect(s.y).toBeCloseTo(304, 5);
   });
 
-  it('scrollTo/reveal springen sofort', () => {
+  it('scrollTo/reveal jump immediately', () => {
     const s = view();
-    s.reveal(900, 920, 24); // Bereich liegt unterhalb des Ausschnitts (500 px hoch)
+    s.reveal(900, 920, 24); // range lies below the viewport (500 px high)
     expect(s.y).toBe(444); // 920 + 24 − 500
     expect(s.step(performance.now() + 1000)).toBe(false);
   });
 
-  it('rein horizontale Geste ändert nichts', () => {
+  it('a purely horizontal gesture changes nothing', () => {
     const s = view();
     const e = wheel(0);
     e.dx = 40;

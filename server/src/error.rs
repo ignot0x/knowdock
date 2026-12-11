@@ -1,4 +1,4 @@
-//! Einheitliches Fehlerformat `{ "error": "code", "message": "text" }`.
+//! Uniform error format `{ "error": "code", "message": "text" }`.
 
 use axum::Json;
 use axum::extract::{FromRequest, Request};
@@ -28,16 +28,16 @@ impl ApiError {
         Self::new(StatusCode::FORBIDDEN, code, message)
     }
     pub fn not_found() -> Self {
-        Self::new(StatusCode::NOT_FOUND, "not_found", "Nicht gefunden")
+        Self::new(StatusCode::NOT_FOUND, "not_found", "Not found")
     }
     pub fn unauthorized() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "unauthorized", "Nicht angemeldet")
+        Self::new(StatusCode::UNAUTHORIZED, "unauthorized", "Not logged in")
     }
     pub fn invalid_credentials() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "invalid_credentials", "E-Mail oder Passwort ist falsch")
+        Self::new(StatusCode::UNAUTHORIZED, "invalid_credentials", "Email or password is incorrect")
     }
     pub fn too_many_requests() -> Self {
-        Self::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Zu viele Versuche – bitte kurz warten")
+        Self::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many attempts – please wait a moment")
     }
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", message)
@@ -60,19 +60,19 @@ impl IntoResponse for ApiError {
 
 impl From<rusqlite::Error> for ApiError {
     fn from(e: rusqlite::Error) -> Self {
-        tracing::error!(error = %e, "datenbankfehler");
-        Self::internal("Datenbankfehler")
+        tracing::error!(error = %e, "database error");
+        Self::internal("Database error")
     }
 }
 
 impl From<std::io::Error> for ApiError {
     fn from(e: std::io::Error) -> Self {
-        tracing::error!(error = %e, "io-fehler");
-        Self::internal("E/A-Fehler")
+        tracing::error!(error = %e, "io error");
+        Self::internal("I/O error")
     }
 }
 
-/// JSON-Extractor, der Fehler im API-Fehlerformat liefert.
+/// JSON extractor that returns errors in the API error format.
 pub struct ApiJson<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {

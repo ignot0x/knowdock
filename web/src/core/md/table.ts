@@ -1,5 +1,5 @@
 /**
- * GFM-Tabellen: Zerlegen einer Zeile in Zellen (mit Quelltext-Bereichen), Modell, ausgerichtete Serialisierung.
+ * GFM tables: splitting a line into cells (with source ranges), model, aligned serialization.
  */
 
 export type Align = 'left' | 'center' | 'right' | null;
@@ -11,17 +11,17 @@ export interface TableModel {
 }
 
 export interface CellRange {
-  /** Inhalt (getrimmt, Escapes unverändert) */
+  /** content (trimmed, escapes unchanged) */
   text: string;
-  /** Quelltext-Bereich des getrimmten Inhalts [start, end) */
+  /** source range of the trimmed content [start, end) */
   start: number;
   end: number;
-  /** Bereich der ganzen Zelle zwischen den Pipes [from, to) */
+  /** range of the whole cell between the pipes [from, to) */
   from: number;
   to: number;
 }
 
-/** Zerlegt eine Tabellenzeile in Zellen. `\|` bleibt Teil der Zelle. */
+/** Splits a table row into cells. `\|` stays part of the cell. */
 export function splitRow(line: string): CellRange[] {
   const out: CellRange[] = [];
   let i = 0;
@@ -45,7 +45,7 @@ export function splitRow(line: string): CellRange[] {
     }
     if (c === 124 && !inCode) bounds.push(k);
   }
-  // letzte Pipe am Zeilenende (nach Trimmen) schließt nur ab
+  // the last pipe at the end of the line (after trimming) only closes
   let end = n;
   while (end > 0 && (line.charCodeAt(end - 1) === 32 || line.charCodeAt(end - 1) === 9)) end--;
   const trailing = bounds.length > 0 && bounds[bounds.length - 1] === end - 1;
@@ -59,7 +59,7 @@ export function splitRow(line: string): CellRange[] {
     while (s < e && (line.charCodeAt(s) === 32 || line.charCodeAt(s) === 9)) s++;
     while (e > s && (line.charCodeAt(e - 1) === 32 || line.charCodeAt(e - 1) === 9)) e--;
     if (s === e) {
-      // leere Zelle: Caret nach erstem Leerzeichen
+      // empty cell: caret after the first space
       s = e = Math.min(from + (to > from ? 1 : 0), to);
     }
     out.push({ text: line.slice(s, e), start: s, end: e, from, to });
@@ -95,7 +95,7 @@ export function parseTable(lines: string[]): TableModel {
   return { header, align, rows };
 }
 
-/** Anzeigebreite in Zeichen (Code-Points) */
+/** Display width in characters (code points) */
 function width(s: string): number {
   let w = 0;
   for (let i = 0; i < s.length; i++) {
@@ -117,7 +117,7 @@ function pad(s: string, w: number, a: Align): string {
   return s + ' '.repeat(d);
 }
 
-/** Serialisiert als ausgerichtete GFM-Tabelle. */
+/** Serializes as an aligned GFM table. */
 export function serializeTable(t: TableModel): string[] {
   const cols = t.header.length;
   const w: number[] = [];
@@ -143,7 +143,7 @@ export function serializeTable(t: TableModel): string[] {
   return out;
 }
 
-/** Escaped Pipes für Zelleninhalt */
+/** Escapes pipes in cell content */
 export function escapeCell(s: string): string {
   return s.replace(/\n/g, ' ').replace(/(^|[^\\])\|/g, '$1\\|');
 }
@@ -151,7 +151,7 @@ export function escapeCell(s: string): string {
 export function emptyTable(cols = 3, rows = 2): TableModel {
   const header: string[] = [];
   const align: Align[] = [];
-  for (let c = 0; c < cols; c++) { header.push('Spalte ' + (c + 1)); align.push(null); }
+  for (let c = 0; c < cols; c++) { header.push('Column ' + (c + 1)); align.push(null); }
   const rs: string[][] = [];
   for (let r = 0; r < rows; r++) rs.push(new Array(cols).fill(''));
   return { header, align, rows: rs };

@@ -1,7 +1,7 @@
 /**
- * Inline-Markdown-Parser: fett, kursiv, unterstrichen (`<u>`), durchgestrichen, hervorgehoben (`==`),
- * Code, Link, Wikilink, nackte URLs, Escapes.
- * Liefert lückenlose Spans über [from, to) mit Stil-Flags. Syntax-Zeichen tragen das Flag MARK.
+ * Inline Markdown parser: bold, italic, underline (`<u>`), strikethrough, highlight (`==`),
+ * code, link, wikilink, bare URLs, escapes.
+ * Returns gapless spans over [from, to) with style flags. Syntax characters carry the flag MARK.
  */
 
 export const BOLD = 1;
@@ -14,19 +14,19 @@ export const MARK = 64;
 export const UNDER = 128;
 export const HIGHLIGHT = 256;
 
-/** alle Inline-Format-Flags (ohne MARK) */
+/** all inline format flags (without MARK) */
 export const FORMATS = BOLD | ITALIC | STRIKE | CODE | UNDER | HIGHLIGHT;
 
 export interface Span {
   start: number;
   end: number;
   flags: number;
-  /** LINK: URL, WIKI: Zielseiten-Titel */
+  /** LINK: URL, WIKI: target page title */
   href: string | null;
 }
 
 function isSpace(c: number): boolean {
-  return c === 32 || c === 9 || c === 10 || c !== c; // NaN (Ende) gilt als Leerraum
+  return c === 32 || c === 9 || c === 10 || c !== c; // NaN (end) counts as whitespace
 }
 
 function isWord(c: number): boolean {
@@ -46,15 +46,15 @@ function push(out: Span[], start: number, end: number, flags: number, href: stri
 }
 
 /**
- * Sucht schließenden Emphasis-Delimiter (`*`, `**`, `_`, `__`, `~~`, `==`).
- * `exact` = nur Läufe aus genau `n` Zeichen schließen (kein `***`-Sonderfall).
+ * Finds a closing emphasis delimiter (`*`, `**`, `_`, `__`, `~~`, `==`).
+ * `exact` = only runs of exactly `n` characters close (no `***` special case).
  */
 function findCloser(s: string, from: number, end: number, ch: number, n: number, exact = false): number {
   let k = from;
   while (k < end) {
     const c = s.charCodeAt(k);
     if (c === 96) {
-      // Code-Span überspringen
+      // skip code span
       let r = 0;
       while (s.charCodeAt(k + r) === 96) r++;
       const close = s.indexOf('`'.repeat(r), k + r);
@@ -135,7 +135,7 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
       continue;
     }
 
-    // <u>unterstrichen</u>
+    // <u>underlined</u>
     if (c === 60 && !(flags & UNDER) && s.startsWith('<u>', i)) {
       const close = s.indexOf('</u>', i + 3);
       if (close > i + 3 && close + 4 <= end) {
@@ -150,7 +150,7 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
       }
     }
 
-    // Wikilink [[Ziel]] / [[Ziel|Alias]]
+    // Wikilink [[Target]] / [[Target|Alias]]
     if (c === 91 && s.charCodeAt(i + 1) === 91 && !(flags & LINK)) {
       const close = s.indexOf(']]', i + 2);
       if (close > i + 2 && close + 2 <= end) {
@@ -174,7 +174,7 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
       }
     }
 
-    // Link [Text](url) (auch ![alt](url) inline)
+    // Link [text](url) (also ![alt](url) inline)
     if (c === 91 && !(flags & (LINK | WIKI))) {
       const cb = findBracket(s, i + 1, end);
       if (cb > i && s.charCodeAt(cb + 1) === 40) {
@@ -215,7 +215,7 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
       continue;
     }
 
-    // ~~durchgestrichen~~
+    // ~~strikethrough~~
     if (c === 126 && s.charCodeAt(i + 1) === 126) {
       if (i + 2 < end && !isSpace(s.charCodeAt(i + 2))) {
         const close = findCloser(s, i + 2, end, 126, 2);
@@ -234,7 +234,7 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
       continue;
     }
 
-    // ==hervorgehoben==
+    // ==highlight==
     if (c === 61 && s.charCodeAt(i + 1) === 61) {
       if (i + 2 < end && !isSpace(s.charCodeAt(i + 2))) {
         const close = findCloser(s, i + 2, end, 61, 2, true);
@@ -253,7 +253,7 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
       continue;
     }
 
-    // nackte URL
+    // bare URL
     if (c === 104 && !(flags & (LINK | WIKI)) && (i === 0 || !isWord(s.charCodeAt(i - 1))) &&
         (s.startsWith('https://', i) || s.startsWith('http://', i))) {
       let k = i;
@@ -272,8 +272,8 @@ function scan(s: string, i: number, end: number, flags: number, href: string | n
 }
 
 /**
- * URL für die Ausgabe entschärfen: nur http(s), mailto und relative URLs; sonst null.
- * (Steuerzeichen entfernen, damit z.B. „java\nscript:“ nicht durchrutscht.)
+ * Sanitize a URL for output: only http(s), mailto and relative URLs; otherwise null.
+ * (Remove control characters so that e.g. "java\nscript:" does not slip through.)
  */
 export function safeUrl(u: string): string | null {
   const t = u.replace(/[\u0000-\u001f\u007f]/g, '').trim();
@@ -283,14 +283,14 @@ export function safeUrl(u: string): string | null {
   return t;
 }
 
-/** Parst [from, to) einer Zeile. */
+/** Parses [from, to) of a line. */
 export function parseInline(s: string, from = 0, to = s.length): Span[] {
   const out: Span[] = [];
   if (to > from) scan(s, from, to, 0, null, out);
   return out;
 }
 
-/** Entfernt Inline-Markup (für Titel, Suche, Snippets). */
+/** Removes inline markup (for titles, search, snippets). */
 export function stripInline(s: string): string {
   const spans = parseInline(s);
   let r = '';

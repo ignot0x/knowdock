@@ -1,7 +1,7 @@
 /**
- * Markdown → einfaches gerendertes HTML (für `text/html` in der Zwischenablage).
- * Nutzt denselben Block- und Inline-Parser wie der Editor, damit die Ausgabe dem entspricht,
- * was der Editor anzeigt. Gegenstück zu `html.ts` (HTML → Markdown).
+ * Markdown → simple rendered HTML (for `text/html` in the clipboard).
+ * Uses the same block and inline parser as the editor, so that the output matches
+ * what the editor displays. Counterpart to `html.ts` (HTML → Markdown).
  */
 import { calloutPrefixLen, isListType, parseBlocks, parseImageLine, quotePrefixLen, type Block } from './blocks';
 import { BOLD, CODE, HIGHLIGHT, ITALIC, LINK, MARK, STRIKE, UNDER, WIKI, parseInline, safeUrl } from './inline';
@@ -13,7 +13,7 @@ export function escHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ESC[c]);
 }
 
-/** Reihenfolge der Verschachtelung (außen → innen) */
+/** Nesting order (outside → inside) */
 const TAGS: [number, string][] = [
   [BOLD, 'strong'], [ITALIC, 'em'], [UNDER, 'u'], [STRIKE, 'del'], [HIGHLIGHT, 'mark'], [CODE, 'code'], [LINK, 'a'], [WIKI, 'a'],
 ];
@@ -22,7 +22,7 @@ function closeTag(f: number): string {
   return f === LINK || f === WIKI ? '</a>' : `</${TAGS.find((t) => t[0] === f)![1]}>`;
 }
 
-/** Inline-Markdown einer Zeile → HTML */
+/** Inline Markdown of a line → HTML */
 export function inlineToHtml(s: string): string {
   const spans = parseInline(s);
   let out = '';
@@ -32,7 +32,7 @@ export function inlineToHtml(s: string): string {
   for (const sp of spans) {
     const f = sp.flags & ~MARK;
     if (sp.flags & MARK) {
-      // „![“ leitet ein Bild ein (der Parser legt den Link-Span über „![" )
+      // "![" starts an image (the parser puts the link span over "![")
       if ((f & LINK) && s.charCodeAt(sp.start) === 33) img = true;
       continue;
     }
@@ -73,7 +73,7 @@ function listItemHtml(b: Block, line: string): string {
   return `<input type="checkbox" disabled${b.checked ? ' checked' : ''}>${inner ? ' ' + inner : ''}`;
 }
 
-/** Zusammenhängende Listenblöcke (mit Verschachtelung) → <ul>/<ol> */
+/** Contiguous list blocks (with nesting) → <ul>/<ol> */
 function listHtml(blocks: Block[], lines: string[], from: number): { html: string; next: number } {
   let i = from;
   let out = '';
@@ -83,13 +83,13 @@ function listHtml(blocks: Block[], lines: string[], from: number): { html: strin
   while (i < blocks.length && isListType(blocks[i].type)) {
     const b = blocks[i++];
     const t = b.type === 'ordered' ? 'ol' : 'ul';
-    // relative Tiefe; nicht tiefer als eine Ebene unter die aktuelle Liste (sonst entstünde <ul><ul>)
+    // relative depth; no deeper than one level below the current list (otherwise <ul><ul> would result)
     if (base < 0) base = b.level;
     const level = Math.max(0, Math.min(b.level - base, types.length));
     while (types.length > level + 1) {
       if (liOpen) { out += '</li>'; liOpen = false; }
       out += `</${types.pop()}>`;
-      liOpen = true; // der <li> der Elternliste bleibt offen
+      liOpen = true; // the <li> of the parent list stays open
     }
     if (types.length === level + 1 && types[types.length - 1] !== t) {
       if (liOpen) { out += '</li>'; liOpen = false; }
@@ -174,7 +174,7 @@ function blockHtml(b: Block, lines: string[]): string {
   }
 }
 
-/** Markdown-Text → einfaches HTML */
+/** Markdown text → simple HTML */
 export function markdownToHtml(md: string): string {
   const lines = md.replace(/\r\n?/g, '\n').split('\n');
   const blocks = parseBlocks(lines);

@@ -1,4 +1,4 @@
-//! Admin-Endpunkte: Benutzerliste, Einladungen, Reset-Links, Benutzer löschen.
+//! Admin endpoints: user list, invites, reset links, deleting users.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -47,7 +47,7 @@ pub async fn create_invite(
         Some(e) => {
             let e = normalize_email(e);
             if !valid_email(&e) {
-                return Err(ApiError::bad_request("invalid_email", "Ungültige E-Mail-Adresse"));
+                return Err(ApiError::bad_request("invalid_email", "Invalid email address"));
             }
             Some(e)
         }
@@ -124,8 +124,8 @@ pub async fn reset_link(
     Ok(Json(json!({ "url": format!("/reset/{token}") })))
 }
 
-/// Löscht einen Benutzer samt seinen Seiten, Freigaben, Tokens und Assets.
-/// Liefert die IDs der zu entfernenden Asset-Dateien und die Benutzer, die Freigaben verlieren.
+/// Deletes a user along with their pages, shares, tokens and assets.
+/// Returns the IDs of the asset files to remove and the users who lose shares.
 fn delete_user_in(c: &Connection, user_id: &str) -> ApiResult<(Vec<String>, Vec<String>)> {
     let grantees: Vec<String> = {
         let mut stmt = c.prepare_cached(
@@ -171,7 +171,7 @@ pub async fn delete_user(
 ) -> ApiResult<StatusCode> {
     auth.require_admin()?;
     if id == auth.id {
-        return Err(ApiError::bad_request("self_delete", "Das eigene Konto kann nicht gelöscht werden"));
+        return Err(ApiError::bad_request("self_delete", "Your own account cannot be deleted"));
     }
     let uid = id.clone();
     let (assets, grantees) = st.db.write(move |c| delete_user_in(c, &uid)).await?;
@@ -179,7 +179,7 @@ pub async fn delete_user(
         if let Err(e) = tokio::fs::remove_file(st.assets_dir.join(a)).await
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            tracing::warn!(asset = %a, error = %e, "asset-datei nicht löschbar");
+            tracing::warn!(asset = %a, error = %e, "asset file not deletable");
         }
     }
     if !grantees.is_empty() {
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn user_cols_are_stable() {
-        // Spaltenreihenfolge ist Teil der Abfrage in `users`.
+        // The column order is part of the query in `users`.
         assert_eq!(USER_COLS.split(", ").count(), 6);
     }
 }

@@ -1,24 +1,24 @@
 import type { Color, FontSpec } from '../contracts';
 
 /**
- * Design-Tokens. Eckig: KEIN Radius irgendwo. 1px-Hairlines, 4px-Raster, harter Akzent.
- * Farben als 0xRRGGBBAA.
+ * Design tokens. Angular: NO radius anywhere. 1px hairlines, 4px grid, hard accent.
+ * Colors as 0xRRGGBBAA.
  */
 export interface Theme {
   name: 'dark' | 'light';
-  bg: Color;          // App-Hintergrund (Editor-Fläche)
+  bg: Color;          // app background (editor surface)
   bgSidebar: Color;   // Sidebar
-  bgElevated: Color;  // Palette, Menüs, Dialoge
+  bgElevated: Color;  // palette, menus, dialogs
   bgHover: Color;
-  bgSelected: Color;  // aktive Seite im Baum
+  bgSelected: Color;  // active page in the tree
   line: Color;        // Hairlines
   lineStrong: Color;
   text: Color;
   textMuted: Color;
-  textFaint: Color;   // Markdown-Syntax, Platzhalter
-  accent: Color;      // Fokus, Caret, Links
-  accentText: Color;  // Text auf Akzent-Fläche
-  selection: Color;   // Text-Selektion
+  textFaint: Color;   // Markdown syntax, placeholders
+  accent: Color;      // focus, caret, links
+  accentText: Color;  // text on accent surface
+  selection: Color;   // text selection
   codeBg: Color;
   quoteBar: Color;
   danger: Color;
@@ -26,11 +26,11 @@ export interface Theme {
   checkboxOn: Color;
   graphNode: Color;
   graphEdge: Color;
-  shadow: Color;      // harter Versatz-Schatten (kein Blur) für Overlays
-  warn: Color;        // Callout „warning“, Offline-Badge
-  ok: Color;          // Callout „tip“, Gespeichert-Badge
-  searchHit: Color;   // Suchtreffer im Editor
-  searchCur: Color;   // aktueller Suchtreffer
+  shadow: Color;      // hard offset shadow (no blur) for overlays
+  warn: Color;        // callout "warning", offline badge
+  ok: Color;          // callout "tip", saved badge
+  searchHit: Color;   // search hit in the editor
+  searchCur: Color;   // current search hit
 }
 
 export const dark: Theme = {
@@ -91,7 +91,7 @@ export const light: Theme = {
   searchCur: 0xffb020c0,
 };
 
-/** Abstände (4px-Raster) */
+/** Spacing (4px grid) */
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 48 } as const;
 
 /** Layout */
@@ -105,10 +105,10 @@ export const layout = {
   treeIndent: 16,
   mobileBreakpoint: 768,
   touchRowHeight: 40,
-  overlayShadowOffset: 4, // harter Schatten: um 4px versetztes Rechteck
+  overlayShadowOffset: 4, // hard shadow: rectangle offset by 4px
 } as const;
 
-/** Bewegung: kurz und scharf */
+/** Motion: short and sharp */
 export const motion = { fast: 90, base: 120, slow: 200 } as const;
 
 const f = (family: FontSpec['family'], size: number, weight: FontSpec['weight'] = 400, italic = false): FontSpec =>
@@ -117,7 +117,7 @@ const f = (family: FontSpec['family'], size: number, weight: FontSpec['weight'] 
 export const fonts = {
   ui: f('sans', 13, 500),
   uiSmall: f('sans', 11, 500),
-  uiLabel: f('mono', 11, 500),     // Großbuchstaben-Labels, Metadaten
+  uiLabel: f('mono', 11, 500),     // uppercase labels, metadata
   body: f('sans', 16, 400),
   bodyBold: f('sans', 16, 700),
   bodyItalic: f('sans', 16, 400, true),
@@ -129,33 +129,33 @@ export const fonts = {
   title: f('sans', 40, 700),
 } as const;
 
-/** Zeilenhöhen-Faktoren */
+/** Line height factors */
 export const leading = { body: 1.6, heading: 1.25, ui: 1.4, code: 1.5 } as const;
 
 // ---------------------------------------------------------------------------
-// Erweiterungen (Agent app)
+// Extensions (agent app)
 // ---------------------------------------------------------------------------
 
-/** Ersetzt den Alpha-Kanal (0..1) */
+/** Replaces the alpha channel (0..1) */
 export function withAlpha(c: Color, a: number): Color {
   return ((c & 0xffffff00) | Math.max(0, Math.min(255, Math.round(a * 255)))) >>> 0;
 }
 
-/** Lineare Mischung zweier Farben */
+/** Linear blend of two colors */
 export function mix(a: Color, b: Color, t: number): Color {
   const ch = (c: Color, s: number) => (c >>> s) & 255;
   const m = (s: number) => Math.round(ch(a, s) + (ch(b, s) - ch(a, s)) * t) & 255;
   return ((m(24) << 24) | (m(16) << 16) | (m(8) << 8) | m(0)) >>> 0;
 }
 
-/** Farbe als CSS-String (für DOM-Teile wie das Login-Formular) */
+/** Color as a CSS string (for DOM parts such as the login form) */
 export function css(c: Color): string {
   return `rgba(${(c >>> 24) & 255},${(c >>> 16) & 255},${(c >>> 8) & 255},${((c & 255) / 255).toFixed(3)})`;
 }
 
 export const themes = { dark, light } as const;
 
-/** Zusätzliche Schriften der App */
+/** Additional fonts of the app */
 export const fontsX = {
   uiBold: f('sans', 13, 600),
   uiLarge: f('sans', 15, 500),

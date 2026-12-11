@@ -4,8 +4,8 @@ import { loadFonts } from './fonts';
 import { WebGL2Renderer } from './webgl2';
 
 /**
- * Lädt die Fonts, versucht WebGL2 und fällt sonst auf Canvas2D zurück.
- * `forceCanvas2d` oder `?canvas2d` in der URL erzwingen den Fallback.
+ * Loads the fonts, tries WebGL2 and otherwise falls back to Canvas2D.
+ * `forceCanvas2d` or `?canvas2d` in the URL force the fallback.
  */
 export const createRenderer: CreateRenderer = async (canvas, opts) => {
   await loadFonts();
@@ -17,7 +17,7 @@ export const createRenderer: CreateRenderer = async (canvas, opts) => {
       const r = WebGL2Renderer.tryCreate(canvas);
       if (r) return r;
     } catch (e) {
-      console.warn('[gfx] WebGL2 nicht verfügbar, nutze Canvas2D', e);
+      console.warn('[gfx] WebGL2 not available, using Canvas2D', e);
     }
   }
   return new Canvas2DRenderer(canvas);

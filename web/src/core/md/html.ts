@@ -1,17 +1,17 @@
 /**
- * HTML → Markdown für Paste aus Webseiten/Office: Überschriften, Absätze, Listen (verschachtelt,
- * Aufgaben), Links, fett/kursiv/durchgestrichen, Code, Codeblöcke, Zitate, Bilder, Tabellen, HR.
+ * HTML → Markdown for pasting from web pages/Office: headings, paragraphs, lists (nested,
+ * tasks), links, bold/italic/strikethrough, code, code blocks, quotes, images, tables, HR.
  *
- * Zwei Frontends, eine reine Konvertierung:
- *  - `domToMarkdown` (Browser): DOMParser → Baum; robust gegen kaputtes HTML aus Office/Web.
- *  - `htmlToMarkdown` (ohne DOM, überall testbar): kleiner eigener Parser → derselbe Baum.
+ * Two frontends, one pure conversion:
+ *  - `domToMarkdown` (browser): DOMParser → tree; robust against broken HTML from Office/web.
+ *  - `htmlToMarkdown` (without DOM, testable anywhere): small own parser → the same tree.
  */
 import { isTableDelim, startsBlock } from './blocks';
 import { safeUrl } from './inline';
 import { escapeCell, serializeTable, type Align } from './table';
 
 export interface HNode {
-  tag: string; // '#text' für Text
+  tag: string; // '#text' for text
   attrs: Record<string, string>;
   children: HNode[];
   text: string;
@@ -20,7 +20,7 @@ export interface HNode {
 const VOID = new Set(['br', 'img', 'hr', 'input', 'meta', 'link', 'col', 'source', 'wbr', 'area', 'base', 'embed', 'param', 'track']);
 const SKIP = new Set(['script', 'style', 'head', 'title', 'template', 'noscript', 'svg', 'math', 'iframe', 'object', 'canvas', 'video', 'audio',
   'button', 'select', 'textarea', 'map', 'dialog']);
-/** schließen offene <p>/<li>/… implizit */
+/** implicitly close open <p>/<li>/… */
 const AUTO_CLOSE: Record<string, string[]> = {
   p: ['p'], li: ['li', 'p'], dt: ['dt', 'dd', 'p'], dd: ['dt', 'dd', 'p'], tr: ['tr', 'td', 'th'], td: ['td', 'th'], th: ['td', 'th'],
   h1: ['p'], h2: ['p'], h3: ['p'], h4: ['p'], h5: ['p'], h6: ['p'], ul: ['p'], ol: ['p'], table: ['p'], pre: ['p'], blockquote: ['p'], div: ['p'], hr: ['p'],
@@ -44,11 +44,11 @@ function el(tag: string, attrs: Record<string, string> = {}): HNode {
   return { tag, attrs, children: [], text: '' };
 }
 
-// ------------------------------------------------------------------ Parser (ohne DOM)
+// ------------------------------------------------------------------ Parser (without DOM)
 
 const RE_TAG = /<(\/?)([a-zA-Z][\w:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>/y;
 const RE_ATTR = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-/** so lang darf ein Tag sein, damit ein einzelnes „<“ im Text kein Raten auslöst */
+/** a tag may be this long so that a single "<" in the text does not trigger guessing */
 const MAX_TAG = 65536;
 
 export function parseHtml(html: string): HNode {
@@ -145,7 +145,7 @@ function domNode(n: Node, parent: HNode): void {
   for (let c = e.firstChild; c; c = c.nextSibling) domNode(c, node);
 }
 
-// ------------------------------------------------------------------ Konvertierung
+// ------------------------------------------------------------------ Conversion
 
 const BLOCK = new Set(['p', 'div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'nav', 'figure', 'figcaption', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
   'ul', 'ol', 'li', 'table', 'pre', 'blockquote', 'hr', 'dl', 'dt', 'dd', 'body', 'html', '#root', 'tr', 'tbody', 'thead', 'tfoot', 'address', 'details', 'summary']);
@@ -165,8 +165,8 @@ function styleOf(n: HNode): string {
 }
 
 /**
- * Markdown-Sonderzeichen im Text entschärfen – nur was der Inline-Parser als Markup liest.
- * `_` bleibt innerhalb von Wörtern (snake_case) stehen.
+ * Escape Markdown special characters in the text – only what the inline parser reads as markup.
+ * `_` stays within words (snake_case).
  */
 function escText(s: string): string {
   return s
@@ -188,14 +188,14 @@ function wrapMark(inner: string, mark: string): string {
   return m[1] + mark + m[2] + mark + m[3];
 }
 
-/** wie wrapMark(), aber mit verschiedenem Öffnungs-/Schließ-Teil (z.B. `<u>` … `</u>`) */
+/** like wrapMark(), but with different opening/closing part (e.g. `<u>` … `</u>`) */
 function wrapTag(inner: string, tag: string): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner)!;
   if (!m[2]) return inner;
   return m[1] + `<${tag}>` + m[2] + `</${tag}>` + m[3];
 }
 
-/** Inline-Inhalt eines Knotens als Markdown (eine Zeile) */
+/** Inline content of a node as Markdown (one line) */
 function inline(n: HNode, c: Ctx): string {
   let out = '';
   for (const ch of n.children) out += inlineNode(ch, c);
@@ -245,7 +245,7 @@ function inlineNode(n: HNode, c: Ctx): string {
       const t = inline(n, { ...c, inLink: true }).trim();
       if (!href || href.startsWith('#') || c.inLink) return t;
       if (!t) return '';
-      if (/^!\[[^\]]*\]\([^)]*\)$/.test(t)) return t; // Bild-Link: der Editor kann ihn nicht darstellen
+      if (/^!\[[^\]]*\]\([^)]*\)$/.test(t)) return t; // image link: the editor cannot display it
       if (t === href) return href;
       return `[${t.replace(/[[\]]/g, '\\$&')}](${encodeUrl(href)})`;
     }
@@ -266,7 +266,7 @@ function inlineNode(n: HNode, c: Ctx): string {
     if (/background-color:\s*(?:#(?!fff(?:fff)?\b)|rgb\(\s*(?!255\s*,\s*255\s*,\s*255))[^;]*/.test(st)) inner = wrapMark(inner, '==');
     return inner;
   }
-  // Block-Elemente innerhalb von Inline-Kontext (z.B. <div> in <td>)
+  // block elements within inline context (e.g. <div> in <td>)
   return inline(n, c) + (BLOCK.has(n.tag) && !c.inTable ? '\n' : '');
 }
 
@@ -292,7 +292,7 @@ function find(n: HNode, tag: string): HNode | null {
   return null;
 }
 
-/** wie find(), steigt aber nicht in verschachtelte Listen ab (Checkbox des eigenen Eintrags) */
+/** like find(), but does not descend into nested lists (checkbox of the own item) */
 function findOwn(n: HNode, tag: string): HNode | null {
   for (const ch of n.children) {
     if (ch.tag === tag) return ch;
@@ -308,7 +308,7 @@ function pushBlock(out: string[], lines: string[]): void {
   for (const l of lines) out.push(l);
 }
 
-/** Block-Konvertierung: leere Strings trennen Absätze */
+/** Block conversion: empty strings separate paragraphs */
 function blocks(n: HNode, out: string[]): void {
   let para = '';
   const flush = () => {
@@ -319,11 +319,11 @@ function blocks(n: HNode, out: string[]): void {
     for (let i = 0; i < raw.length; i++) {
       const l = raw[i];
       if (startsBlock(l)) {
-        // Block-Marker am Zeilenanfang entschärfen
+        // escape block markers at the start of a line
         const k = l.search(/\S/);
         raw[i] = l.slice(0, k) + '\\' + l.slice(k);
       } else if (l.indexOf('|') >= 0 && i + 1 < raw.length && isTableDelim(raw[i + 1])) {
-        // sonst würden die zwei Zeilen als Tabelle gelesen
+        // otherwise the two lines would be read as a table
         raw.splice(i + 1, 0, '');
         i++;
       }
@@ -332,7 +332,7 @@ function blocks(n: HNode, out: string[]): void {
   };
   for (const ch of n.children) {
     if (ch.tag !== '#text' && !BLOCK.has(ch.tag) && hasBlockChild(ch)) {
-      // z.B. Google Docs: <b style="font-weight:normal"><p>…</p></b> → als Container behandeln
+      // e.g. Google Docs: <b style="font-weight:normal"><p>…</p></b> → treat as container
       flush();
       blocks(ch, out);
       continue;
@@ -463,15 +463,15 @@ function table(n: HNode): string[] {
 
 const SEMANTIC = /<(h[1-6]|ul|ol|li|table|a\s|strong|b[\s>]|em|i[\s>]|blockquote|pre|img|code|del|s[\s>]|hr|mark|u[\s>])/i;
 
-/** Lohnt sich die HTML-Konvertierung? (z.B. Code-Editoren liefern nur gestylte divs) */
+/** Is the HTML conversion worth it? (e.g. code editors only deliver styled divs) */
 export function htmlIsSemantic(html: string): boolean {
   return SEMANTIC.test(html) || /font-weight:\s*(bold|bolder|[6-9]00)\b|font-style:\s*(italic|oblique)/i.test(html);
 }
 
 /**
- * Enthält das HTML echten Text (nicht nur Tags/Attribute)? Grobe Prüfung ohne DOM.
- * Hilft beim Paste zu entscheiden, ob ein mitgeliefertes Bild nur eine Vorschau des Textes ist
- * (Office legt zusätzlich ein Bild der Auswahl in die Zwischenablage).
+ * Does the HTML contain real text (not only tags/attributes)? Rough check without DOM.
+ * Helps when pasting to decide whether an accompanying image is only a preview of the text
+ * (Office additionally puts an image of the selection into the clipboard).
  */
 export function htmlHasText(html: string): boolean {
   const s = html
@@ -491,12 +491,12 @@ function convert(root: HNode): string {
   return out.join('\n');
 }
 
-/** Reine Variante (eigener Parser) – ohne DOM, überall testbar. */
+/** Pure variant (own parser) – without DOM, testable anywhere. */
 export function htmlToMarkdown(html: string): string {
   return convert(parseHtml(html));
 }
 
-/** Browser-Variante: DOMParser baut den Baum (robust gegen kaputtes HTML), Konvertierung wie oben. */
+/** Browser variant: DOMParser builds the tree (robust against broken HTML), conversion as above. */
 export function domToMarkdown(html: string): string {
   if (typeof DOMParser === 'undefined') return htmlToMarkdown(html);
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -505,7 +505,7 @@ export function domToMarkdown(html: string): string {
   return convert(root);
 }
 
-/** data:-URI eines Bildes → Datei (für den Upload). null bei ungültigem Format. */
+/** data: URI of an image → file (for the upload). null on invalid format. */
 export function dataUrlToFile(dataUrl: string, name: string): File | null {
   const m = /^data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl);
   if (!m) return null;

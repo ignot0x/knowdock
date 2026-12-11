@@ -4,48 +4,48 @@ import { LRU } from './lru';
 import { wrapText } from './wrap';
 
 /**
- * Text-Engine: Messung, Graphem-Layout, Caret-Positionen, Umbruch. Wird von beiden
- * Renderern geteilt → identische Metriken in WebGL2 und Canvas2D.
+ * Text engine: measurement, grapheme layout, caret positions, wrapping. Shared by both
+ * renderers → identical metrics in WebGL2 and Canvas2D.
  *
- * Kerning-Lösung ("Paar-Korrektur"):
- *   Glyphen werden einzeln aus dem Atlas gezeichnet, dabei ginge Kerning verloren.
- *   Position von Graphem i:  x[i+1] = x[i] + adv(g[i]) + kern(g[i], g[i+1])
- *   mit adv(g) = measureText(g) und kern(a,b) = measureText(a+b) − adv(a) − adv(b).
- *   adv/kern sind pro Font gecacht (ASCII in flachen Float32Arrays, sonst Map), also
- *   O(n) mit fast nur Cache-Hits statt O(n²) Präfix-Messungen. Rest-Abweichungen
- *   (Ligaturen, kontextuelle Formen) werden durch lineare Skalierung auf die exakte
- *   Gesamtbreite measureText(str) verteilt → Stringbreite und letzte Caret-Position
- *   stimmen immer exakt mit `measure()` überein.
+ * Kerning solution ("pair correction"):
+ *   Glyphs are drawn one by one from the atlas, which would lose kerning.
+ *   Position of grapheme i:  x[i+1] = x[i] + adv(g[i]) + kern(g[i], g[i+1])
+ *   with adv(g) = measureText(g) and kern(a,b) = measureText(a+b) − adv(a) − adv(b).
+ *   adv/kern are cached per font (ASCII in flat Float32Arrays, otherwise Map), so
+ *   O(n) with almost only cache hits instead of O(n²) prefix measurements. Residual deviations
+ *   (ligatures, contextual forms) are distributed by linear scaling to the exact
+ *   total width measureText(str) → string width and last caret position
+ *   always match `measure()` exactly.
  *
- * Alle Größen in CSS-px; gemessen wird bei der CSS-Größe.
+ * All sizes in CSS px; measured at the CSS size.
  */
 
 export interface Glyph {
   page: number;
-  /** Texel-Koordinaten im Atlas */
+  /** Texel coordinates in the atlas */
   tx: number;
   ty: number;
   w: number;
   h: number;
-  /** Offset der Bitmap relativ zu (Stift-x ganzzahlig, Baseline) in Device-px */
+  /** Bitmap offset relative to (integer pen x, baseline) in device px */
   ox: number;
   oy: number;
-  /** Farbglyphe (Emoji) – nicht einfärben */
+  /** Color glyph (emoji) – do not tint */
   color: boolean;
-  /** leer (Leerzeichen) – nichts zeichnen */
+  /** empty (space) – draw nothing */
   empty: boolean;
 }
 
 export interface Layout {
   n: number;
-  /** UTF-16-Start jedes Graphems, Länge n+1 (letzter = str.length) */
+  /** UTF-16 start of each grapheme, length n+1 (last = str.length) */
   starts: Uint32Array;
-  /** x-Position jedes Graphems, Länge n+1 (letzter = Breite) */
+  /** x position of each grapheme, length n+1 (last = width) */
   xs: Float32Array;
   graphemes: string[];
   width: number;
   carets: Float32Array | null;
-  /** Glyph-Cache pro Graphem × (bucket 0..1) × (Subpixel 0..3) – vom WebGL-Renderer gepflegt */
+  /** Glyph cache per grapheme × (bucket 0..1) × (subpixel 0..3) – maintained by the WebGL renderer */
   glyphs: (Glyph | null)[] | null;
   glyphGen: number;
 }
@@ -71,9 +71,9 @@ for (let i = 0; i < 128; i++) ASCII.push(String.fromCharCode(i));
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 /**
- * Minimaler Zeichenabstand: Chrome deaktiviert damit Ligaturen/kontextuelle Formen
- * (z.B. JetBrains-Mono `->` → `→`), Kerning bleibt erhalten. Nötig, weil der Atlas
- * Graphem für Graphem zeichnet und Carets 1:1 auf Zeichen abbilden sollen.
+ * Minimal letter spacing: this makes Chrome disable ligatures/contextual forms
+ * (e.g. JetBrains Mono `->` → `→`), kerning is kept. Needed because the atlas
+ * draws grapheme by grapheme and carets should map 1:1 to characters.
  */
 export const NO_LIGATURES = '0.001px';
 
@@ -101,7 +101,7 @@ export class TextEngine {
   private ctx: Ctx2D;
   private curFont = '';
   private fonts = new Map<number, FontState>();
-  /** wird bei Cache-Reset erhöht (z.B. Font nachgeladen) */
+  /** incremented on cache reset (e.g. font loaded late) */
   generation = 0;
 
   constructor() {
@@ -109,7 +109,7 @@ export class TextEngine {
     this.ctx.textBaseline = 'alphabetic';
   }
 
-  /** Alle Caches verwerfen (nach Font-Nachladen). */
+  /** Discard all caches (after a late font load). */
   reset(): void {
     this.fonts.clear();
     this.curFont = '';
@@ -310,14 +310,14 @@ export class TextEngine {
     if (runs.length === 1 && runs[0].start <= 0 && runs[0].end >= str.length) return this.wrap(str, runs[0].font, maxWidth);
     const nr = runs.length;
     const carets: Float32Array[] = new Array(nr);
-    const offs = new Float64Array(nr + 1); // kumulative Breite vor Run i
+    const offs = new Float64Array(nr + 1); // cumulative width before run i
     for (let i = 0; i < nr; i++) {
       const r = runs[i];
       const c = this.caretPositions(str.slice(r.start, r.end), r.font);
       carets[i] = c;
       offs[i + 1] = offs[i] + c[c.length - 1];
     }
-    // absolute x-Position eines Index
+    // absolute x position of an index
     let hint = 0;
     const xAt = (idx: number): number => {
       let i = hint;

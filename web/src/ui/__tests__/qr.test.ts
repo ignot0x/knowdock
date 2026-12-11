@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { encodeQr, type QrCode } from '../qr';
 
-// ---------------------------------------------------------------- Tabellen (ISO/IEC 18004)
+// ---------------------------------------------------------------- Tables (ISO/IEC 18004)
 
-/** Fehlerkorrektur M: [EC-Codewörter pro Block, Blöcke Gruppe 1, Datencodewörter Gruppe 1, Blöcke Gruppe 2, Datencodewörter Gruppe 2] */
+/** Error correction M: [EC codewords per block, blocks group 1, data codewords group 1, blocks group 2, data codewords group 2] */
 const EC_M: [number, number, number, number, number][] = [
   [10, 1, 16, 0, 0],
   [16, 1, 28, 0, 0],
@@ -27,10 +27,10 @@ const EC_M: [number, number, number, number, number][] = [
   [26, 3, 41, 13, 42],
 ];
 
-/** Maximale Anzahl Bytes je Version (Byte-Modus, M) */
+/** Maximum number of bytes per version (byte mode, M) */
 const CAPACITY = [14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251, 287, 331, 362, 412, 450, 504, 560, 624, 666];
 
-/** Zentren der Ausrichtungsmuster je Version */
+/** Alignment pattern centers per version */
 const ALIGN: number[][] = [
   [],
   [6, 18],
@@ -54,10 +54,10 @@ const ALIGN: number[][] = [
   [6, 34, 62, 90],
 ];
 
-/** Restbits hinter dem letzten Codewort je Version */
+/** Remainder bits after the last codeword per version */
 const REMAINDER = [0, 7, 7, 7, 7, 7, 0, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3];
 
-/** Suchmuster mit Trennstreifen (8×8, rechts und unten) */
+/** Finder pattern with separator (8×8, right and bottom) */
 const FINDER = [
   '11111110',
   '10000010',
@@ -69,7 +69,7 @@ const FINDER = [
   '00000000',
 ];
 
-/** Maskenbedingungen (i = Zeile = y, j = Spalte = x) */
+/** Mask conditions (i = row = y, j = column = x) */
 const MASKS: ((x: number, y: number) => boolean)[] = [
   (x, y) => (x + y) % 2 === 0,
   (_x, y) => y % 2 === 0,
@@ -81,7 +81,7 @@ const MASKS: ((x: number, y: number) => boolean)[] = [
   (x, y) => (((x + y) % 2) + ((x * y) % 3)) % 2 === 0,
 ];
 
-/** Versionsinfo ab Version 7 (Tabelle D.1) */
+/** Version info from version 7 (table D.1) */
 const VERSION_INFO: Record<number, number> = {
   7: 0b000111110010010100,
   8: 0b001000010110111100,
@@ -102,22 +102,22 @@ const VERSION_INFO: Record<number, number> = {
 const OTPAUTH = 'otpauth://totp/knowdock%3Aanna%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=knowdock&algorithm=SHA1&digits=6&period=30';
 const OTPAUTH_LONG = 'otpauth://totp/knowdock%3Aanna.mueller%40example.com?secret=JBSWY3DPEHPK3PXPJBSW&issuer=knowdock&algorithm=SHA1&digits=6&period=30';
 
-/** [Bezeichnung, Text, erwartete Version] */
+/** [label, text, expected version] */
 const ROUND_TRIP: [string, string, number][] = [
-  ['1 Zeichen', 'A', 1],
-  ['10 Zeichen', 'knowdock-1', 1],
-  ['100 Zeichen', ascii(100), 6],
-  ['otpauth-URL (118 Bytes)', OTPAUTH, 7],
-  ['otpauth-URL (130 Bytes)', OTPAUTH_LONG, 8],
-  ['600 Bytes', ascii(600), 19],
-  ['UTF-8 mit Umlauten und Emoji', 'Grüße, Wörter – 🎉 Ünïcödé ✓', 3],
+  ['1 character', 'A', 1],
+  ['10 characters', 'knowdock-1', 1],
+  ['100 characters', ascii(100), 6],
+  ['otpauth-URL (118 bytes)', OTPAUTH, 7],
+  ['otpauth-URL (130 bytes)', OTPAUTH_LONG, 8],
+  ['600 bytes', ascii(600), 19],
+  ['UTF-8 with umlauts and emoji', 'Grüße, Wörter – 🎉 Ünïcödé ✓', 3],
 ];
 
-// ---------------------------------------------------------------- Hilfen
+// ---------------------------------------------------------------- Helpers
 
 const at = (qr: QrCode, x: number, y: number): number => qr.modules[y * qr.size + x];
 
-/** Deterministischer ASCII-Text mit genau n Bytes. */
+/** Deterministic ASCII text of exactly n bytes. */
 function ascii(n: number): string {
   let s = '';
   for (let i = 0; s.length < n; i++) s += String.fromCharCode(33 + ((i * 7) % 94));
@@ -134,7 +134,7 @@ function totalCodewords(version: number): number {
   return dataCodewords(version) + ecLen * (n1 + n2);
 }
 
-/** Formatinfo: Zellen je Kopie in Bitreihenfolge (Bit 0 zuerst). */
+/** Format info: cells per copy in bit order (bit 0 first). */
 function formatCells(size: number): [number, number][][] {
   const first: [number, number][] = [[8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8], [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]];
   const second: [number, number][] = [];
@@ -143,7 +143,7 @@ function formatCells(size: number): [number, number][][] {
   return [first, second];
 }
 
-/** Versionsinfo: Zellen je Kopie in Bitreihenfolge (Bit 0 zuerst). */
+/** Version info: cells per copy in bit order (bit 0 first). */
 function versionCells(size: number): [number, number][][] {
   const topRight: [number, number][] = [];
   const bottomLeft: [number, number][] = [];
@@ -154,7 +154,7 @@ function versionCells(size: number): [number, number][][] {
   return [topRight, bottomLeft];
 }
 
-/** Liest die Module an den Zellen als Zahl (Bit i an Zelle i). */
+/** Reads the modules at the cells as a number (bit i at cell i). */
 function readBits(qr: QrCode, cells: [number, number][]): number {
   let bits = 0;
   cells.forEach(([x, y], i) => {
@@ -163,7 +163,7 @@ function readBits(qr: QrCode, cells: [number, number][]): number {
   return bits;
 }
 
-/** 15 Formatbits zu (Stufe, Maske): BCH(15,5) mit Generator 0x537, XOR-Maske 0x5412. */
+/** 15 format bits for (level, mask): BCH(15,5) with generator 0x537, XOR mask 0x5412. */
 function formatBits(level: number, mask: number): number {
   const data = (level << 3) | mask;
   let rem = data;
@@ -171,19 +171,19 @@ function formatBits(level: number, mask: number): number {
   return ((data << 10) | rem) ^ 0x5412;
 }
 
-/** 18 Versionsbits: BCH(18,6) mit Generator 0x1F25. */
+/** 18 version bits: BCH(18,6) with generator 0x1F25. */
 function versionBits(version: number): number {
   let rem = version;
   for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
   return (version << 12) | rem;
 }
 
-/** Maske des Symbols (aus der Formatinfo). */
+/** Mask of the symbol (from the format info). */
 function maskOf(qr: QrCode): number {
   return ((readBits(qr, formatCells(qr.size)[0]) ^ 0x5412) >>> 10) & 0b111;
 }
 
-/** Würde ein Ausrichtungsmuster mit Zentrum (cx, cy) in einer Suchmuster-Ecke liegen? */
+/** Would an alignment pattern centered at (cx, cy) lie in a finder pattern corner? */
 function overlapsFinder(cx: number, cy: number, size: number): boolean {
   const left = cx <= 9;
   const top = cy <= 9;
@@ -192,7 +192,7 @@ function overlapsFinder(cx: number, cy: number, size: number): boolean {
   return (left && top) || (right && top) || (left && bottom);
 }
 
-/** Zentren der tatsächlich gezeichneten Ausrichtungsmuster. */
+/** Centers of the alignment patterns actually drawn. */
 function alignmentCenters(qr: QrCode): [number, number][] {
   const out: [number, number][] = [];
   for (const cx of ALIGN[qr.version - 1]) {
@@ -203,7 +203,7 @@ function alignmentCenters(qr: QrCode): [number, number][] {
   return out;
 }
 
-/** Markiert alle Funktionsmodule (1) – dort liegen keine Daten. */
+/** Marks all function modules (1) – no data lies there. */
 function functionMap(qr: QrCode): Uint8Array {
   const { size } = qr;
   const func = new Uint8Array(size * size);
@@ -225,19 +225,19 @@ function functionMap(qr: QrCode): Uint8Array {
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) mark(cx + dx, cy + dy);
   }
   for (const copy of formatCells(size)) for (const [x, y] of copy) mark(x, y);
-  mark(8, size - 8); // dunkles Modul
+  mark(8, size - 8); // dark module
   if (qr.version >= 7) for (const copy of versionCells(size)) for (const [x, y] of copy) mark(x, y);
   return func;
 }
 
-/** Liest alle Datenmodule in Zickzack-Reihenfolge und macht die Maske rückgängig. */
+/** Reads all data modules in zigzag order and undoes the mask. */
 function readDataBits(qr: QrCode, func: Uint8Array): number[] {
   const { size } = qr;
   const mask = MASKS[maskOf(qr)];
   const bits: number[] = [];
   let upward = true;
   for (let right = size - 1; right >= 1; right -= 2) {
-    if (right === 6) right = 5; // Spalte 6 ist Taktmuster
+    if (right === 6) right = 5; // column 6 is the timing pattern
     for (let i = 0; i < size; i++) {
       const y = upward ? size - 1 - i : i;
       for (let x = right; x >= right - 1; x--) {
@@ -249,7 +249,7 @@ function readDataBits(qr: QrCode, func: Uint8Array): number[] {
   return bits;
 }
 
-/** Löst die Verschränkung in Blöcke aus Daten- und EC-Codewörtern auf. */
+/** Deinterleaves into blocks of data and EC codewords. */
 function deinterleave(codewords: Uint8Array, version: number): Uint8Array[] {
   const [ecLen, n1, d1, n2, d2] = EC_M[version - 1];
   const lens = [...Array<number>(n1).fill(d1), ...Array<number>(n2).fill(d2)];
@@ -265,7 +265,7 @@ function deinterleave(codewords: Uint8Array, version: number): Uint8Array[] {
   return blocks;
 }
 
-// GF(256) zum Primitivpolynom 0x11D
+// GF(256) with primitive polynomial 0x11D
 const EXP = new Uint8Array(512);
 const LOG = new Uint8Array(256);
 for (let i = 0, x = 1; i < 255; i++) {
@@ -277,7 +277,7 @@ for (let i = 0, x = 1; i < 255; i++) {
 for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
 const mul = (a: number, b: number): number => (a === 0 || b === 0 ? 0 : EXP[LOG[a] + LOG[b]]);
 
-/** Syndrome S_j = c(α^j) eines Blocks (Hornerschema) – alle 0 ⇔ gültiges Reed–Solomon-Codewort. */
+/** Syndromes S_j = c(α^j) of a block (Horner's scheme) – all 0 ⇔ valid Reed–Solomon codeword. */
 function syndromes(block: Uint8Array, ecLen: number): number[] {
   const out: number[] = [];
   for (let j = 0; j < ecLen; j++) {
@@ -288,7 +288,7 @@ function syndromes(block: Uint8Array, ecLen: number): number[] {
   return out;
 }
 
-/** Nutzdaten der Blöcke (ohne EC) in Blockreihenfolge. */
+/** Payload of the blocks (without EC) in block order. */
 function payloadCodewords(blocks: Uint8Array[], version: number): Uint8Array {
   const ecLen = EC_M[version - 1][0];
   const lens = blocks.map((b) => b.length - ecLen);
@@ -301,7 +301,7 @@ function payloadCodewords(blocks: Uint8Array[], version: number): Uint8Array {
   return out;
 }
 
-/** Liest Modus, Zeichenanzahl und Nutzbytes und prüft Terminator sowie Füllbytes. */
+/** Reads mode, character count and payload bytes and checks terminator and pad bytes. */
 function readPayload(data: Uint8Array, version: number): Uint8Array {
   const total = data.length * 8;
   let pos = 0;
@@ -310,17 +310,17 @@ function readPayload(data: Uint8Array, version: number): Uint8Array {
     for (let i = 0; i < n; i++, pos++) v = (v << 1) | ((data[pos >>> 3] >>> (7 - (pos & 7))) & 1);
     return v;
   };
-  expect(read(4)).toBe(0b0100); // Byte-Modus
+  expect(read(4)).toBe(0b0100); // byte mode
   const count = read(version < 10 ? 8 : 16);
   const bytes = new Uint8Array(count);
   for (let i = 0; i < count; i++) bytes[i] = read(8);
-  expect(read(Math.min(4, total - pos))).toBe(0); // Terminator
-  while (pos % 8 !== 0) expect(read(1)).toBe(0); // auf Bytegrenze
-  for (let k = 0; pos < total; k++) expect(read(8)).toBe(k % 2 === 0 ? 0xec : 0x11); // Füllbytes
+  expect(read(Math.min(4, total - pos))).toBe(0); // terminator
+  while (pos % 8 !== 0) expect(read(1)).toBe(0); // to byte boundary
+  for (let k = 0; pos < total; k++) expect(read(8)).toBe(k % 2 === 0 ? 0xec : 0x11); // pad bytes
   return bytes;
 }
 
-/** Dekodiert ein Symbol ohne Fehlerkorrektur: Blöcke (RS-geprüft) und Nutzbytes. */
+/** Decodes a symbol without error correction: blocks (RS-checked) and payload bytes. */
 function decode(qr: QrCode): { blocks: Uint8Array[]; bytes: Uint8Array } {
   const bits = readDataBits(qr, functionMap(qr));
   const rest = bits.length % 8;
@@ -342,15 +342,15 @@ function matches(get: (i: number) => number, start: number, pattern: number): bo
   return true;
 }
 
-/** Strafpunkte nach ISO 18004 (N1–N4). */
+/** Penalty points per ISO 18004 (N1–N4). */
 function penalty(modules: Uint8Array, size: number): number {
   let score = 0;
   for (const step of [1, size]) {
-    // Zeilen (Schrittweite 1) und Spalten (Schrittweite size)
+    // rows (stride 1) and columns (stride size)
     for (let line = 0; line < size; line++) {
       const start = step === 1 ? line * size : line;
       const get = (i: number): number => modules[start + i * step];
-      // N1: Läufe gleicher Farbe ab 5 → 3 + (Länge − 5)
+      // N1: runs of the same color from 5 → 3 + (length − 5)
       let run = 1;
       for (let i = 1; i < size; i++) {
         if (get(i) === get(i - 1)) {
@@ -360,38 +360,38 @@ function penalty(modules: Uint8Array, size: number): number {
           run = 1;
         }
       }
-      // N3: 1:1:3:1:1 mit 4 hellen Modulen davor oder danach
+      // N3: 1:1:3:1:1 with 4 light modules before or after
       for (let i = 0; i + 11 <= size; i++) {
         if (matches(get, i, 0b10111010000) || matches(get, i, 0b00001011101)) score += 40;
       }
     }
   }
-  // N2: 2×2-Blöcke gleicher Farbe
+  // N2: 2×2 blocks of the same color
   for (let y = 0; y + 1 < size; y++) {
     for (let x = 0; x + 1 < size; x++) {
       const i = y * size + x;
       if (modules[i] === modules[i + 1] && modules[i] === modules[i + size] && modules[i] === modules[i + size + 1]) score += 3;
     }
   }
-  // N4: Anteil dunkler Module – 50 ± 5 % sind frei, jede weiteren angefangenen 5 % kosten 10 Punkte
+  // N4: share of dark modules – 50 ± 5 % is free, every further started 5 % costs 10 points
   let dark = 0;
   for (const m of modules) dark += m;
   const total = size * size;
   return score + Math.max(0, Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1) * 10;
 }
 
-// ---------------------------------------------------------------- Struktur
+// ---------------------------------------------------------------- Structure
 
-describe('Struktur', () => {
+describe('Structure', () => {
   for (let v = 1; v <= 20; v++) {
-    it(`Version ${v}: Größe, Such-, Takt- und Ausrichtungsmuster, dunkles Modul`, () => {
+    it(`Version ${v}: size, finder, timing and alignment patterns, dark module`, () => {
       const qr = encodeQr(ascii(CAPACITY[v - 1]));
       expect(qr.version).toBe(v);
       expect(qr.size).toBe(17 + 4 * v);
       expect(qr.modules.length).toBe(qr.size * qr.size);
       expect(qr.modules.every((m) => m === 0 || m === 1)).toBe(true);
 
-      // Suchmuster mit Trennstreifen in drei Ecken (Trennstreifen zeigt zur Symbolmitte)
+      // finder patterns with separators in three corners (separator faces the symbol center)
       const corners: [number, number, boolean, boolean][] = [[0, 0, false, false], [qr.size - 8, 0, true, false], [0, qr.size - 8, false, true]];
       for (const [x0, y0, flipX, flipY] of corners) {
         for (let dy = 0; dy < 8; dy++) {
@@ -402,7 +402,7 @@ describe('Struktur', () => {
         }
       }
 
-      // Taktmuster: Zeile 6 und Spalte 6, dunkel an geraden Koordinaten
+      // timing pattern: row 6 and column 6, dark at even coordinates
       const centers = alignmentCenters(qr);
       const inAlignment = (x: number, y: number): boolean => centers.some(([cx, cy]) => Math.abs(x - cx) <= 2 && Math.abs(y - cy) <= 2);
       for (let i = 8; i < qr.size - 8; i++) {
@@ -410,7 +410,7 @@ describe('Struktur', () => {
         if (!inAlignment(6, i)) expect(at(qr, 6, i)).toBe(i % 2 === 0 ? 1 : 0);
       }
 
-      // Ausrichtungsmuster: alle Positionen außerhalb der Suchmuster-Ecken
+      // alignment patterns: all positions outside the finder pattern corners
       if (v >= 2) expect(centers.length).toBe(ALIGN[v - 1].length ** 2 - 3);
       for (const [cx, cy] of centers) {
         for (let dy = -2; dy <= 2; dy++) {
@@ -421,12 +421,12 @@ describe('Struktur', () => {
         }
       }
 
-      // dunkles Modul
+      // dark module
       expect(at(qr, 8, 4 * v + 9)).toBe(1);
     });
   }
 
-  it('Anzahl der Datenmodule passt zu Codewörtern und Restbits', () => {
+  it('number of data modules matches codewords and remainder bits', () => {
     for (let v = 1; v <= 20; v++) {
       const qr = encodeQr(ascii(CAPACITY[v - 1]));
       let data = 0;
@@ -436,32 +436,32 @@ describe('Struktur', () => {
   });
 });
 
-// ---------------------------------------------------------------- Format- und Versionsinfo
+// ---------------------------------------------------------------- Format and version info
 
-describe('Formatinfo', () => {
-  it('bekannte Werte: Stufe M und Stufe L, jeweils Maske 0', () => {
+describe('Format info', () => {
+  it('known values: level M and level L, each with mask 0', () => {
     expect(formatBits(0b00, 0)).toBe(0b101010000010010);
     expect(formatBits(0b01, 0)).toBe(0b111011111000100);
   });
 
-  it('beide Kopien identisch, Stufe M, gültige BCH-Prüfbits', () => {
+  it('both copies identical, level M, valid BCH check bits', () => {
     for (const [, text] of ROUND_TRIP) {
       const qr = encodeQr(text);
       const [first, second] = formatCells(qr.size).map((cells) => readBits(qr, cells));
       expect(first).toBe(second);
-      const raw = first ^ 0x5412; // XOR-Maske der Formatinfo entfernen
-      expect(raw >>> 13).toBe(0b00); // Stufe M
+      const raw = first ^ 0x5412; // remove the format info XOR mask
+      expect(raw >>> 13).toBe(0b00); // level M
       expect(formatBits(raw >>> 13, (raw >>> 10) & 0b111)).toBe(first);
     }
   });
 });
 
-describe('Versionsinfo', () => {
-  it('BCH(18,6) liefert die bekannten Werte', () => {
+describe('Version info', () => {
+  it('BCH(18,6) yields the known values', () => {
     for (let v = 7; v <= 20; v++) expect(versionBits(v)).toBe(VERSION_INFO[v]);
   });
 
-  it('ab Version 7 vorhanden, beide Kopien identisch', () => {
+  it('present from version 7, both copies identical', () => {
     for (let v = 7; v <= 20; v++) {
       const qr = encodeQr(ascii(CAPACITY[v - 1]));
       const [topRight, bottomLeft] = versionCells(qr.size).map((cells) => readBits(qr, cells));
@@ -484,7 +484,7 @@ describe('Round-Trip', () => {
     });
   }
 
-  it('alle Versionen 1–20 mit maximaler Füllung', () => {
+  it('all versions 1–20 filled to capacity', () => {
     for (let v = 1; v <= 20; v++) {
       const text = ascii(CAPACITY[v - 1]);
       const qr = encodeQr(text);
@@ -496,15 +496,15 @@ describe('Round-Trip', () => {
   });
 });
 
-// ---------------------------------------------------------------- Masken
+// ---------------------------------------------------------------- Masks
 
-describe('Masken', () => {
-  it('die gewählte Maske hat die wenigsten Strafpunkte', () => {
+describe('Masks', () => {
+  it('the chosen mask has the fewest penalty points', () => {
     for (const [, text] of ROUND_TRIP) {
       const qr = encodeQr(text);
       const { size } = qr;
       const func = functionMap(qr);
-      // Maske rückgängig machen; Format- und Versionsinfo sind bei der Bewertung noch leer
+      // undo the mask; format and version info are still empty during evaluation
       const base = Uint8Array.from(qr.modules);
       for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
@@ -529,10 +529,10 @@ describe('Masken', () => {
   });
 });
 
-// ---------------------------------------------------------------- Version, Determinismus, Grenzen
+// ---------------------------------------------------------------- Version, determinism, limits
 
-describe('Version und Grenzen', () => {
-  it('deterministisch', () => {
+describe('Version and limits', () => {
+  it('deterministic', () => {
     const a = encodeQr(OTPAUTH);
     const b = encodeQr(OTPAUTH);
     expect(a.version).toBe(b.version);
@@ -540,7 +540,7 @@ describe('Version und Grenzen', () => {
     expect(a.modules).toEqual(b.modules);
   });
 
-  it('kleinste passende Version an den Kapazitätsgrenzen', () => {
+  it('smallest fitting version at the capacity limits', () => {
     expect(encodeQr(ascii(14)).version).toBe(1);
     expect(encodeQr(ascii(15)).version).toBe(2);
     expect(encodeQr(ascii(106)).version).toBe(6);
@@ -551,11 +551,11 @@ describe('Version und Grenzen', () => {
     }
   });
 
-  it('leerer Text und Überlänge werfen', () => {
+  it('empty text and excess length throw', () => {
     expect(() => encodeQr('')).toThrow();
     expect(encodeQr(ascii(666)).version).toBe(20);
     expect(() => encodeQr(ascii(667))).toThrow();
-    expect(encodeQr('ä'.repeat(333)).version).toBe(20); // 666 Bytes
-    expect(() => encodeQr('ä'.repeat(334))).toThrow(); // 668 Bytes
+    expect(encodeQr('ä'.repeat(333)).version).toBe(20); // 666 bytes
+    expect(() => encodeQr('ä'.repeat(334))).toThrow(); // 668 bytes
   });
 });

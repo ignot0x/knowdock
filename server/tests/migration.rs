@@ -1,4 +1,4 @@
-//! Migration: eine bestehende v1-Datenbank (Single-User) wird auf v2 (Mehrbenutzer) gehoben.
+//! Migration: an existing v1 database (single-user) is upgraded to v2 (multi-user).
 
 mod common;
 
@@ -10,7 +10,7 @@ use common::ADMIN_PW;
 use knowdock::Config;
 use rusqlite::Connection;
 
-/// Legt eine Datenbank im Zustand von v1 an (Schema + Daten, keine Benutzer).
+/// Creates a database in the v1 state (schema + data, no users).
 fn create_v1_db(path: &Path) {
     let mut c = Connection::open(path).unwrap();
     for (i, sql) in knowdock::db::MIGRATIONS.iter().take(2).enumerate() {
@@ -21,12 +21,12 @@ fn create_v1_db(path: &Path) {
     }
     c.execute_batch(
         "INSERT INTO pages (id, parent_id, title, title_norm, icon, content, sort_key, rev, created, updated) \
-             VALUES ('01900000-0000-7000-8000-000000000001', NULL, 'Alt', 'alt', NULL, 'alter Inhalt', 'a0', 3, 1, 2), \
-                    ('01900000-0000-7000-8000-000000000002', '01900000-0000-7000-8000-000000000001', 'Kind', 'kind', \
-                     NULL, 'siehe [[Alt]]', 'a0', 1, 1, 2); \
+             VALUES ('01900000-0000-7000-8000-000000000001', NULL, 'Old', 'old', NULL, 'old content', 'a0', 3, 1, 2), \
+                    ('01900000-0000-7000-8000-000000000002', '01900000-0000-7000-8000-000000000001', 'Child', 'child', \
+                     NULL, 'see [[Old]]', 'a0', 1, 1, 2); \
          INSERT INTO links (src, dst_title, dst) VALUES \
-             ('01900000-0000-7000-8000-000000000002', 'alt', '01900000-0000-7000-8000-000000000001'); \
-         INSERT INTO sessions (token, expires, fp) VALUES ('altes-token', 99999999999999, 'abc'); \
+             ('01900000-0000-7000-8000-000000000002', 'old', '01900000-0000-7000-8000-000000000001'); \
+         INSERT INTO sessions (token, expires, fp) VALUES ('old-token', 99999999999999, 'abc'); \
          INSERT INTO assets (id, mime, size, created) VALUES ('01900000-0000-7000-8000-0000000000a1', 'image/png', 3, 1); \
          INSERT INTO meta (key, value) VALUES ('salt', 'x'), ('seeded', '1');",
     )
@@ -54,7 +54,7 @@ async fn v1_database_is_migrated_and_adopted() {
         dir: Arc::new(dir),
     };
 
-    // Die alten Single-User-Sessions sind weg, die Seiten noch da (ohne Besitzer).
+    // The old single-user sessions are gone, the pages are still there (without owner).
     let (sessions, pages, owner): (i64, i64, Option<String>) = a
         .state
         .db
@@ -68,32 +68,32 @@ async fn v1_database_is_migrated_and_adopted() {
             Ok((sessions, pages, owner))
         })
         .unwrap();
-    assert_eq!(sessions, 0, "alte Sessions werden verworfen");
+    assert_eq!(sessions, 0, "old sessions are discarded");
     assert_eq!(pages, 2);
-    assert_eq!(owner, None, "vor dem Setup gehört niemandem etwas");
+    assert_eq!(owner, None, "before setup nothing belongs to anyone");
 
-    // ohne Konto: kein Zugriff
+    // without an account: no access
     assert_eq!(a.call("GET", "/api/tree", None).await.status, StatusCode::UNAUTHORIZED);
 
-    // Setup: der erste Admin übernimmt die alten Seiten, keine neuen Startseiten
+    // Setup: the first admin adopts the old pages, no new starter pages
     let r = a.setup("admin@test.de", "Admin", ADMIN_PW).await;
     assert_eq!(r.status, StatusCode::CREATED);
     let tree = a.tree().await;
     assert_eq!(tree.len(), 2);
     assert!(tree.iter().all(|p| p["role"] == "owner" && p["ownerId"] == r.json()["id"]));
-    assert_eq!(a.children(None).await, ["Alt"]);
-    assert_eq!(a.children(Some("01900000-0000-7000-8000-000000000001")).await, ["Kind"]);
+    assert_eq!(a.children(None).await, ["Old"]);
+    assert_eq!(a.children(Some("01900000-0000-7000-8000-000000000001")).await, ["Child"]);
 
-    // Inhalte, Suche, Backlinks und Assets funktionieren weiter
+    // Content, search, backlinks and assets keep working
     let page = a.call("GET", "/api/pages/01900000-0000-7000-8000-000000000001", None).await.json();
-    assert_eq!(page["content"], "alter Inhalt");
+    assert_eq!(page["content"], "old content");
     assert_eq!(page["rev"], 3);
-    let hits = a.call("GET", "/api/search?q=inhalt", None).await.json();
+    let hits = a.call("GET", "/api/search?q=content", None).await.json();
     assert_eq!(hits["results"].as_array().unwrap().len(), 1);
     let bl = a.call("GET", "/api/pages/01900000-0000-7000-8000-000000000001/backlinks", None).await.json();
     assert_eq!(bl["pages"].as_array().unwrap().len(), 1);
 
-    // der alte Salt-Eintrag ist entfernt
+    // the old salt entry is removed
     let salt: i64 = a
         .state
         .db
@@ -135,11 +135,11 @@ async fn fresh_database_has_all_tables() {
         "totp_backup_codes",
         "users",
     ] {
-        assert!(names.iter().any(|n| n == t), "Tabelle {t} fehlt");
+        assert!(names.iter().any(|n| n == t), "table {t} is missing");
     }
-    // Schema-Version
+    // Schema version
     let version: i64 = state.db.blocking_write(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
     assert_eq!(version as usize, knowdock::db::MIGRATIONS.len());
-    // Server-Schlüssel wurde erzeugt
+    // Server key was created
     assert!(dir.path().join("secret.key").exists());
 }

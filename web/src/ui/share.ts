@@ -1,6 +1,6 @@
 /**
- * Teilen-Dialog: Seite (inkl. aller Unterseiten) mit anderen Benutzern teilen – E-Mail + Rolle,
- * Liste der Freigaben mit Rollenwechsel und Entfernen.
+ * Share dialog: share a page (incl. all subpages) with other users – email + role,
+ * list of shares with role change and removal.
  */
 import type { Renderer, Share } from '../contracts';
 import { apiErrorText, type Api, type ShareRole } from '../core/api';
@@ -19,7 +19,7 @@ export interface ShareHost {
   input: Input;
   api: Api;
   toast(msg: string, kind?: 'info' | 'error'): void;
-  /** Freigaben haben sich geändert */
+  /** Shares have changed */
   changed(): void;
 }
 
@@ -32,7 +32,7 @@ interface Item {
 }
 
 const ROW_H = 48;
-const ROLE_LABEL: Record<ShareRole, string> = { read: 'Lesen', edit: 'Bearbeiten' };
+const ROLE_LABEL: Record<ShareRole, string> = { read: 'Read', edit: 'Edit' };
 
 export class ShareView implements Handler {
   onClose: (() => void) | null = null;
@@ -50,11 +50,11 @@ export class ShareView implements Handler {
   constructor(private host: ShareHost, private pageId: string, private pageTitle: string) {
     this.field = new TextField(host.r, host.input, {
       font: fonts.ui,
-      placeholder: 'E-Mail des Benutzers',
+      placeholder: 'User’s email',
       onSubmit: () => void this.add(),
     });
-    this.bAdd = mkBtn('Hinzufügen', () => void this.add(), true);
-    this.bDone = mkBtn('Fertig', () => this.close());
+    this.bAdd = mkBtn('Add', () => void this.add(), true);
+    this.bDone = mkBtn('Done', () => this.close());
     this.aRole = [
       { run: () => { this.role = 'read'; invalidate(); } },
       { run: () => { this.role = 'edit'; invalidate(); } },
@@ -112,7 +112,7 @@ export class ShareView implements Handler {
 
   private async add(): Promise<void> {
     const email = this.field.value.trim();
-    if (!email) { this.fail('Bitte eine E-Mail-Adresse eingeben.'); return; }
+    if (!email) { this.fail('Please enter an email address.'); return; }
     await this.run(async () => {
       await this.host.api.setShare(this.pageId, { email, role: this.role });
       this.field.set('');
@@ -136,7 +136,7 @@ export class ShareView implements Handler {
       await this.host.api.removeShare(this.pageId, userId);
       await this.reload();
       this.host.changed();
-    }, 'Freigabe entfernt.');
+    }, 'Share removed.');
   }
 
   draw(r: Renderer, ui: UI, th: Theme, vw: number, vh: number): void {
@@ -149,13 +149,13 @@ export class ShareView implements Handler {
     const pad = 20;
     panel(r, th, x, y, w, h);
     ui.hit(x, y, w, h, this, 'panel');
-    r.text('Teilen', x + pad, y + 29, fontsX.uiLarge, th.text);
+    r.text('Share', x + pad, y + 29, fontsX.uiLarge, th.text);
     iconButton(r, th, 'close', x + w - 40, y + 10, ui.isHover(this, 'close'));
     ui.hit(x + w - 40, y + 10, 28, 28, this, 'close', 'pointer');
-    r.text(fit(r, '„' + (this.pageTitle || 'Ohne Titel') + '“', fonts.ui, w - pad * 2), x + pad, y + 50, fonts.ui, th.textMuted);
+    r.text(fit(r, '“' + (this.pageTitle || 'Untitled') + '“', fonts.ui, w - pad * 2), x + pad, y + 50, fonts.ui, th.textMuted);
     r.fillRect(x, y + 62, w, 1, th.line);
 
-    // Formular
+    // form
     const c = this.ctx;
     c.r = r;
     c.ui = ui;
@@ -164,12 +164,12 @@ export class ShareView implements Handler {
     c.w = w - pad * 2;
     c.y = y + 74;
     c.busy = this.busy;
-    c.field('E-Mail', this.field);
-    c.seg(['Lesen', 'Bearbeiten'], this.role === 'read' ? 0 : 1, this.aRole);
+    c.field('Email', this.field);
+    c.seg(['Read', 'Edit'], this.role === 'read' ? 0 : 1, this.aRole);
     c.buttons(this.bAdd);
     if (this.note) c.note(this.note.text, this.note.err);
 
-    // Liste der Freigaben
+    // list of shares
     const footY = y + h - 52;
     const ly = c.y + 4;
     const lh = Math.max(0, footY - ly);
@@ -178,15 +178,15 @@ export class ShareView implements Handler {
     this.scroll.contentH = n * ROW_H;
     this.scroll.area(ui, x + 1, ly, w - 2, lh);
     ui.pushClip(x + 1, ly, w - 2, lh);
-    if (!items) r.text('Lädt …', x + pad, ly + 24, fonts.ui, th.textFaint);
-    else if (!n) r.text('Noch mit niemandem geteilt.', x + pad, ly + 24, fonts.ui, th.textFaint);
+    if (!items) r.text('Loading…', x + pad, ly + 24, fonts.ui, th.textFaint);
+    else if (!n) r.text('Not shared with anyone yet.', x + pad, ly + 24, fonts.ui, th.textFaint);
     else {
       const wide = w >= 440;
       for (let i = 0; i < n; i++) {
         const it = items[i];
         const ry = ly + i * ROW_H - this.scroll.y;
         if (ry + ROW_H < ly || ry > ly + lh) continue;
-        // Rollenwahl + Entfernen (rechts)
+        // role picker + remove (right)
         const bw = wide ? 0 : textButtonWidth(r, it.toggle.label) + 8;
         const tx = x + w - pad - 28 - 8 - bw;
         const tw = tx - (x + pad) - 12;
@@ -195,7 +195,7 @@ export class ShareView implements Handler {
         if (wide) {
           c.y = ry + 10;
           c.w = w - pad * 2 - 36;
-          c.seg(['Lesen', 'Bearbeiten'], it.s.role === 'read' ? 0 : 1, [it.read, it.edit], true, true);
+          c.seg(['Read', 'Edit'], it.s.role === 'read' ? 0 : 1, [it.read, it.edit], true, true);
           c.w = w - pad * 2;
         } else {
           textButton(r, th, it.toggle.label, tx, ry + 10, bw - 8, 28, ui.isHover(this, it.toggle.act), false, false, ui.isActive(this, it.toggle.act));
@@ -209,9 +209,9 @@ export class ShareView implements Handler {
     ui.popClip();
     this.scroll.bar(r, ui, th, x + w - 1, ly, lh);
 
-    // Fuß
+    // footer
     r.fillRect(x, footY, w, 1, th.line);
-    r.text('Gilt auch für alle Unterseiten.', x + pad, footY + 30, fonts.uiSmall, th.textFaint);
+    r.text('Also applies to all subpages.', x + pad, footY + 30, fonts.uiSmall, th.textFaint);
     const dw = textButtonWidth(r, this.bDone.label);
     textButton(r, th, this.bDone.label, x + w - pad - dw, footY + 10, dw, 32, ui.isHover(this, this.bDone.act), true, false, ui.isActive(this, this.bDone.act));
     ui.hit(x + w - pad - dw, footY + 10, dw, 32, this, this.bDone.act, 'pointer');

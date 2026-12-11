@@ -16,7 +16,7 @@ export type GraphPointer = {
   dy?: number;
   deltaY?: number;
   button?: number;
-  /** Optional: für Mehrfinger-Gesten (Pinch/Pan). Ohne pointerId: Ein-Zeiger-Verhalten wie bisher. */
+  /** Optional: for multi-finger gestures (pinch/pan). Without pointerId: single-pointer behaviour as before. */
   pointerId?: number;
   pointerType?: string;
 };
@@ -26,7 +26,7 @@ interface SimClient {
   destroy(): void;
 }
 
-/** Web Worker, sonst Inline-Fallback mit derselben Engine. */
+/** Web Worker, otherwise inline fallback with the same engine. */
 function createClient(onMsg: (m: FromWorker) => void): SimClient {
   if (typeof Worker !== 'undefined') {
     try {
@@ -61,16 +61,16 @@ const enum Mode {
 }
 
 /**
- * Graph-Ansicht: Force-Directed-Layout im Worker, Zeichnen über den Renderer.
- * Knoten sind Quadrate (Größe nach Grad), 'child'-Kanten gestrichelt, 'link'-Kanten durchgezogen.
- * Das Layout wird im Hintergrund berechnet und erst angezeigt, wenn es steht (keine Bewegung).
- * Rendert nur bei Bedarf: Daten, Hover, Kamera.
+ * Graph view: force-directed layout in the worker, drawing via the renderer.
+ * Nodes are squares (size by degree), 'child' edges dashed, 'link' edges solid.
+ * The layout is computed in the background and only shown once it has settled (no motion).
+ * Renders only when needed: data, hover, camera.
  */
 export class GraphView {
   private client: SimClient;
   private gen = 0;
 
-  // Daten
+  // Data
   private n = 0;
   private ids: string[] = [];
   private labels: string[] = [];
@@ -82,14 +82,14 @@ export class GraphView {
   private adj = new Int32Array(0);
   private pos: Float32Array | null = null;
   private running = false;
-  /** Knoten nach Grad absteigend – wichtige Labels zuerst */
+  /** Nodes by degree, descending – important labels first */
   private labelOrder = new Int32Array(0);
-  /** Belegungsraster (CELL×CELL px) gegen überlappende Labels */
+  /** Occupancy grid (CELL×CELL px) against overlapping labels */
   private occ = new Uint8Array(0);
   private occW = 0;
   private occH = 0;
 
-  // Ansicht
+  // View
   private rx = 0;
   private ry = 0;
   private rw = 0;
@@ -99,7 +99,7 @@ export class GraphView {
   private ty = 0;
   private userCam = false;
 
-  // Interaktion
+  // Interaction
   private hover = -1;
   private hl = new Uint8Array(0);
   private mode = Mode.None;
@@ -111,7 +111,7 @@ export class GraphView {
   private dragIdx = -1;
   private dragX = 0;
   private dragY = 0;
-  // Mehrfinger
+  // Multi-finger
   private pointers = new Map<number, { x: number; y: number }>();
   private pinchDist = 1;
   private pinchCx = 0;
@@ -131,7 +131,7 @@ export class GraphView {
     this.client = createClient((m) => this.onWorker(m));
   }
 
-  // ------------------------------------------------------------------ Daten
+  // ------------------------------------------------------------------ Data
 
   setData(d: GraphData): void {
     const prevIdx = new Map<string, number>();
@@ -146,11 +146,11 @@ export class GraphView {
       const node = d.nodes[i];
       ids[i] = node.id;
       idx.set(node.id, i);
-      const t = (node.title || 'Ohne Titel').replace(/\s+/g, ' ').trim();
+      const t = (node.title || 'Untitled').replace(/\s+/g, ' ').trim();
       labels[i] = t.length > LABEL_MAX_CHARS ? t.slice(0, LABEL_MAX_CHARS - 1) + '…' : t;
     }
 
-    // Kanten: deduplizieren (ungerichtet), 'link' gewinnt gegen 'child'
+    // Edges: deduplicate (undirected), 'link' wins over 'child'
     const seen = new Map<number, number>();
     const src: number[] = [];
     const dst: number[] = [];
@@ -175,7 +175,7 @@ export class GraphView {
     this.eSrc = Int32Array.from(src);
     this.eDst = Int32Array.from(dst);
     this.eKind = Uint8Array.from(kind);
-    // Adjazenz (CSR) + Grad
+    // Adjacency (CSR) + degree
     const deg = new Int32Array(n);
     for (let e = 0; e < m; e++) {
       deg[src[e]]++;
@@ -196,7 +196,7 @@ export class GraphView {
     this.size = size;
     this.labelOrder = Int32Array.from({ length: n }, (_, i) => i).sort((a, b) => deg[b] - deg[a]);
 
-    // Startpositionen: bekannte Knoten behalten, neue neben einem Nachbarn platzieren
+    // Start positions: keep known nodes, place new ones next to a neighbour
     let init: Float32Array | null = null;
     let reused = 0;
     if (prevPos) {
@@ -263,11 +263,11 @@ export class GraphView {
     this.host.requestFrame();
   }
 
-  // ------------------------------------------------------------------ Kamera
+  // ------------------------------------------------------------------ Camera
 
   layout(x: number, y: number, w: number, h: number): void {
     if (this.userCam) {
-      // Mittelpunkt beibehalten
+      // keep the midpoint
       this.tx += (w - this.rw) / 2;
       this.ty += (h - this.rh) / 2;
     }
@@ -278,7 +278,7 @@ export class GraphView {
     if (!this.userCam) this.fit();
   }
 
-  /** Kamera exakt an die Bounding-Box anpassen. */
+  /** Fit the camera exactly to the bounding box. */
   private fit(): void {
     const pos = this.pos;
     if (!pos || this.n === 0 || this.rw <= 0 || this.rh <= 0) return;
@@ -305,14 +305,14 @@ export class GraphView {
     this.ty = tty;
   }
 
-  /** Kamera zurücksetzen und wieder automatisch einpassen. */
+  /** Reset the camera and fit automatically again. */
   resetView(): void {
     this.userCam = false;
     this.fit();
     this.host.requestFrame();
   }
 
-  // ------------------------------------------------------------------ Zeichnen
+  // ------------------------------------------------------------------ Drawing
 
   draw(): void {
     const r = this.renderer;
@@ -323,7 +323,7 @@ export class GraphView {
     r.fillRect(rx, ry, rw, rh, th.bg);
     const pos = this.pos;
     if (!pos || this.n === 0) {
-      r.text(this.n === 0 && !this.running ? 'Keine Seiten' : 'Graph wird berechnet …', rx + 16, ry + 28, fonts.ui, th.textFaint);
+      r.text(this.n === 0 && !this.running ? 'No pages' : 'Computing graph…', rx + 16, ry + 28, fonts.ui, th.textFaint);
       r.popClip();
       return;
     }
@@ -336,7 +336,7 @@ export class GraphView {
     const dim = hov >= 0;
     const hl = this.hl;
 
-    // Kanten
+    // Edges
     const linkCol = th.graphEdge;
     const childCol = withAlpha(th.graphEdge, ((th.graphEdge & 255) / 255) * 0.75);
     const dimLink = withAlpha(th.graphEdge, 0.12);
@@ -358,7 +358,7 @@ export class GraphView {
       else r.line(ax, ay, bx, by, col, hi ? 1.5 : 1);
     }
 
-    // Knoten
+    // Nodes
     const nodeCol = th.graphNode;
     const dimNode = withAlpha(th.graphNode, 0.18);
     const size = this.size;
@@ -372,7 +372,7 @@ export class GraphView {
       r.fillRect(cx - half, cy - half, half * 2, half * 2, col);
     }
 
-    // Labels (nach Grad priorisiert, ohne Überlappung)
+    // Labels (prioritised by degree, without overlap)
     const lf = fonts.uiSmall;
     const lm = r.fontMetrics(lf);
     const asc = lm.ascent;
@@ -396,7 +396,7 @@ export class GraphView {
         const label = this.labels[i];
         const lw = r.measure(label, lf);
         if (lx + lw < rx) continue;
-        // Raster prüfen + belegen
+        // check + occupy grid
         const c0 = Math.max(0, Math.floor((lx - rx) / CELL));
         const c1 = Math.min(ow - 1, Math.floor((lx + lw - rx) / CELL));
         const r0 = Math.max(0, Math.floor((ly - asc - ry) / CELL));
@@ -411,7 +411,7 @@ export class GraphView {
       r.popAlpha();
     }
 
-    // Hover-Knoten zuletzt, mit hartem Versatz-Schatten und Label-Box
+    // Hover node last, with hard offset shadow and label box
     if (hov >= 0) {
       const half = Math.max(3, size[hov] * s * 0.5);
       const cx = pos[hov * 2] * s + ox;
@@ -435,7 +435,7 @@ export class GraphView {
     if (this.hudRunning !== this.running || this.hudN !== this.n) {
       this.hudRunning = this.running;
       this.hudN = this.n;
-      this.hud = `${this.n} Knoten · ${src.length} Kanten${this.running ? ' · Layout …' : ''}`;
+      this.hud = `${this.n} nodes · ${src.length} edges${this.running ? ' · layout…' : ''}`;
     }
     r.text(this.hud, rx + 12, y1 - 12, HUD_FONT, th.textFaint);
     r.popClip();
@@ -471,7 +471,7 @@ export class GraphView {
     }
   }
 
-  // ------------------------------------------------------------------ Eingabe
+  // ------------------------------------------------------------------ Input
 
   private pick(sx: number, sy: number): number {
     const pos = this.pos;
@@ -513,9 +513,9 @@ export class GraphView {
   }
 
   /**
-   * Zeiger-Ereignisse in CSS-px (gleiches Koordinatensystem wie layout()).
-   * Mit pointerId werden mehrere Zeiger verfolgt: zwei Finger = Pinch-Zoom + Pan
-   * (Weltpunkt unter dem Fingermittelpunkt bleibt fix). Hebt einer ab, geht es als Pan weiter.
+   * Pointer events in CSS px (same coordinate system as layout()).
+   * With pointerId, multiple pointers are tracked: two fingers = pinch zoom + pan
+   * (the world point under the finger midpoint stays fixed). When one lifts, it continues as a pan.
    */
   onPointer(e: GraphPointer): boolean {
     const id = e.pointerId;
@@ -532,7 +532,7 @@ export class GraphView {
       case 'move': {
         const p = ptrs.get(id);
         if (p === undefined) {
-          // Zeiger ohne Druck: nur Hover (Maus/Stift), nicht während einer Geste
+          // pointer without pressure: hover only (mouse/pen), not during a gesture
           return ptrs.size === 0 && e.pointerType !== 'touch' ? this.single(e) : false;
         }
         p.x = e.x;
@@ -548,7 +548,7 @@ export class GraphView {
         if (this.mode === Mode.Pinch) {
           if (ptrs.size >= 2) this.startPinch();
           else if (ptrs.size === 1) {
-            // mit dem verbleibenden Finger weiter schieben – kein Klick mehr
+            // keep panning with the remaining finger – no click any more
             const rest = ptrs.values().next().value!;
             this.mode = Mode.Pan;
             this.downX = this.lastX = rest.x;
@@ -560,7 +560,7 @@ export class GraphView {
         }
         if (ptrs.size > 0) return true;
         const r = this.single(e);
-        if (e.pointerType === 'touch') this.setHover(-1); // kein „klebendes" Hover nach Tap
+        if (e.pointerType === 'touch') this.setHover(-1); // no "sticky" hover after a tap
         return r;
       }
     }
@@ -592,7 +592,7 @@ export class GraphView {
     const cx = (a.x + b.x) / 2 - this.rx;
     const cy = (a.y + b.y) / 2 - this.ry;
     const ns = clamp((this.pinchScale * d) / this.pinchDist, MIN_SCALE, MAX_SCALE);
-    // Weltpunkt unter dem Start-Mittelpunkt wandert mit dem aktuellen Mittelpunkt
+    // the world point under the start midpoint moves with the current midpoint
     const wx = (this.pinchCx - this.pinchTx) / this.pinchScale;
     const wy = (this.pinchCy - this.pinchTy) / this.pinchScale;
     this.scale = ns;
@@ -601,7 +601,7 @@ export class GraphView {
     this.host.requestFrame();
   }
 
-  /** Ein-Zeiger-Logik (Maus bzw. erster Finger). */
+  /** Single-pointer logic (mouse or first finger). */
   private single(e: GraphPointer): boolean {
     switch (e.type) {
       case 'wheel': {
@@ -611,7 +611,7 @@ export class GraphView {
         const ns = clamp(this.scale * f, MIN_SCALE, MAX_SCALE);
         const lx = e.x - this.rx;
         const ly = e.y - this.ry;
-        // Weltpunkt unter dem Cursor bleibt fix
+        // world point under the cursor stays fixed
         this.tx = lx - ((lx - this.tx) / this.scale) * ns;
         this.ty = ly - ((ly - this.ty) / this.scale) * ns;
         this.scale = ns;
@@ -647,13 +647,13 @@ export class GraphView {
           this.ty += e.y - this.lastY;
           if (this.moved) this.userCam = true;
         } else if (this.moved && this.pos) {
-          // gezogener Knoten folgt dem Zeiger 1:1 – das Layout bleibt unverändert
+          // dragged node follows the pointer 1:1 – the layout stays unchanged
           const i = this.dragIdx;
           this.dragX = (e.x - this.rx - this.tx) / this.scale;
           this.dragY = (e.y - this.ry - this.ty) / this.scale;
           this.pos[i * 2] = this.dragX;
           this.pos[i * 2 + 1] = this.dragY;
-          this.userCam = true; // Kamera beim Ziehen nicht nachführen
+          this.userCam = true; // do not follow the camera while dragging
         }
         this.lastX = e.x;
         this.lastY = e.y;

@@ -1,18 +1,18 @@
 import type { WrappedLine } from '../contracts';
 
 /**
- * Reiner Umbruch-Algorithmus (ohne DOM), damit er mit einem Fake-Measure testbar ist.
+ * Pure wrapping algorithm (no DOM), so it can be tested with a fake measure.
  *
- * `width(s, e)` liefert die Breite von str[s, e) (CSS-px). Der Renderer bildet das
- * auf Caret-Positionen ab (O(1) pro Aufruf, kerning-konsistent).
+ * `width(s, e)` returns the width of str[s, e) (CSS px). The renderer maps this
+ * to caret positions (O(1) per call, consistent with kerning).
  *
- * Regeln:
- *  - `\n` erzwingt Umbruch (ein `\r` direkt davor gehört nicht zur Zeile).
- *  - Umbruch erlaubt nach Leerraum und nach Bindestrichen (-, ‐, –, —).
- *    Geschütztes Leerzeichen (U+00A0, U+202F) bricht nicht.
- *  - Überlange Wörter werden an Graphem-Grenzen hart umbrochen (mind. 1 Graphem/Zeile).
- *  - Leerraum am Zeilenende gehört zur Zeile ([start,end) deckt den Text lückenlos ab),
- *    zählt aber nicht zur Breite.
+ * Rules:
+ *  - `\n` forces a break (a `\r` directly before it does not belong to the line).
+ *  - Breaks allowed after whitespace and after hyphens (-, ‐, –, —).
+ *    Non-breaking spaces (U+00A0, U+202F) do not break.
+ *  - Overlong words are hard-broken at grapheme boundaries (at least 1 grapheme/line).
+ *  - Trailing whitespace belongs to the line ([start,end) covers the text without gaps),
+ *    but does not count toward the width.
  */
 
 const wordSeg = new Intl.Segmenter(undefined, { granularity: 'word' });
@@ -52,7 +52,7 @@ export function wrapText(str: string, maxWidth: number, width: RangeWidth): Wrap
   return out;
 }
 
-/** Bricht str[ps,pe) um; die letzte Zeile endet bei `lineEnd` (inkl. \r). */
+/** Wraps str[ps,pe); the last line ends at `lineEnd` (incl. \r). */
 function wrapParagraph(
   str: string,
   ps: number,
@@ -66,12 +66,12 @@ function wrapParagraph(
     out.push({ start: ps, end: lineEnd, width: 0 });
     return;
   }
-  let ls = ps; // Zeilenanfang
-  let lastWordEnd = ps; // Ende des letzten Inhalts (ohne Leerraum) auf der Zeile
+  let ls = ps; // line start
+  let lastWordEnd = ps; // end of the last content (without whitespace) on the line
   let hasContent = false;
 
   const pushChunk = (cs: number, we: number) => {
-    // cs..we = Wortinhalt, danach evtl. Leerraum bis zum nächsten Chunk
+    // cs..we = word content, possibly followed by whitespace up to the next chunk
     if (hasContent && width(ls, we) > maxW) {
       out.push({ start: ls, end: cs, width: width(ls, lastWordEnd) });
       ls = cs;
@@ -79,7 +79,7 @@ function wrapParagraph(
       hasContent = false;
     }
     if (!hasContent && we > cs && width(ls, we) > maxW) {
-      // hartes Umbrechen an Graphem-Grenzen
+      // hard break at grapheme boundaries
       let pieceStart = ls;
       let prev = -1;
       for (const g of graphemeSeg.segment(str.slice(cs, we))) {
@@ -96,15 +96,15 @@ function wrapParagraph(
     hasContent = true;
   };
 
-  let cs = ps; // Chunk-Anfang
-  let we = -1; // Beginn des nachlaufenden Leerraums
+  let cs = ps; // chunk start
+  let we = -1; // start of the trailing whitespace
   const para = str.slice(ps, pe);
   for (const seg of wordSeg.segment(para)) {
     const s = ps + seg.index;
     const e = s + seg.segment.length;
     if (isBreakSpace(str.charCodeAt(s))) {
       if (we < 0) we = s;
-      // Segment kann Leerraum + anderes enthalten (selten) – konservativ behandeln
+      // segment may contain whitespace + other characters (rare) – handle conservatively
       continue;
     }
     if (we >= 0) {

@@ -1,4 +1,4 @@
-//! Auslieferung des eingebetteten Frontends (`web/dist`) inkl. vorkomprimierter Varianten.
+//! Serving of the embedded frontend (`web/dist`) incl. precompressed variants.
 
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
@@ -26,7 +26,7 @@ fn cache_control(path: &str) -> &'static str {
     if path.starts_with("assets/") {
         "public, max-age=31536000, immutable"
     } else {
-        // index.html, sw.js, manifest.webmanifest und alles andere: immer revalidieren (ETag)
+        // index.html, sw.js, manifest.webmanifest and everything else: always revalidate (ETag)
         "no-cache"
     }
 }
@@ -60,7 +60,7 @@ pub async fn serve(method: Method, uri: Uri, headers: HeaderMap) -> Response {
     }
     let file = match file.or_else(|| Dist::get(&path)) {
         Some(f) => f,
-        None => return (StatusCode::NOT_FOUND, "Frontend nicht gebaut (web/dist fehlt)").into_response(),
+        None => return (StatusCode::NOT_FOUND, "Frontend not built (web/dist is missing)").into_response(),
     };
 
     let hash = file.metadata.sha256_hash();

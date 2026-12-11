@@ -1,4 +1,4 @@
-/** Versteckte ARIA-Live-Region für Screenreader-Ansagen (Seitenwechsel, Toasts, Status). */
+/** Hidden ARIA live region for screen reader announcements (page changes, toasts, status). */
 let el: HTMLDivElement | null = null;
 
 export function announce(text: string): void {
@@ -13,7 +13,7 @@ export function announce(text: string): void {
     } as Partial<CSSStyleDeclaration>);
     document.body.appendChild(el);
   }
-  // gleiche Ansage erneut auslösen
+  // re-trigger the same announcement
   el.textContent = '';
   const target = el;
   setTimeout(() => { target.textContent = text; }, 30);

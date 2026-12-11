@@ -1,9 +1,9 @@
-//! Zugriffskontrolle: effektive Rolle eines Benutzers für eine Seite.
+//! Access control: effective role of a user for a page.
 //!
-//! `effective_role` ist die zentrale Funktion, über die **alle** Seiten-, Such-, Backlink-,
-//! Graph-, Asset-, Export- und Papierkorb-Endpunkte abgesichert werden:
-//! `owner` für eigene Seiten, sonst die höchste Freigabe auf der Seite selbst oder einem
-//! Vorfahren, sonst `None` (→ 404, um die Existenz nicht zu verraten).
+//! `effective_role` is the central function that secures **all** page, search, backlink,
+//! graph, asset, export and trash endpoints:
+//! `owner` for own pages, otherwise the highest share on the page itself or an
+//! ancestor, otherwise `None` (→ 404, so as not to reveal existence).
 
 use std::collections::{HashMap, HashSet};
 
@@ -29,7 +29,7 @@ impl Role {
         }
     }
 
-    /// Rolle aus einer Freigabe (`read` | `edit`); `owner` gibt es nur für eigene Seiten.
+    /// Role from a share (`read` | `edit`); `owner` exists only for own pages.
     pub fn parse_share(s: &str) -> Option<Role> {
         match s {
             "read" => Some(Role::Read),
@@ -43,17 +43,17 @@ impl Role {
     }
 }
 
-/// CTE: alle Seiten, die für `?1` über eine Freigabe (inkl. Unterseiten) sichtbar sind.
-/// Steigt nur in Seiten desselben Baumbesitzers ab.
+/// CTE: all pages visible to `?1` through a share (incl. subpages).
+/// Only descends into pages of the same tree owner.
 pub const SHARED_CTE: &str = "WITH RECURSIVE shared(id, owner_id) AS (\
      SELECT p.id, p.owner_id FROM shares s JOIN pages p ON p.id = s.page_id WHERE s.user_id = ?1 \
      UNION SELECT p.id, p.owner_id FROM pages p JOIN shared s ON p.parent_id = s.id AND p.owner_id = s.owner_id) ";
 
-/// Bedingung (Alias `p`): Seite ist für `?1` zugänglich (eigen oder geteilt).
+/// Condition (alias `p`): page is accessible to `?1` (own or shared).
 pub const ACCESSIBLE: &str = "(p.owner_id = ?1 OR p.id IN (SELECT id FROM shared))";
 
-/// Effektive Rolle von `user_id` für `page_id` (rekursive CTE über Vorfahren + Freigaben).
-/// `None`, wenn die Seite nicht existiert oder kein Zugriff besteht.
+/// Effective role of `user_id` for `page_id` (recursive CTE over ancestors + shares).
+/// `None` if the page does not exist or there is no access.
 pub fn effective_role(conn: &Connection, user_id: &str, page_id: &str) -> rusqlite::Result<Option<Role>> {
     conn.prepare_cached(
         "WITH RECURSIVE anc(id, parent_id, owner_id) AS (\
@@ -77,33 +77,33 @@ pub fn effective_role(conn: &Connection, user_id: &str, page_id: &str) -> rusqli
     .map(Option::flatten)
 }
 
-/// Rolle oder 404 (fremde/unberechtigte Seiten verraten ihre Existenz nicht).
+/// Role or 404 (foreign/unauthorized pages do not reveal their existence).
 pub fn role_or_404(conn: &Connection, user_id: &str, page_id: &str) -> ApiResult<Role> {
     effective_role(conn, user_id, page_id)?.ok_or_else(ApiError::not_found)
 }
 
-/// Rolle mit Schreibrecht: 404 ohne Zugriff, 403 bei nur `read`.
+/// Role with write permission: 404 without access, 403 with only `read`.
 pub fn require_write(conn: &Connection, user_id: &str, page_id: &str) -> ApiResult<Role> {
     let role = role_or_404(conn, user_id, page_id)?;
     if !role.can_write() {
-        return Err(ApiError::forbidden("forbidden", "Keine Berechtigung zum Bearbeiten"));
+        return Err(ApiError::forbidden("forbidden", "No permission to edit"));
     }
     Ok(role)
 }
 
-/// Nur der Owner darf teilen, in den Papierkorb legen, wiederherstellen und endgültig löschen.
+/// Only the owner may share, move to trash, restore and delete permanently.
 pub fn require_owner(conn: &Connection, user_id: &str, page_id: &str) -> ApiResult<Role> {
     let role = role_or_404(conn, user_id, page_id)?;
     if role != Role::Owner {
-        return Err(ApiError::forbidden("forbidden", "Nur der Besitzer darf das"));
+        return Err(ApiError::forbidden("forbidden", "Only the owner may do that"));
     }
     Ok(role)
 }
 
-/// Höchste Vorfahren-Seite (inkl. der Seite selbst), die direkt mit `user_id` geteilt ist.
-/// Das ist die Wurzel des geteilten Teilbaums, in dem sich ein Nicht-Owner bewegen darf.
+/// Topmost ancestor page (incl. the page itself) that is shared directly with `user_id`.
+/// This is the root of the shared subtree within which a non-owner may move around.
 pub fn top_share_root(conn: &Connection, user_id: &str, page_id: &str) -> rusqlite::Result<Option<String>> {
-    // `UNION ALL` + Tiefenzähler; die Obergrenze schützt vor einer (eigentlich unmöglichen) Zyklus-Kette.
+    // `UNION ALL` + depth counter; the upper bound guards against an (actually impossible) cycle chain.
     conn.prepare_cached(
         "WITH RECURSIVE anc(id, parent_id, depth) AS (\
              SELECT id, parent_id, 0 FROM pages WHERE id = ?2 \
@@ -116,14 +116,14 @@ pub fn top_share_root(conn: &Connection, user_id: &str, page_id: &str) -> rusqli
     .optional()
 }
 
-/// Existiert eine direkte Freigabe dieser Seite an `user_id`?
+/// Does a direct share of this page with `user_id` exist?
 pub fn has_direct_share(conn: &Connection, user_id: &str, page_id: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM shares WHERE page_id = ?2 AND user_id = ?1)")?
         .query_row(params![user_id, page_id], |r| r.get(0))
 }
 
-/// Gibt es im Teilbaum (inkl. Wurzel) irgendeine Freigabe? Dann darf ein Nicht-Owner
-/// den Teilbaum nicht in den Papierkorb legen (niemand verliert unbemerkt Zugriff).
+/// Is there any share in the subtree (incl. root)? Then a non-owner may not
+/// move the subtree to the trash (nobody loses access unnoticed).
 pub fn subtree_has_shares(conn: &Connection, page_id: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached(
         "WITH RECURSIVE d(id) AS (SELECT ?1 UNION SELECT p.id FROM pages p JOIN d ON p.parent_id = d.id) \
@@ -132,7 +132,7 @@ pub fn subtree_has_shares(conn: &Connection, page_id: &str) -> rusqlite::Result<
     .query_row([page_id], |r| r.get(0))
 }
 
-/// Alle Benutzer, die eine Freigabe auf einer Seite im Teilbaum haben (für `access`-Events).
+/// All users who have a share on a page in the subtree (for `access` events).
 pub fn grantees_of_subtree(conn: &Connection, page_id: &str) -> rusqlite::Result<Vec<String>> {
     let mut stmt = conn.prepare_cached(
         "WITH RECURSIVE d(id) AS (SELECT ?1 UNION SELECT p.id FROM pages p JOIN d ON p.parent_id = d.id) \
@@ -142,7 +142,7 @@ pub fn grantees_of_subtree(conn: &Connection, page_id: &str) -> rusqlite::Result
     rows.collect()
 }
 
-/// Filtert eine ID-Liste auf die für `user_id` zugänglichen Seiten (Reihenfolge bleibt erhalten).
+/// Filters an ID list down to the pages accessible to `user_id` (order is preserved).
 pub fn filter_accessible(conn: &Connection, user_id: &str, ids: &[String]) -> rusqlite::Result<Vec<String>> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -157,8 +157,8 @@ pub fn filter_accessible(conn: &Connection, user_id: &str, ids: &[String]) -> ru
     Ok(ids.iter().filter(|id| ok.contains(*id)).cloned().collect())
 }
 
-/// Freigaben für Massen-Abfragen (Baum, Graph): `any` = Seiten mit irgendeiner Freigabe,
-/// `mine` = direkte Freigaben des Benutzers.
+/// Shares for bulk queries (tree, graph): `any` = pages with any share,
+/// `mine` = direct shares of the user.
 pub struct Shares {
     pub any: HashSet<String>,
     pub mine: HashMap<String, Role>,
@@ -182,8 +182,8 @@ impl Shares {
         Ok(Self { any, mine })
     }
 
-    /// Effektive Rolle und `shared`-Flag einer Seite. `parents` bildet Seiten-ID → Parent-ID
-    /// für alle Seiten ab, die der Benutzer sehen darf (Vorfahren außerhalb enden den Aufstieg).
+    /// Effective role and `shared` flag of a page. `parents` maps page ID → parent ID
+    /// for all pages the user may see (ancestors outside it end the ascent).
     pub fn eval(
         &self,
         user_id: &str,
@@ -243,9 +243,9 @@ mod tests {
         assert_eq!(s.eval("u1", "u2", "root", &parents), (Some(Role::Read), true));
         assert_eq!(s.eval("u1", "u2", "child", &parents), (Some(Role::Edit), true));
         assert_eq!(s.eval("u1", "u2", "leaf", &parents), (Some(Role::Edit), true));
-        // Eigene Seite gewinnt immer
+        // Own page always wins
         assert_eq!(s.eval("u2", "u2", "leaf", &parents), (Some(Role::Owner), true));
-        // Vorfahre außerhalb der sichtbaren Menge: Aufstieg endet
+        // Ancestor outside the visible set: ascent ends
         assert_eq!(s.eval("u1", "u2", "foreign", &parents), (None, false));
     }
 }

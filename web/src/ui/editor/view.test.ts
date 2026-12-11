@@ -5,7 +5,7 @@ import type { UI } from '../ui';
 import { dark, type Theme } from '../theme';
 import { EditorView, type EditorHost } from './view';
 
-/** Minimaler Renderer: feste Zeichenbreite, echter Wortumbruch */
+/** Minimal renderer: fixed character width, real word wrapping */
 const CW = 8;
 const fake = {
   kind: 'canvas2d',
@@ -106,7 +106,7 @@ function make(content: string): EditorView {
 const key = (k: string, opt: Partial<Key> = {}): Key => ({ key: k, code: k, shift: false, mod: false, alt: false, repeat: false, ...opt });
 
 beforeAll(() => {
-  // der Editor nutzt window.setTimeout für das Ausblenden der Scrollbar
+  // the editor uses window.setTimeout for hiding the scrollbar
   (globalThis as unknown as { window: unknown }).window = {
     setInterval: () => 0,
     clearInterval: () => undefined,
@@ -115,32 +115,32 @@ beforeAll(() => {
   };
 });
 
-describe('Editor: Syntax ist nie sichtbar', () => {
-  it('zeigt im Block mit dem Caret keinen Präfix und keine Delimiter', () => {
-    const v = make('# Titel\n\n- **Punkt** mit `code`\n\n> Zitat\n\n```\ncode\n```');
+describe('Editor: syntax is never visible', () => {
+  it('shows no prefix and no delimiters in the block with the caret', () => {
+    const v = make('# Title\n\n- **Item** with `code`\n\n> Quote\n\n```\ncode\n```');
     v.setSel({ anchor: { line: 2, col: 2 }, head: { line: 2, col: 2 } });
     v.draw(uiStub, dark, 0, 0, 1200, 800);
     const visible = v.blocks
       .flatMap((b) => (b.lay as { boxes: { disp: string }[] } | null)?.boxes.map((x) => x.disp) ?? [])
       .filter((s) => s !== '');
-    expect(visible).toEqual(['Titel', 'Punkt mit code', 'Zitat', 'code']);
+    expect(visible).toEqual(['Title', 'Item with code', 'Quote', 'code']);
   });
 
-  it('Caret und Selektion springen nie in versteckte Syntax', () => {
+  it('caret and selection never land in hidden syntax', () => {
     const v = make('a **b** c');
-    // Spalte 2 liegt im öffnenden `**`
+    // column 2 is inside the opening `**`
     v.setSel({ anchor: { line: 0, col: 2 }, head: { line: 0, col: 2 } });
     expect(v.sel.head.col).toBe(4);
-    // Spalte 6 liegt im schließenden `**`
+    // column 6 is inside the closing `**`
     v.setSel({ anchor: { line: 0, col: 6 }, head: { line: 0, col: 6 } });
     expect(v.sel.head.col).toBe(7);
-    // Listen-Präfix: Caret landet hinter dem Marker
-    const l = make('- Punkt');
+    // list prefix: caret lands after the marker
+    const l = make('- Item');
     l.setSel({ anchor: { line: 0, col: 0 }, head: { line: 0, col: 0 } });
     expect(l.sel.head.col).toBe(2);
   });
 
-  it('Pfeiltasten gehen nur über sichtbare Zeichen', () => {
+  it('arrow keys move only over visible characters', () => {
     const v = make('a **b** c');
     v.setSel({ anchor: { line: 0, col: 1 }, head: { line: 0, col: 1 } });
     v.onKey(key('ArrowRight'));
@@ -151,32 +151,32 @@ describe('Editor: Syntax ist nie sichtbar', () => {
     expect(v.sel.head.col).toBe(4);
   });
 
-  it('Pfeil hoch/runter überspringt Trennlinie und Code-Fences', () => {
-    // 0 oben · 1 leer · 2 --- · 3 leer · 4 unten · 5 leer · 6 ``` · 7 code · 8 ``` · 9 leer · 10 ende
-    const v = make('oben\n\n---\n\nunten\n\n```\ncode\n```\n\nende');
+  it('arrow up/down skips dividers and code fences', () => {
+    // 0 top · 1 empty · 2 --- · 3 empty · 4 bottom · 5 empty · 6 ``` · 7 code · 8 ``` · 9 empty · 10 end
+    const v = make('top\n\n---\n\nbottom\n\n```\ncode\n```\n\nend');
     v.setSel({ anchor: { line: 4, col: 0 }, head: { line: 4, col: 0 } });
     v.draw(uiStub, dark, 0, 0, 1200, 800);
     v.onKey(key('ArrowUp'));
     expect(v.sel.head.line).toBe(3);
-    v.onKey(key('ArrowUp')); // über die Trennlinie hinweg
+    v.onKey(key('ArrowUp')); // across the divider
     expect(v.sel.head.line).toBe(1);
-    v.onKey(key('ArrowDown')); // wieder nach unten über die Trennlinie
+    v.onKey(key('ArrowDown')); // back down across the divider
     expect(v.sel.head.line).toBe(3);
     v.setSel({ anchor: { line: 9, col: 0 }, head: { line: 9, col: 0 } });
     v.draw(uiStub, dark, 0, 0, 1200, 800);
-    v.onKey(key('ArrowUp')); // über den schließenden Fence hinweg in den Code
+    v.onKey(key('ArrowUp')); // across the closing fence into the code
     expect(v.sel.head.line).toBe(7);
   });
 
-  it('Backspace löscht ein Zeichen samt seiner Formatierung', () => {
+  it('Backspace deletes a character together with its formatting', () => {
     const v = make('a **b** c');
     v.setSel({ anchor: { line: 0, col: 7 }, head: { line: 0, col: 7 } });
     v.onKey(key('Backspace'));
     expect(v.doc.text()).toBe('a  c');
   });
 
-  it('Backspace am Anfang macht aus Überschrift/Listepunkt/Zitat einen Absatz', () => {
-    for (const [src, want] of [['# Titel', 'Titel'], ['- Punkt', 'Punkt'], ['> Zitat', 'Zitat'], ['1. Punkt', 'Punkt']] as const) {
+  it('Backspace at the start turns heading/list item/quote into a paragraph', () => {
+    for (const [src, want] of [['# Title', 'Title'], ['- Item', 'Item'], ['> Quote', 'Quote'], ['1. Item', 'Item']] as const) {
       const v = make(src);
       v.setSel({ anchor: { line: 0, col: 0 }, head: { line: 0, col: 0 } });
       v.onKey(key('Backspace'));
@@ -184,26 +184,26 @@ describe('Editor: Syntax ist nie sichtbar', () => {
     }
   });
 
-  it('Enter in einem leeren Listenpunkt beendet die Liste', () => {
+  it('Enter in an empty list item ends the list', () => {
     const v = make('- ');
     v.setSel({ anchor: { line: 0, col: 2 }, head: { line: 0, col: 2 } });
     v.onKey(key('Enter'));
     expect(v.doc.text()).toBe('');
   });
 
-  it('Kopieren liefert gültiges Markdown', () => {
+  it('copy yields valid Markdown', () => {
     const v = make('a **bold** c');
     v.setSel({ anchor: { line: 0, col: 4 }, head: { line: 0, col: 8 } });
-    expect(v.copyText()).toBe('**bold**'); // ganzer Span → Markup bleibt erhalten
+    expect(v.copyText()).toBe('**bold**'); // whole span → markup is kept
     v.setSel({ anchor: { line: 0, col: 4 }, head: { line: 0, col: 12 } });
     expect(v.copyText()).toBe('**bold** c');
     v.setSel({ anchor: { line: 0, col: 4 }, head: { line: 0, col: 6 } });
-    expect(v.copyText()).toBe('bo'); // angeschnittener Span → reiner Text
+    expect(v.copyText()).toBe('bo'); // partial span → plain text
   });
 });
 
 describe('Editor: Autoformat', () => {
-  it('[] + Leerzeichen wird zur Checkbox, Undo stellt die Zeichen wieder her', () => {
+  it('[] + space becomes a checkbox, undo restores the characters', () => {
     const v = make('');
     v.onText('[');
     v.onText(']');
@@ -213,7 +213,7 @@ describe('Editor: Autoformat', () => {
     expect(v.doc.text()).toBe('[] ');
   });
 
-  it('``` wird zu einem geschlossenen Codeblock', () => {
+  it('``` becomes a closed code block', () => {
     const v = make('text');
     v.setSel({ anchor: { line: 0, col: 4 }, head: { line: 0, col: 4 } });
     v.onKey(key('Enter'));
@@ -224,7 +224,7 @@ describe('Editor: Autoformat', () => {
     expect(v.blocks.map((b) => b.type)).toEqual(['para', 'code']);
   });
 
-  it('getippte Block-Marker werden sofort zum Blocktyp', () => {
+  it('typed block markers immediately become the block type', () => {
     const v = make('');
     v.onText('#');
     v.onText(' ');
@@ -232,21 +232,21 @@ describe('Editor: Autoformat', () => {
   });
 });
 
-describe('Editor: Nur lesen', () => {
-  it('ignoriert Eingaben, lässt Auswahl und Kopieren zu', () => {
-    const v = make('hallo');
+describe('Editor: read-only', () => {
+  it('ignores input, allows selection and copying', () => {
+    const v = make('hello');
     v.setReadOnly(true);
     v.onText('x');
     v.onKey(key('Backspace'));
     v.onKey(key('Enter'));
-    expect(v.doc.text()).toBe('hallo');
+    expect(v.doc.text()).toBe('hello');
     v.onKey(key('a', { mod: true }));
-    expect(v.copyText()).toBe('hallo');
+    expect(v.copyText()).toBe('hello');
     v.toggleTaskAtCaret();
-    expect(v.doc.text()).toBe('hallo');
+    expect(v.doc.text()).toBe('hello');
   });
 
-  it('setContentWidth legt die Inhaltsbreite fest', () => {
+  it('setContentWidth sets the content width', () => {
     const v = make('x');
     v.setContentWidth(400);
     v.draw(uiStub, dark, 0, 0, 1200, 800);
@@ -258,19 +258,19 @@ describe('Editor: Nur lesen', () => {
 });
 
 describe('Editor: Performance', () => {
-  it('tippt in einem 5000-Zeilen-Dokument unter 8 ms pro Frame', () => {
-    const lines: string[] = ['# Performance-Test', ''];
+  it('types in a 5000-line document in under 8 ms per frame', () => {
+    const lines: string[] = ['# Performance test', ''];
     for (let i = 0; lines.length < 5000; i++) {
       const k = i % 10;
-      if (k === 0) lines.push(`## Abschnitt ${i / 10 + 1}`);
-      else if (k < 4) lines.push(`Zeile ${i}: Lorem ipsum dolor sit amet, **consectetur** adipiscing elit, sed do *eiusmod* tempor incididunt ut labore et dolore magna aliqua. Verweis auf [[Willkommen]] und \`code ${i}\`.`);
-      else if (k < 7) lines.push(`- Listenpunkt ${i} mit ~~altem~~ neuem Text`);
-      else if (k === 7) lines.push(`- [${i % 20 === 7 ? 'x' : ' '}] Aufgabe ${i}`);
+      if (k === 0) lines.push(`## Section ${i / 10 + 1}`);
+      else if (k < 4) lines.push(`Line ${i}: Lorem ipsum dolor sit amet, **consectetur** adipiscing elit, sed do *eiusmod* tempor incididunt ut labore et dolore magna aliqua. Link to [[Welcome]] and \`code ${i}\`.`);
+      else if (k < 7) lines.push(`- List item ${i} with ~~old~~ new text`);
+      else if (k === 7) lines.push(`- [${i % 20 === 7 ? 'x' : ' '}] Task ${i}`);
       else lines.push('');
     }
     const v = make(lines.join('\n'));
     expect(v.lineCount).toBe(5000);
-    // in die Mitte scrollen und warm zeichnen
+    // scroll to the middle and draw warm
     v.scroll.setY(20000);
     v.draw(uiStub, dark, 0, 0, 1200, 800);
     v.draw(uiStub, dark, 0, 0, 1200, 800);

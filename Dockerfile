@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# ---------- 1) Web-Frontend bauen ----------
+# ---------- 1) Build web frontend ----------
 FROM node:22-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
@@ -7,7 +7,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-# ---------- 2) Rust-Server (statisch, musl) ----------
+# ---------- 2) Rust server (static, musl) ----------
 FROM rust:1-alpine AS server
 RUN apk add --no-cache musl-dev
 WORKDIR /src
@@ -19,7 +19,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked && cp target/release/knowdock /knowdock
 RUN mkdir -p /out/data && chown -R 65532:65532 /out/data
 
-# ---------- 3) Laufzeit: leeres Image ----------
+# ---------- 3) Runtime: empty image ----------
 FROM scratch
 COPY --from=server /knowdock /knowdock
 COPY --from=server --chown=65532:65532 /out/data /data

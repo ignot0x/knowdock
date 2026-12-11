@@ -1,17 +1,17 @@
-//! Wikilink-Parser: `[[Titel]]` und `[[Titel|Alias]]`.
-//! Ignoriert eingezäunte Codeblöcke (``` / ~~~) und Inline-Code-Spans.
+//! Wikilink parser: `[[Title]]` and `[[Title|Alias]]`.
+//! Ignores fenced code blocks (``` / ~~~) and inline code spans.
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct WikiLink<'a> {
-    /// Zieltitel (getrimmt)
+    /// Target title (trimmed)
     pub target: &'a str,
-    /// Byte-Offset von `[[`
+    /// Byte offset of `[[`
     pub start: usize,
-    /// Byte-Offset hinter `]]`
+    /// Byte offset after `]]`
     pub end: usize,
 }
 
-/// Normalisierte Titelform für den Vergleich (case-insensitive).
+/// Normalized title form for comparison (case-insensitive).
 pub fn norm(title: &str) -> String {
     title.trim().to_lowercase()
 }

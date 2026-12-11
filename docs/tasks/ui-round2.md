@@ -1,14 +1,14 @@
-# Auftrag: Agent `ui` (Editor, Runde 2)
+# Task: Agent `ui` (editor, round 2)
 
-Kontext: Lies `CLAUDE.md`, `docs/tasks/app.md` (ursprünglicher Auftrag, bereits umgesetzt) und verschaffe dir einen Überblick über `web/src/ui/editor/view.ts`, `web/src/ui/editor/layout.ts`, `web/src/core/md/*`, `web/src/ui/app.ts`. Du bearbeitest `web/src/core/**`, `web/src/ui/**` (außer `web/src/ui/code/**` und `web/src/ui/graph/**`, dort arbeitet ein anderer Agent), `web/src/main.ts`. Keine git-Commits, keine npm-Pakete.
+Context: Read `CLAUDE.md`, `docs/tasks/app.md` (original task, already implemented) and get an overview of `web/src/ui/editor/view.ts`, `web/src/ui/editor/layout.ts`, `web/src/core/md/*`, `web/src/ui/app.ts`. You edit `web/src/core/**`, `web/src/ui/**` (except `web/src/ui/code/**` and `web/src/ui/graph/**`, another agent works there), `web/src/main.ts`. No git commits, no npm packages.
 
-Ein Vorgänger hat diese Runde begonnen und wurde unterbrochen: `web/src/core/md/html.ts`, `web/src/core/__tests__/html.test.ts` (neu) und Änderungen in `web/src/ui/editor/view.ts` (`git diff`). Prüfe sie, vervollständige sie oder korrigiere sie.
+A predecessor started this round and was interrupted: `web/src/core/md/html.ts`, `web/src/core/__tests__/html.test.ts` (new) and changes in `web/src/ui/editor/view.ts` (`git diff`). Review, complete or correct them.
 
-Aufgaben:
-1. HTML-Paste → Markdown (`core/md/html.ts`, mit DOMParser im Browser; reine Logik testbar halten): Überschriften, Absätze, Listen (verschachtelt), Checkboxen, Links, fett/kursiv/durchgestrichen, Inline-Code, `<pre>` → Codeblock, Tabellen → GFM, Bilder → `![]()`, Zitate. Unnötiges (Styles, Scripts, Spans) verwerfen. Beim Paste: `text/html` bevorzugen, sonst `text/plain`; Bild-Dateien in der Zwischenablage → Upload (bestehende Upload-Funktion nutzen).
-2. Copy/Cut liefern `text/plain` (Markdown) und `text/html` (einfaches gerendertes HTML).
-3. Touch-Selektion: zwei eckige Griffe (Quadrat + Stiel) an Selektionsanfang/-ende, ziehbar; Long-Press auf Text wählt das Wort und zeigt eine eckige Mini-Toolbar (Kopieren, Ausschneiden, Einfügen, Fett, Link).
-4. Caret-Bug: Klick hinter das Ende einer umbrochenen Zeile setzt den Caret vor das Leerzeichen am Umbruch statt dahinter – beheben (Caret soll ans visuelle Zeilenende hinter das Leerzeichen, ohne in die nächste Zeile zu springen).
-5. Syntax-Highlighting in Codeblöcken: Agent `hl` baut parallel `web/src/ui/code/highlight.ts` mit `highlightLine(lang, line, state) -> { tokens: Uint32Array /* (start<<8)|kindIndex */, endState }`, `TOK_KINDS` und `tokColors(theme)`. Mach diesen Punkt ZULETZT; existiert die Datei dann noch nicht, warte nicht, sondern berichte. Tokens pro Block cachen (nur bei Änderung neu), Zeichnen pro Token-Lauf.
+Tasks:
+1. HTML paste → Markdown (`core/md/html.ts`, with DOMParser in the browser; keep pure logic testable): headings, paragraphs, lists (nested), checkboxes, links, bold/italic/strikethrough, inline code, `<pre>` → code block, tables → GFM, images → `![]()`, quotes. Discard unnecessary things (styles, scripts, spans). On paste: prefer `text/html`, otherwise `text/plain`; image files in the clipboard → upload (use the existing upload function).
+2. Copy/cut provide `text/plain` (Markdown) and `text/html` (simple rendered HTML).
+3. Touch selection: two angular handles (square + stem) at the selection start/end, draggable; long-press on text selects the word and shows an angular mini toolbar (copy, cut, paste, bold, link).
+4. Caret bug: clicking behind the end of a wrapped line puts the caret before the space at the break instead of behind it – fix (the caret should go to the visual end of the line behind the space, without jumping to the next line).
+5. Syntax highlighting in code blocks: agent `hl` builds `web/src/ui/code/highlight.ts` in parallel with `highlightLine(lang, line, state) -> { tokens: Uint32Array /* (start<<8)|kindIndex */, endState }`, `TOK_KINDS` and `tokColors(theme)`. Do this point LAST; if the file does not exist by then, do not wait, just report. Cache tokens per block (only recompute on change), draw per token run.
 
-Performance-Regeln aus CLAUDE.md beachten. Fertig, wenn `cd web && npm run typecheck && npm test && npm run build` grün ist. Antworte am Ende mit einer kurzen Zusammenfassung (erledigt / offen).
+Follow the performance rules from CLAUDE.md. Done when `cd web && npm run typecheck && npm test && npm run build` is green. At the end reply with a short summary (done / open).

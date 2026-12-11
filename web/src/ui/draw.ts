@@ -1,14 +1,14 @@
-/** Zeichen-Helfer: Panels mit hartem Schatten, Labels, Icons aus Primitiven, Text-Kürzung. */
+/** Drawing helpers: panels with hard shadow, labels, icons from primitives, text truncation. */
 import type { Color, FontSpec, Renderer } from '../contracts';
 import { fonts, layout, type Theme } from './theme';
 
-/** Baseline für vertikal zentrierten Text in [y, y+h] */
+/** Baseline for vertically centered text in [y, y+h] */
 export function baseline(r: Renderer, font: FontSpec, y: number, h: number): number {
   const m = r.fontMetrics(font);
   return Math.round(y + (h - (m.ascent + m.descent)) / 2 + m.ascent);
 }
 
-/** Overlay-Panel: harter Versatz-Schatten, Hairline-Rahmen */
+/** Overlay panel: hard offset shadow, hairline border */
 export function panel(r: Renderer, th: Theme, x: number, y: number, w: number, h: number): void {
   const o = layout.overlayShadowOffset;
   r.fillRect(x + o, y + o, w, h, th.shadow);
@@ -16,11 +16,11 @@ export function panel(r: Renderer, th: Theme, x: number, y: number, w: number, h
   r.strokeRect(x, y, w, h, th.lineStrong, 1);
 }
 
-// ---------------------------------------------------------------- Text-Kürzung (gecacht)
+// ---------------------------------------------------------------- Text truncation (cached)
 
 const fitCache = new Map<string, string>();
 
-/** Kürzt str mit „…“ auf maxW (Ergebnis gecacht, keine Allokation bei Treffer bis auf den Key). */
+/** Truncates str with “…” to maxW (result cached, no allocation on a hit except for the key). */
 export function fit(r: Renderer, str: string, font: FontSpec, maxW: number): string {
   if (maxW <= 0) return '';
   const w = r.measure(str, font);
@@ -35,7 +35,7 @@ export function fit(r: Renderer, str: string, font: FontSpec, maxW: number): str
     if (r.measure(str.slice(0, mid) + '…', font) <= maxW) lo = mid;
     else hi = mid - 1;
   }
-  // kein halbes Surrogatpaar
+  // no half surrogate pair
   let cut = lo;
   const c = str.charCodeAt(cut - 1);
   if (c >= 0xd800 && c <= 0xdbff) cut--;
@@ -46,7 +46,7 @@ export function fit(r: Renderer, str: string, font: FontSpec, maxW: number): str
 }
 
 const upperCache = new Map<string, string>();
-/** Monospace-Großbuchstaben-Label (Metadaten) */
+/** Monospace uppercase label (metadata) */
 export function label(r: Renderer, str: string, x: number, y: number, color: Color, font: FontSpec = fonts.uiLabel): number {
   let u = upperCache.get(str);
   if (u === undefined) {
@@ -63,7 +63,7 @@ export function labelWidth(r: Renderer, str: string, font: FontSpec = fonts.uiLa
   return r.measure(u, font);
 }
 
-// ---------------------------------------------------------------- Icons (eckig, aus Linien/Rechtecken)
+// ---------------------------------------------------------------- Icons (square, from lines/rectangles)
 
 export type IconName =
   | 'plus' | 'dots' | 'chevronRight' | 'chevronDown' | 'search' | 'graph' | 'theme' | 'menu' | 'close'
@@ -71,7 +71,7 @@ export type IconName =
   | 'outdent' | 'keyboard' | 'image' | 'restore' | 'zoomIn' | 'zoomOut'
   | 'share' | 'settings' | 'lock' | 'key' | 'user' | 'shield' | 'copy' | 'width' | 'logout' | 'mail' | 'download';
 
-/** Zeichnet ein 16×16-Icon mit linker oberer Ecke (x, y). */
+/** Draws a 16×16 icon with its top-left corner at (x, y). */
 export function icon(r: Renderer, name: IconName, x: number, y: number, c: Color): void {
   x = Math.round(x);
   y = Math.round(y);
@@ -279,7 +279,7 @@ export function icon(r: Renderer, name: IconName, x: number, y: number, c: Color
   }
 }
 
-/** Chevron mit Drehung um den Mittelpunkt: 0 = nach rechts, π/2 = nach unten (für Auf-/Zuklappen) */
+/** Chevron rotated around its center: 0 = right, π/2 = down (for expand/collapse) */
 export function chevron(r: Renderer, x: number, y: number, angle: number, c: Color): void {
   const cs = Math.cos(angle);
   const sn = Math.sin(angle);
@@ -291,7 +291,7 @@ export function chevron(r: Renderer, x: number, y: number, angle: number, c: Col
   r.line(b[0], b[1], d[0], d[1], c, 1.5);
 }
 
-/** Quadratischer Icon-Button 28×28 (bzw. size), Hover-Hintergrund */
+/** Square icon button 28×28 (or size), hover background */
 export function iconButton(r: Renderer, th: Theme, name: IconName, x: number, y: number, hover: boolean, active = false, size = 28): void {
   if (active) r.fillRect(x, y, size, size, th.bgSelected);
   else if (hover) r.fillRect(x, y, size, size, th.bgHover);
@@ -299,8 +299,8 @@ export function iconButton(r: Renderer, th: Theme, name: IconName, x: number, y:
 }
 
 /**
- * Text-Button mit Hairline-Rahmen (primary = Akzent-Fläche) und hartem Versatz-Schatten.
- * Beim Drücken rückt die Fläche 1 px in den Schatten.
+ * Text button with hairline border (primary = accent fill) and hard offset shadow.
+ * When pressed, the face moves 1 px into the shadow.
  */
 export function textButton(r: Renderer, th: Theme, str: string, x: number, y: number, w: number, h: number, hover: boolean, primary = false, danger = false, pressed = false): void {
   const o = pressed ? 1 : 2;
@@ -323,7 +323,7 @@ export function textButtonWidth(r: Renderer, str: string): number {
   return Math.ceil(r.measure(str, fonts.ui)) + 24;
 }
 
-/** Text mit hervorgehobenen Bereichen (\u0001…\u0002) – für Such-Snippets */
+/** Text with highlighted ranges (\u0001…\u0002) – for search snippets */
 export function snippet(r: Renderer, th: Theme, s: string, x: number, y: number, maxW: number, font: FontSpec, color: Color): void {
   let cx = x;
   let hl = false;

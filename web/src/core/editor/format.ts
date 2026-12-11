@@ -1,9 +1,9 @@
 /**
- * Inline-Formatierung auf Quelltext-Ebene (testbar, ohne UI):
- * Format-Zustand einer Auswahl, Toggle-Logik (auch bei teilweise formatierter Auswahl),
- * Löschen ohne „leere“ Markup-Reste, Kopieren als gültiges Markdown, Link-Bearbeitung.
+ * Inline formatting at source level (testable, without UI):
+ * format state of a selection, toggle logic (also for partially formatted selections),
+ * deleting without "empty" markup leftovers, copying as valid Markdown, link editing.
  *
- * Alle Funktionen arbeiten auf EINER Zeile; die Auswahl [a, b) sind Quelltext-Spalten.
+ * All functions work on ONE line; the selection [a, b) are source columns.
  */
 import { BOLD, CODE, HIGHLIGHT, ITALIC, LINK, MARK, STRIKE, UNDER, WIKI, parseInline, type Span } from '../md/inline';
 
@@ -22,18 +22,18 @@ export const FMT: Record<'bold' | 'italic' | 'underline' | 'strike' | 'code' | '
   highlight: { flag: HIGHLIGHT, open: '==', close: '==' },
 };
 
-/** Ein Paar aus öffnendem und schließendem Delimiter (z.B. `**` … `**`, `[` … `](url)`) */
+/** A pair of opening and closing delimiter (e.g. `**` … `**`, `[` … `](url)`) */
 export interface DelimPair {
-  /** öffnender Delimiter [os, oe) */
+  /** opening delimiter [os, oe) */
   os: number;
   oe: number;
-  /** schließender Delimiter [cs, ce) */
+  /** closing delimiter [cs, ce) */
   cs: number;
   ce: number;
-  /** Format-Flags ohne MARK */
+  /** format flags without MARK */
   flags: number;
   href: string | null;
-  /** Indizes der beiden Spans in `spans` */
+  /** indices of the two spans in `spans` */
   oi: number;
   ci: number;
 }
@@ -42,7 +42,7 @@ function isEscape(line: string, sp: Span): boolean {
   return sp.end - sp.start === 1 && line.charCodeAt(sp.start) === 92;
 }
 
-/** Alle Delimiter-Paare einer Zeile (in Quelltext-Reihenfolge der öffnenden Delimiter) */
+/** All delimiter pairs of a line (in source order of the opening delimiters) */
 export function delimPairs(line: string, spans: Span[] = parseInline(line)): DelimPair[] {
   const out: DelimPair[] = [];
   const stack: number[] = [];
@@ -58,7 +58,7 @@ export function delimPairs(line: string, spans: Span[] = parseInline(line)): Del
         const k = pop(stack, spans, sp);
         if (k >= 0) out.push(pair(spans[k], sp, base, k, i));
       } else if (p > 0) {
-        // leerer Linktext: Parser legt `[](url)` als einen Span an
+        // empty link text: the parser creates `[](url)` as a single span
         out.push({ os: sp.start, oe: sp.start + p, cs: sp.start + p, ce: sp.end, flags: base, href: sp.href, oi: i, ci: i });
       } else stack.push(i);
       continue;
@@ -101,7 +101,7 @@ function isSpace(line: string, i: number): boolean {
   return c === 32 || c === 9 || c !== c;
 }
 
-/** Flags, die auf ALLEN sichtbaren Zeichen in [a, b) liegen (0 = kein sichtbares Zeichen) */
+/** Flags that lie on ALL visible characters in [a, b) (0 = no visible character) */
 export function formatState(line: string, a: number, b: number, spans: Span[] = parseInline(line)): number {
   let all = -1;
   let any = false;
@@ -123,7 +123,7 @@ interface Edit {
 }
 
 function applyEdits(line: string, edits: Edit[]): string {
-  // von hinten nach vorne; bei gleicher Stelle zuerst der größere Bereich (Löschen vor Einfügen)
+  // from back to front; at the same position the larger range first (delete before insert)
   edits.sort((p, q) => q.start - p.start || q.end - p.end);
   let out = line;
   for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
@@ -131,9 +131,9 @@ function applyEdits(line: string, edits: Edit[]): string {
 }
 
 /**
- * Entfernt ein Format aus [a, b). Vollständig überdeckte Spans verlieren ihre Delimiter,
- * teilweise überdeckte werden am Auswahlrand aufgeteilt (mit Rücksicht auf die Markdown-Regel,
- * dass ein Delimiter nicht an ein Leerzeichen grenzen darf).
+ * Removes a format from [a, b). Fully covered spans lose their delimiters,
+ * partially covered ones are split at the selection edge (respecting the Markdown rule
+ * that a delimiter must not border a space).
  */
 export function clearFormat(line: string, a: number, b: number, flag: number): { line: string; a: number; b: number } {
   const pairs = delimPairs(line).filter((p) => p.flags & flag);
@@ -141,18 +141,18 @@ export function clearFormat(line: string, a: number, b: number, flag: number): {
   for (const p of pairs) {
     const open = line.slice(p.os, p.oe);
     const close = line.slice(p.cs, p.ce);
-    const cs = p.oe; // Inhalt [cs, ce)
+    const cs = p.oe; // content [cs, ce)
     const ce = p.cs;
-    if (ce <= a || cs >= b) continue; // kein Überlapp
+    if (ce <= a || cs >= b) continue; // no overlap
     if (ce === cs) {
-      // leeres Paar (z.B. `[](url)`): nur löschen, wenn es ganz in der Auswahl liegt
+      // empty pair (e.g. `[](url)`): only delete if it lies entirely within the selection
       if (p.os >= a && p.ce <= b) edits.push({ start: p.os, end: p.oe, text: '' }, { start: p.cs, end: p.ce, text: '' });
       continue;
     }
-    // linke Hälfte [cs, a) bleibt formatiert → Schluss-Delimiter vor die Auswahl
+    // left half [cs, a) stays formatted → closing delimiter before the selection
     let left = a;
     while (left > cs && isSpace(line, left - 1)) left--;
-    // rechte Hälfte [b, ce) bleibt formatiert → Öffnungs-Delimiter hinter die Auswahl
+    // right half [b, ce) stays formatted → opening delimiter after the selection
     let right = b;
     while (right < ce && isSpace(line, right)) right++;
     if (left > cs) edits.push({ start: left, end: left, text: close });
@@ -161,7 +161,7 @@ export function clearFormat(line: string, a: number, b: number, flag: number): {
     else edits.push({ start: p.cs, end: p.ce, text: '' });
   }
   if (!edits.length) return { line, a, b };
-  // Auswahlgrenzen mitverschieben: ein Edit vor a verschiebt beide, ein Edit vor b nur b
+  // move the selection boundaries along: an edit before a shifts both, an edit before b only b
   let shiftA = 0;
   let shiftB = 0;
   for (const e of edits) {
@@ -172,7 +172,7 @@ export function clearFormat(line: string, a: number, b: number, flag: number): {
   return { line: applyEdits(line, edits), a: a + shiftA, b: b + shiftB };
 }
 
-/** Umschließt [a, b) mit einem Format (führender/abschließender Leerraum bleibt außerhalb) */
+/** Wraps [a, b) with a format (leading/trailing whitespace stays outside) */
 export function wrapFormat(line: string, a: number, b: number, fmt: Fmt): { line: string; a: number; b: number } {
   let s = a;
   let e = b;
@@ -184,9 +184,9 @@ export function wrapFormat(line: string, a: number, b: number, fmt: Fmt): { line
 }
 
 /**
- * Schaltet ein Format in [a, b) um.
- * - Alle sichtbaren Zeichen der Auswahl haben das Format → entfernen (auch teilweise Spans werden aufgeteilt).
- * - Sonst → vorhandenes Format in der Auswahl entfernen und die ganze Auswahl umschließen.
+ * Toggles a format in [a, b).
+ * - All visible characters of the selection have the format → remove (partially covered spans are split as well).
+ * - Otherwise → remove an existing format within the selection and wrap the whole selection.
  */
 export function toggleFormat(line: string, a: number, b: number, fmt: Fmt): { line: string; a: number; b: number; on: boolean } {
   const state = formatState(line, a, b);
@@ -200,8 +200,8 @@ export function toggleFormat(line: string, a: number, b: number, fmt: Fmt): { li
 }
 
 /**
- * Erweitert einen Löschbereich so, dass vollständig gelöschte Spans ihre Delimiter mit verlieren
- * (sonst blieben z.B. `****` oder `[](url)` als sichtbarer Müll stehen).
+ * Expands a delete range so that fully deleted spans lose their delimiters as well
+ * (otherwise e.g. `****` or `[](url)` would remain as visible garbage).
  */
 export function expandDelete(line: string, a: number, b: number): [number, number] {
   let s = a;
@@ -220,8 +220,8 @@ export function expandDelete(line: string, a: number, b: number): [number, numbe
 }
 
 /**
- * Kopiert [a, b) als gültiges Markdown: Delimiter vollständig enthaltener Spans bleiben erhalten,
- * angeschnittene Spans werden als reiner Text kopiert (sonst entstünde kaputtes Markdown wie `b**`).
+ * Copies [a, b) as valid Markdown: delimiters of fully contained spans are kept,
+ * partially covered spans are copied as plain text (otherwise broken Markdown like `b**` would result).
  */
 export function sliceMarkdown(line: string, a: number, b: number): string {
   if (b <= a) return '';
@@ -235,7 +235,7 @@ export function sliceMarkdown(line: string, a: number, b: number): string {
   for (let i = 0; i < spans.length; i++) {
     const sp = spans[i];
     if (sp.flags & MARK) {
-      // Escape nur mitnehmen, wenn das entschärfte Zeichen ebenfalls in der Auswahl liegt
+      // only take the escape along if the escaped character also lies within the selection
       if (keep.has(i) || (isEscape(line, sp) && sp.start >= a && sp.end < b)) out += line.slice(sp.start, sp.end);
       continue;
     }
@@ -249,20 +249,20 @@ export function sliceMarkdown(line: string, a: number, b: number): string {
 // ------------------------------------------------------------------ Links
 
 export interface LinkRef {
-  /** ganzes Markup [start, end) */
+  /** whole markup [start, end) */
   start: number;
   end: number;
-  /** sichtbarer Text [textStart, textEnd) */
+  /** visible text [textStart, textEnd) */
   textStart: number;
   textEnd: number;
-  /** Ziel (URL bzw. Seitenname) [urlStart, urlEnd) */
+  /** target (URL or page name) [urlStart, urlEnd) */
   urlStart: number;
   urlEnd: number;
   href: string;
   wiki: boolean;
 }
 
-/** Link (oder Wikilink), dessen Markup die Spalte `col` enthält */
+/** Link (or wikilink) whose markup contains the column `col` */
 export function findLinkAt(line: string, col: number): LinkRef | null {
   for (const p of delimPairs(line)) {
     if (!(p.flags & (LINK | WIKI)) || col < p.os || col > p.ce) continue;
@@ -270,7 +270,7 @@ export function findLinkAt(line: string, col: number): LinkRef | null {
     let urlStart = p.cs;
     let urlEnd = p.ce;
     if (wiki) {
-      // `[[Ziel` bzw. `[[Ziel|Alias` – Ziel steckt im öffnenden Delimiter
+      // `[[Target` or `[[Target|Alias` – the target is part of the opening delimiter
       const open = line.slice(p.os, p.oe);
       const raw = open.slice(2, open.endsWith('|') ? -1 : open.length);
       const lead = raw.length - raw.trimStart().length;
@@ -289,7 +289,7 @@ export function findLinkAt(line: string, col: number): LinkRef | null {
   return null;
 }
 
-/** Setzt die URL eines Links (leer = Link entfernen) */
+/** Sets the URL of a link (empty = remove the link) */
 export function setLinkUrl(line: string, ref: LinkRef, url: string): string {
   const u = url.trim();
   if (!u) return removeLink(line, ref);
@@ -297,12 +297,12 @@ export function setLinkUrl(line: string, ref: LinkRef, url: string): string {
   return line.slice(0, ref.urlStart) + u.replace(/[)\s]/g, (c) => (c === ')' ? '%29' : '%20')) + line.slice(ref.urlEnd);
 }
 
-/** Entfernt das Link-Markup, der sichtbare Text bleibt stehen */
+/** Removes the link markup, the visible text remains */
 export function removeLink(line: string, ref: LinkRef): string {
   return line.slice(0, ref.start) + line.slice(ref.textStart, ref.textEnd) + line.slice(ref.end);
 }
 
-/** Verpackt [a, b) als Link (ohne URL) – für „Strg+K“ */
+/** Wraps [a, b) as a link (without URL) – for "Ctrl+K" */
 export function wrapLink(line: string, a: number, b: number, url = ''): { line: string; a: number; b: number } {
   const text = line.slice(a, b).replace(/[[\]]/g, '\\$&');
   const out = line.slice(0, a) + '[' + text + '](' + url + ')' + line.slice(b);

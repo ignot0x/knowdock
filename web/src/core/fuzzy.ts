@@ -1,11 +1,11 @@
 /**
- * Fuzzy-Matching (Subsequenz) mit Bonus für Präfix, Wortanfänge und zusammenhängende Treffer.
- * Gibt null zurück, wenn nicht alle Zeichen der Query (in Reihenfolge) vorkommen.
+ * Fuzzy matching (subsequence) with bonus for prefix, word starts and contiguous matches.
+ * Returns null if not all characters of the query occur (in order).
  */
 
 export interface FuzzyMatch {
   score: number;
-  /** Indizes der getroffenen Zeichen im Ziel */
+  /** indices of the matched characters in the target */
   indices: number[];
 }
 
@@ -22,7 +22,7 @@ export function fuzzy(query: string, target: string): FuzzyMatch | null {
   if (!q) return { score: 0, indices: [] };
   const tl = target.toLowerCase();
 
-  // exakter Teilstring: hohe Punktzahl
+  // exact substring: high score
   const sub = tl.indexOf(q);
   if (sub >= 0) {
     const indices: number[] = [];
@@ -33,7 +33,7 @@ export function fuzzy(query: string, target: string): FuzzyMatch | null {
     return { score, indices };
   }
 
-  // Greedy mit Vorzug für Wortanfänge: erst Rückwärts-Engstellen ermitteln
+  // greedy, preferring word starts: first determine backward bottlenecks
   const indices: number[] = [];
   let ti = 0;
   let score = 0;
@@ -41,7 +41,7 @@ export function fuzzy(query: string, target: string): FuzzyMatch | null {
   for (let qi = 0; qi < q.length; qi++) {
     const qc = q[qi];
     if (qc === ' ') continue;
-    // bevorzugt nächster Wortanfang mit dem Zeichen, sonst erstes Vorkommen
+    // prefer the next word start with the character, else the first occurrence
     let found = -1;
     let firstAny = -1;
     for (let k = ti; k < tl.length; k++) {
@@ -63,7 +63,7 @@ export function fuzzy(query: string, target: string): FuzzyMatch | null {
   return { score, indices };
 }
 
-/** Filtert und sortiert eine Liste nach Fuzzy-Score. */
+/** Filters and sorts a list by fuzzy score. */
 export function fuzzyFilter<T>(query: string, items: T[], key: (t: T) => string, limit = 50): { item: T; match: FuzzyMatch }[] {
   const out: { item: T; match: FuzzyMatch }[] = [];
   for (const it of items) {

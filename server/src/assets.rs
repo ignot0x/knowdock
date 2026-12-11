@@ -1,4 +1,4 @@
-//! Bild-Assets: Upload (multipart) und Auslieferung. Dateien liegen unter `<data>/assets/<id>`.
+//! Image assets: upload (multipart) and delivery. Files live under `<data>/assets/<id>`.
 
 use axum::Json;
 use axum::body::Body;
@@ -25,7 +25,7 @@ fn mp_err(e: MultipartError) -> ApiError {
 }
 
 fn too_large() -> ApiError {
-    ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "Datei größer als 20 MB")
+    ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "File larger than 20 MB")
 }
 
 fn valid_mime(m: &str) -> bool {
@@ -35,7 +35,7 @@ fn valid_mime(m: &str) -> bool {
         && m.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'+' | b'-'))
 }
 
-/// Dateiendung für einen Bild-MIME-Typ (Export).
+/// File extension for an image MIME type (export).
 pub fn mime_ext(mime: &str) -> &str {
     match mime {
         "image/jpeg" | "image/jpg" | "image/pjpeg" => "jpg",
@@ -68,7 +68,7 @@ pub async fn upload(
             return Err(ApiError::new(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 "unsupported_media_type",
-                "Nur Bilder (image/*) erlaubt",
+                "Only images (image/*) allowed",
             ));
         }
         let id = uuid::Uuid::now_v7().to_string();
@@ -96,7 +96,7 @@ pub async fn upload(
         }
         if size == 0 {
             let _ = tokio::fs::remove_file(&tmp).await;
-            return Err(ApiError::bad_request("empty_file", "Leere Datei"));
+            return Err(ApiError::bad_request("empty_file", "Empty file"));
         }
         tokio::fs::rename(&tmp, &path).await?;
         let (id2, mime2, owner) = (id.clone(), mime.clone(), auth.id.clone());
@@ -112,11 +112,11 @@ pub async fn upload(
         let url = format!("/api/assets/{id}");
         return Ok((StatusCode::CREATED, Json(json!({ "id": id, "url": url, "mime": mime }))));
     }
-    Err(ApiError::bad_request("missing_file", "Feld 'file' fehlt"))
+    Err(ApiError::bad_request("missing_file", "Field 'file' is missing"))
 }
 
-/// Darf `user_id` das Asset lesen? Owner immer, sonst jeder, der eine Seite lesen darf,
-/// die das Asset referenziert.
+/// May `user_id` read the asset? The owner always, otherwise anyone who may read a page
+/// that references the asset.
 pub fn readable(conn: &rusqlite::Connection, user_id: &str, asset_id: &str) -> ApiResult<bool> {
     let owner: Option<String> = conn
         .query_row("SELECT owner_id FROM assets WHERE id = ?1", [asset_id], |r| r.get(0))
@@ -158,10 +158,10 @@ pub async fn get(State(st): State<AppState>, auth: AuthUser, Path(id): Path<Stri
         header::CONTENT_TYPE,
         HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
     );
-    // Zugriff hängt vom Benutzer ab → nur der Browser des Benutzers darf die Antwort cachen.
+    // Access depends on the user → only the user's browser may cache the response.
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    // SVGs dürfen beim direkten Öffnen kein Script ausführen.
+    // SVGs must not run scripts when opened directly.
     h.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
@@ -169,12 +169,12 @@ pub async fn get(State(st): State<AppState>, auth: AuthUser, Path(id): Path<Stri
     Ok(res)
 }
 
-/// Mindestalter, ab dem unreferenzierte Uploads gelöscht werden (könnten gerade eingefügt werden).
+/// Minimum age from which unreferenced uploads are deleted (they might be just being inserted).
 pub const ORPHAN_MIN_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// Löscht Assets (DB + Datei), die in keinem Seiteninhalt (inkl. Papierkorb) vorkommen und
-/// älter als `min_age_ms` sind. Entfernt außerdem verwaiste Dateien ohne DB-Eintrag
-/// (z.B. abgebrochene Uploads) gleichen Mindestalters. Liefert die Anzahl gelöschter Assets.
+/// Deletes assets (DB + file) that occur in no page content (incl. trash) and are
+/// older than `min_age_ms`. Also removes orphaned files without a DB entry
+/// (e.g. aborted uploads) of the same minimum age. Returns the number of deleted assets.
 pub async fn cleanup(st: &AppState, min_age_ms: i64) -> ApiResult<usize> {
     let cutoff = now_ms() - min_age_ms;
     let (orphans, known) = st
@@ -203,10 +203,10 @@ pub async fn cleanup(st: &AppState, min_age_ms: i64) -> ApiResult<usize> {
         match tokio::fs::remove_file(st.assets_dir.join(id)).await {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => tracing::warn!(%id, error = %e, "asset-datei nicht löschbar"),
+            Err(e) => tracing::warn!(%id, error = %e, "asset file not deletable"),
         }
     }
-    // Dateien ohne DB-Eintrag
+    // Files without a DB entry
     let mut dir = tokio::fs::read_dir(&*st.assets_dir).await?;
     while let Some(entry) = dir.next_entry().await? {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -226,11 +226,11 @@ pub async fn cleanup(st: &AppState, min_age_ms: i64) -> ApiResult<usize> {
         if modified <= cutoff
             && let Err(e) = tokio::fs::remove_file(entry.path()).await
         {
-            tracing::warn!(file = %name, error = %e, "verwaiste datei nicht löschbar");
+            tracing::warn!(file = %name, error = %e, "orphaned file not deletable");
         }
     }
     if !orphans.is_empty() {
-        tracing::info!(count = orphans.len(), "unreferenzierte assets gelöscht");
+        tracing::info!(count = orphans.len(), "unreferenced assets deleted");
     }
     Ok(orphans.len())
 }

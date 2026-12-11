@@ -1,14 +1,14 @@
 /**
- * Force-Directed-Layout (reine Logik, DOM-frei; läuft im Worker und in Tests).
+ * Force-directed layout (pure logic, DOM-free; runs in the worker and in tests).
  *
- * Kräfte (angelehnt an d3-force):
- *  - Abstoßung (Many-Body, Ladung < 0) – exakt O(n²) bis BH_THRESHOLD Knoten,
- *    darüber Barnes-Hut über einen flachen Quadtree (θ = 0.9).
- *  - Federn entlang der Kanten mit Ruhelänge und Bias nach Knotengrad.
- *  - Schwache Gravitation zum Ursprung (hält unverbundene Komponenten zusammen).
- *  - Velocity-Verlet light: v *= (1 − decay); x += v. „alpha" kühlt exponentiell ab.
+ * Forces (modelled on d3-force):
+ *  - Repulsion (many-body, charge < 0) – exact O(n²) up to BH_THRESHOLD nodes,
+ *    above that Barnes-Hut over a flat quadtree (θ = 0.9).
+ *  - Springs along the edges with rest length and bias by node degree.
+ *  - Weak gravity towards the origin (keeps disconnected components together).
+ *  - Velocity Verlet light: v *= (1 − decay); x += v. "alpha" cools down exponentially.
  *
- * Alle Daten in Typed Arrays, keine Allokation pro Tick.
+ * All data in typed arrays, no allocation per tick.
  */
 
 export const BH_THRESHOLD = 500;
@@ -23,13 +23,13 @@ export interface SimEdges {
 export interface SimOptions {
   charge: number;
   linkDistance: number;
-  /** Ruhelänge für child-Kanten */
+  /** Rest length for child edges */
   childDistance: number;
   gravity: number;
   velocityDecay: number;
   theta: number;
   alphaMin: number;
-  /** Ticks bis alphaMin ab alpha = 1 */
+  /** Ticks until alphaMin starting from alpha = 1 */
   ticks: number;
   distanceMin: number;
 }
@@ -52,7 +52,7 @@ const EMPTY = -1;
 const INTERNAL = -2;
 const MAX_DEPTH = 24;
 
-/** Flacher Quadtree für Barnes-Hut. Knoten 0 = Wurzel. */
+/** Flat quadtree for Barnes-Hut. Node 0 = root. */
 export class QuadTree {
   cap = 0;
   count = 0;
@@ -131,7 +131,7 @@ export class QuadTree {
     let c = this.child[k];
     if (c < 0) {
       c = this.alloc(this.x0[node] + qx * half, this.y0[node] + qy * half, half);
-      this.child[k] = c; // nach alloc: child kann neu zugewiesen worden sein
+      this.child[k] = c; // after alloc: child may have been reassigned
     }
     return c;
   }
@@ -148,7 +148,7 @@ export class QuadTree {
         return;
       }
       if (p >= 0) {
-        if (depth >= MAX_DEPTH) return; // (fast) deckungsgleiche Punkte aggregieren
+        if (depth >= MAX_DEPTH) return; // aggregate (nearly) coincident points
         this.pt[node] = INTERNAL;
         const ox = this.px[p * 2];
         const oy = this.px[p * 2 + 1];
@@ -163,13 +163,13 @@ export class QuadTree {
   }
 }
 
-// ---------------------------------------------------------------------------- Kräfte
+// ---------------------------------------------------------------------------- Forces
 
 const stack = { a: new Int32Array(256) };
 
 /**
- * Barnes-Hut-Abstoßung auf alle Knoten anwenden (vel += F·alpha).
- * Exportiert für Tests.
+ * Apply Barnes-Hut repulsion to all nodes (vel += F·alpha).
+ * Exported for tests.
  */
 export function manyBodyBH(
   tree: QuadTree,
@@ -225,7 +225,7 @@ export function manyBodyBH(
   }
 }
 
-/** Exakte O(n²)-Abstoßung. */
+/** Exact O(n²) repulsion. */
 export function manyBodyExact(pos: Float32Array, vel: Float32Array, n: number, charge: number, alpha: number, distMin: number): void {
   const dmin2 = distMin * distMin;
   for (let i = 0; i < n; i++) {
@@ -280,7 +280,7 @@ export class Simulation {
     this.fixPos = new Float32Array(n * 2);
     if (init && init.length >= n * 2) this.pos.set(init.subarray(0, n * 2));
     else phyllotaxis(this.pos, n);
-    // ungültige (NaN) Startpositionen ersetzen
+    // replace invalid (NaN) start positions
     for (let i = 0; i < n; i++) {
       if (!Number.isFinite(this.pos[i * 2]) || !Number.isFinite(this.pos[i * 2 + 1])) {
         const r = 10 * Math.sqrt(0.5 + i);
@@ -289,7 +289,7 @@ export class Simulation {
         this.pos[i * 2 + 1] = r * Math.sin(a);
       }
     }
-    // Kanten filtern (Selbstschleifen/ungültig raus)
+    // filter edges (drop self-loops/invalid ones)
     const m = edges.src.length;
     const s: number[] = [];
     const d: number[] = [];
@@ -348,7 +348,7 @@ export class Simulation {
     this.alpha += (this.alphaTarget - this.alpha) * this.alphaDecay;
     const alpha = this.alpha;
 
-    // Federn
+    // Springs
     const { src, dst, dist, strength, bias } = this;
     for (let e = 0; e < src.length; e++) {
       const a = src[e] * 2;
@@ -371,7 +371,7 @@ export class Simulation {
       vel[a + 1] += y * (1 - bb);
     }
 
-    // Abstoßung
+    // Repulsion
     if (n > BH_THRESHOLD) {
       this.tree.build(pos, n);
       manyBodyBH(this.tree, pos, vel, n, opts.charge, alpha, opts.theta, opts.distanceMin);
@@ -379,7 +379,7 @@ export class Simulation {
       manyBodyExact(pos, vel, n, opts.charge, alpha, opts.distanceMin);
     }
 
-    // Gravitation + Integration
+    // Gravity + integration
     const g = opts.gravity * alpha;
     const decay = 1 - opts.velocityDecay;
     for (let i = 0; i < n; i++) {
@@ -401,7 +401,7 @@ export class Simulation {
 
 const PHI = Math.PI * (3 - Math.sqrt(5));
 
-/** Startpositionen als Sonnenblumen-Spirale (deterministisch, keine Überlappung). */
+/** Start positions as a sunflower spiral (deterministic, no overlap). */
 export function phyllotaxis(pos: Float32Array, n: number): void {
   for (let i = 0; i < n; i++) {
     const r = 10 * Math.sqrt(0.5 + i);

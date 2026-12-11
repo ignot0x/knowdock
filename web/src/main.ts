@@ -1,6 +1,6 @@
 /**
- * Einstieg: Konto-Status über /api/me, ggf. Auth-Screen (Einrichtung, Login, Einladung, Reset),
- * dann Renderer + App. `?mock` nutzt den In-Memory-Mock.
+ * Entry point: account status via /api/me, auth screen if needed (setup, login, invite, reset),
+ * then renderer + app. `?mock` uses the in-memory mock.
  */
 import type { Me, User } from './contracts';
 import { HttpApi, NetworkError, type Api } from './core/api';
@@ -34,19 +34,19 @@ async function boot(): Promise<void> {
     (window as unknown as { kdMock: unknown }).kdMock = mock;
     api = mock;
     if (params.has('reset')) {
-      // Zurücksetzen nur einmal (sonst würde ein Reload den Zustand wieder verwerfen)
+      // reset only once (otherwise a reload would discard the state again)
       params.delete('reset');
       const q = params.toString();
       history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
     }
   } else {
     const http = new HttpApi();
-    // Sitzung abgelaufen: Login-Screen über die laufende App legen, danach neu laden
+    // session expired: show the login screen over the running app, then reload
     let authOpen = false;
     http.onUnauthorized = () => {
       if (authOpen) return;
       authOpen = true;
-      void showAuth(api, { mode: 'login', notice: 'Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.' }).then(() => location.reload());
+      void showAuth(api, { mode: 'login', notice: 'Your session has expired. Please log in again.' }).then(() => location.reload());
     };
     api = http;
   }
@@ -59,13 +59,13 @@ async function boot(): Promise<void> {
     setup = me.setup;
     user = me.user;
   } catch (e) {
-    if (!(e instanceof NetworkError)) console.warn('[knowdock] /api/me fehlgeschlagen', e);
-    // offline: mit dem zuletzt angemeldeten Konto und dem Cache weiterarbeiten
+    if (!(e instanceof NetworkError)) console.warn('[knowdock] /api/me failed', e);
+    // offline: keep working with the last logged-in account and the cache
     user = cachedUser(userKey);
-    if (!user) notice = 'Server nicht erreichbar.';
+    if (!user) notice = 'Server unreachable.';
   }
 
-  // /invite/<token> und /reset/<token> (auch angemeldet: Konto wechseln)
+  // /invite/<token> and /reset/<token> (also when logged in: switch account)
   const mInvite = /^\/invite\/([^/]+)\/?$/.exec(location.pathname);
   const mReset = /^\/reset\/([^/]+)\/?$/.exec(location.pathname);
   if (setup) {
@@ -82,7 +82,7 @@ async function boot(): Promise<void> {
   if (!user) return;
 
   try { localStorage.setItem(userKey, JSON.stringify(user)); } catch { /* */ }
-  // Cache-Namespace pro Konto, damit sich Benutzer am selben Browser keine Daten teilen
+  // cache namespace per account, so users on the same browser don't share data
   setNamespace((useMock ? 'mock:' : '') + 'u:' + user.id + ':');
 
   const canvas = document.getElementById('kd') as HTMLCanvasElement;
@@ -102,6 +102,6 @@ boot().catch((e) => {
   console.error(e);
   const pre = document.createElement('pre');
   pre.style.cssText = 'position:fixed;inset:16px;color:#ff4d3d;font:12px monospace;white-space:pre-wrap;z-index:9';
-  pre.textContent = 'knowdock konnte nicht starten:\n' + (e instanceof Error ? e.stack || e.message : String(e));
+  pre.textContent = 'knowdock could not start:\n' + (e instanceof Error ? e.stack || e.message : String(e));
   document.body.appendChild(pre);
 });

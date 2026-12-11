@@ -1,5 +1,5 @@
-//! Freigaben: eine Seite inkl. aller (auch künftigen) Unterseiten mit einem anderen
-//! Benutzer teilen. Teilen darf nur der Owner.
+//! Shares: share a page incl. all (also future) subpages with another
+//! user. Only the owner may share.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -62,7 +62,7 @@ pub async fn put(
 ) -> ApiResult<Json<Value>> {
     let role = acl::Role::parse_share(req.role.trim())
         .filter(|r| *r != acl::Role::Owner)
-        .ok_or_else(|| ApiError::bad_request("invalid_role", "Rolle muss 'read' oder 'edit' sein"))?;
+        .ok_or_else(|| ApiError::bad_request("invalid_role", "Role must be 'read' or 'edit'"))?;
     let email = normalize_email(&req.email);
     let (shares, target) = st
         .db
@@ -73,10 +73,10 @@ pub async fn put(
                 .query_row([&email], |r| r.get(0))
                 .optional()?;
             let Some(target) = target else {
-                return Err(ApiError::new(StatusCode::NOT_FOUND, "user_not_found", "Benutzer nicht gefunden"));
+                return Err(ApiError::new(StatusCode::NOT_FOUND, "user_not_found", "User not found"));
             };
             if target == auth.id {
-                return Err(ApiError::bad_request("self_share", "Eine Seite kann nicht mit dir selbst geteilt werden"));
+                return Err(ApiError::bad_request("self_share", "A page cannot be shared with yourself"));
             }
             c.execute(
                 "INSERT INTO shares (page_id, user_id, role, created) VALUES (?1, ?2, ?3, ?4) \

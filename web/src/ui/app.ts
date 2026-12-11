@@ -1,6 +1,6 @@
 /**
- * App-Wurzel: verbindet Renderer, UI-Schicht, Eingabe, Store und alle Ansichten.
- * Gezeichnet wird nur bei Bedarf (Scheduler, dirty flag).
+ * App root: connects renderer, UI layer, input, store and all views.
+ * Draws only when needed (scheduler, dirty flag).
  */
 import type { FrameStats, GraphData, ImageHandle, Page, Renderer, User } from '../contracts';
 import type { Api } from '../core/api';
@@ -34,7 +34,7 @@ interface GraphLike {
   destroy(): void;
 }
 
-/** Methoden, die Agent `wys` am Editor bereitstellt (bis dahin optional) */
+/** Methods that agent `wys` provides on the editor (optional until then) */
 interface EditorExtras {
   setReadOnly?: (ro: boolean) => void;
   setContentWidth?: (px: number) => void;
@@ -46,7 +46,7 @@ const TOOLS: [string, IconName][] = [
 
 const ICONS = ['📄', '📁', '⭐', '📌', '💡', '✅', '📝', '🔥', '🎯', '📚', '🧪', '🗂️'];
 
-/** Benutzer ohne Konto (offline, falls /api/me nicht erreichbar ist) */
+/** User without an account (offline, if /api/me is unreachable) */
 const GUEST: User = { id: '', email: '', name: 'Offline', isAdmin: false, totpEnabled: false, created: 0 };
 
 export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
@@ -73,7 +73,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
   h = 0;
   private dpr = 1;
   private sidebarVisible: boolean;
-  /** Mobile: Drawer-Position 0..1 (folgt beim Ziehen dem Finger) */
+  /** Mobile: drawer position 0..1 (follows the finger while dragging) */
   private drawer = 0;
   private drawerDrag = false;
   private wide: boolean;
@@ -132,7 +132,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
         case 'current-deleted': this.openFallback(); break;
         case 'tree': {
           this.updateDocTitle();
-          // Titel von außen geändert (Sidebar, anderes Gerät) → Editor-Titel nachziehen
+          // title changed externally (sidebar, another device) → update the editor title
           const id = this.editor.pageId;
           const m = id ? this.store.pages.get(id) : null;
           if (m && !this.editor.title.focused && m.title !== this.editor.title.value) this.editor.title.set(m.title);
@@ -144,7 +144,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       invalidate();
     });
 
-    // Größe / Tastatur (visualViewport)
+    // size / keyboard (visualViewport)
     const onResize = () => this.resize();
     window.addEventListener('resize', onResize);
     window.visualViewport?.addEventListener('resize', onResize);
@@ -206,10 +206,10 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 
   async uploadImage(file: File): Promise<string | null> {
     try {
-      const res = await this.store.api.uploadAsset(file, file.name || 'bild.png');
+      const res = await this.store.api.uploadAsset(file, file.name || 'image.png');
       return res.url;
     } catch (e) {
-      this.toast('Upload fehlgeschlagen: ' + (e instanceof Error ? e.message : e), 'error');
+      this.toast('Upload failed: ' + (e instanceof Error ? e.message : e), 'error');
       return null;
     }
   }
@@ -245,10 +245,10 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
   openByTitle(title: string): void {
     const m = this.store.findByTitle(title);
     if (m) { this.openPage(m.id); return; }
-    if (this.readOnly) { this.toast(`Seite „${title}“ existiert nicht`, 'error'); return; }
+    if (this.readOnly) { this.toast(`Page “${title}” does not exist`, 'error'); return; }
     void this.store.create(null, null, title).then((p) => {
       if (p) {
-        this.toast(`Seite „${title}“ erstellt`);
+        this.toast(`Page “${title}” created`);
         this.openPage(p.id);
       }
     });
@@ -258,7 +258,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     void this.store.create(parentId, afterId).then((p) => {
       if (!p) return;
       this.openPage(p.id);
-      // Titel fokussieren, sobald geladen
+      // focus the title once loaded
       const t = setInterval(() => {
         if (this.editor.pageId === p.id) {
           clearInterval(t);
@@ -272,7 +272,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
   deletePage(id: string): void {
     const m = this.store.pages.get(id);
     void this.store.remove(id).then((ok) => {
-      if (ok) this.toasts.show(`„${m?.title || 'Ohne Titel'}“ im Papierkorb`, 'info', { label: 'Rückgängig', fn: () => void this.store.restore(id) });
+      if (ok) this.toasts.show(`“${m?.title || 'Untitled'}” moved to trash`, 'info', { label: 'Undo', fn: () => void this.store.restore(id) });
     });
   }
 
@@ -282,13 +282,13 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     const set = (v: string) => this.store.edit(id, { icon: v.trim() ? [...new Intl.Segmenter().segment(v.trim())][0].segment : null });
     this.openDialog({
       title: 'Icon',
-      message: 'Emoji oder Zeichen für „' + (m.title || 'Ohne Titel') + '“',
-      field: { value: m?.icon ?? '', placeholder: 'z.B. 📚' },
+      message: 'Emoji or character for “' + (m.title || 'Untitled') + '”',
+      field: { value: m?.icon ?? '', placeholder: 'e.g. 📚' },
       chips: ICONS,
       onChip: (c) => set(c),
       buttons: [
-        { label: 'Abbrechen', action: () => undefined },
-        { label: 'Übernehmen', primary: true, action: () => set(this.dialogField()) },
+        { label: 'Cancel', action: () => undefined },
+        { label: 'Apply', primary: true, action: () => set(this.dialogField()) },
       ],
     });
   }
@@ -300,7 +300,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 
   openDialog(o: DialogOpts): void {
     const d = new Dialog(this.r, this.input, o);
-    // Wert vor dem Schließen sichern
+    // save the value before closing
     const wrapButtons = o.buttons.map((b) => ({ ...b, action: () => { this.lastDialogValue = d.field?.value ?? ''; b.action(); } }));
     d.opts = { ...o, buttons: wrapButtons };
     d.onClose = () => {
@@ -316,13 +316,13 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     d.open();
   }
 
-  /** Bestätigungsdialog (z.B. Benutzer löschen) */
+  /** Confirmation dialog (e.g. delete user) */
   confirm(o: { title: string; message: string; confirm: string; danger?: boolean; onConfirm: () => void }): void {
     this.openDialog({
       title: o.title,
       message: o.message,
       buttons: [
-        { label: 'Abbrechen', action: () => undefined },
+        { label: 'Cancel', action: () => undefined },
         { label: o.confirm, primary: !o.danger, danger: o.danger, action: o.onConfirm },
       ],
     });
@@ -441,10 +441,10 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 
   toggleWidth(): void {
     this.setFullWidth(!this.wide);
-    this.toast(this.wide ? 'Volle Inhaltsbreite' : 'Normale Inhaltsbreite');
+    this.toast(this.wide ? 'Full content width' : 'Normal content width');
   }
 
-  // ================================================================ Intern
+  // ================================================================ Internal
 
   private resolveTheme(): Theme {
     if (this.themeSel) return themes[this.themeSel];
@@ -484,7 +484,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       this.dpr = dpr;
       this.r.resize(w, h, dpr);
       if (wasMobile !== this.mobile()) this.drawer = 0;
-      // Caret nach Tastatur-Öffnung sichtbar halten
+      // keep the caret visible after the keyboard opens
       if (this.editor.hasFocus) this.editor.setSel(this.editor.sel, true);
     }
     invalidate();
@@ -525,12 +525,12 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     else if (!this.mobile() && !this.palette && !this.dialog && !this.settings && !this.share && this.view === 'page' && !this.editor.title.focused && p.role !== 'read') {
       this.editor.focus(false);
     }
-    if (remote && this.editor.pageId === p.id) this.toast('Seite wurde aktualisiert');
-    else if (!remote) announce('Seite geöffnet: ' + (p.title || 'Ohne Titel'));
+    if (remote && this.editor.pageId === p.id) this.toast('Page was updated');
+    else if (!remote) announce('Page opened: ' + (p.title || 'Untitled'));
     this.updateDocTitle();
   }
 
-  /** Rolle der geöffneten Seite → Editor read-only (nur lesen) */
+  /** Role of the open page → editor read-only */
   private applyRole(): void {
     const id = this.store.currentId;
     const ro = !!id && this.store.role(id) === 'read';
@@ -547,7 +547,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 
   private updateDocTitle(): void {
     const cur = this.store.currentId ? this.store.pages.get(this.store.currentId) : null;
-    const t = this.view === 'graph' ? 'Graph' : cur ? cur.title || 'Ohne Titel' : '';
+    const t = this.view === 'graph' ? 'Graph' : cur ? cur.title || 'Untitled' : '';
     const full = t ? `${t} – knowdock` : 'knowdock';
     if (document.title !== full) document.title = full;
   }
@@ -557,15 +557,15 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     if (!c) return;
     const p = this.store.pages.get(c.id);
     this.openDialog({
-      title: 'Konflikt beim Speichern',
-      message: `„${p?.title || 'Ohne Titel'}“ wurde inzwischen an anderer Stelle geändert (Server-Version ${c.server.rev}).\nWelche Version soll gelten?`,
+      title: 'Conflict while saving',
+      message: `“${p?.title || 'Untitled'}” was modified elsewhere in the meantime (server version ${c.server.rev}).\nWhich version should be kept?`,
       buttons: [
         {
-          label: 'Server-Version übernehmen',
+          label: 'Use server version',
           action: () => this.store.resolveConflict(false),
         },
         {
-          label: 'Meine Version behalten',
+          label: 'Keep my version',
           primary: true,
           action: () => {
             const doc = this.editor.pageId === c.id ? this.editor.doc : null;
@@ -591,7 +591,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       this.refreshGraph();
     }).catch((e) => {
       this.graphLoading = false;
-      this.toast('Graph konnte nicht geladen werden: ' + e, 'error');
+      this.toast('Graph could not be loaded: ' + e, 'error');
     });
   }
 
@@ -607,24 +607,24 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
   private commands(): Command[] {
     const cur = this.store.currentId;
     const cmds: Command[] = [
-      { id: 'new', label: 'Neue Seite', icon: 'plus', keys: 'erstellen anlegen', run: () => this.newPage(null) },
+      { id: 'new', label: 'New page', icon: 'plus', keys: 'create add new', run: () => this.newPage(null) },
     ];
-    if (cur && this.store.canCreate(cur)) cmds.push({ id: 'sub', label: 'Neue Unterseite', icon: 'plus', keys: 'kind child', run: () => this.newPage(cur) });
+    if (cur && this.store.canCreate(cur)) cmds.push({ id: 'sub', label: 'New subpage', icon: 'plus', keys: 'child subpage', run: () => this.newPage(cur) });
     cmds.push(
-      { id: 'settings', label: 'Einstellungen', icon: 'settings', keys: 'einstellungen konto profil account passwort', run: () => this.openSettings() },
-      { id: 'theme', label: 'Theme umschalten', icon: 'theme', keys: 'dark light hell dunkel design', run: () => this.toggleTheme() },
-      { id: 'width', label: 'Inhaltsbreite umschalten', icon: 'width', hint: 'Strg+Shift+F', keys: 'breite voll full width', run: () => this.toggleWidth() },
-      { id: 'graph', label: 'Graph-Ansicht', icon: 'graph', keys: 'netz links', run: () => this.openGraph() },
-      { id: 'find', label: 'In Seite suchen', icon: 'search', hint: 'Strg+F', keys: 'find suchen', run: () => { this.view = 'page'; this.editor.openSearch(); } },
-      { id: 'export', label: 'Exportieren (ZIP)', icon: 'down', keys: 'export download backup', run: () => void this.store.api.exportAll() },
-      { id: 'trash', label: 'Papierkorb', icon: 'trash', keys: 'trash gelöscht', run: () => this.openTrash() },
-      { id: 'sidebar', label: 'Sidebar ein/aus', icon: 'sidebar', hint: 'Strg+\\', keys: 'seitenleiste', run: () => this.toggleSidebar() },
-      { id: 'debug', label: 'Debug-Overlay', icon: 'dots', hint: 'F2', keys: 'fps performance', run: () => { this.debug = !this.debug; } },
+      { id: 'settings', label: 'Settings', icon: 'settings', keys: 'settings account profile password', run: () => this.openSettings() },
+      { id: 'theme', label: 'Toggle theme', icon: 'theme', keys: 'dark light theme design', run: () => this.toggleTheme() },
+      { id: 'width', label: 'Toggle content width', icon: 'width', hint: 'Ctrl+Shift+F', keys: 'width full', run: () => this.toggleWidth() },
+      { id: 'graph', label: 'Graph view', icon: 'graph', keys: 'network links', run: () => this.openGraph() },
+      { id: 'find', label: 'Find in page', icon: 'search', hint: 'Ctrl+F', keys: 'find search', run: () => { this.view = 'page'; this.editor.openSearch(); } },
+      { id: 'export', label: 'Export (ZIP)', icon: 'down', keys: 'export download backup', run: () => void this.store.api.exportAll() },
+      { id: 'trash', label: 'Trash', icon: 'trash', keys: 'trash deleted', run: () => this.openTrash() },
+      { id: 'sidebar', label: 'Toggle sidebar', icon: 'sidebar', hint: 'Ctrl+\\', keys: 'sidebar', run: () => this.toggleSidebar() },
+      { id: 'debug', label: 'Debug overlay', icon: 'dots', hint: 'F2', keys: 'fps performance', run: () => { this.debug = !this.debug; } },
     );
-    if (cur && this.store.canShare(cur)) cmds.push({ id: 'share', label: 'Seite teilen', icon: 'share', keys: 'teilen share freigabe', run: () => this.openShare(cur) });
-    if (cur && this.store.canEdit(cur)) cmds.push({ id: 'rename', label: 'Seite umbenennen', icon: 'page', keys: 'titel', run: () => this.editor.title.focus(true) });
-    if (cur && this.store.canDelete(cur)) cmds.push({ id: 'del', label: 'Seite löschen', icon: 'trash', keys: 'entfernen', run: () => this.deletePage(cur) });
-    if (this.me) cmds.push({ id: 'logout', label: 'Abmelden', icon: 'logout', keys: 'logout', run: () => void this.doLogout() });
+    if (cur && this.store.canShare(cur)) cmds.push({ id: 'share', label: 'Share page', icon: 'share', keys: 'share', run: () => this.openShare(cur) });
+    if (cur && this.store.canEdit(cur)) cmds.push({ id: 'rename', label: 'Rename page', icon: 'page', keys: 'title', run: () => this.editor.title.focus(true) });
+    if (cur && this.store.canDelete(cur)) cmds.push({ id: 'del', label: 'Delete page', icon: 'trash', keys: 'remove', run: () => this.deletePage(cur) });
+    if (this.me) cmds.push({ id: 'logout', label: 'Log out', icon: 'logout', keys: 'logout', run: () => void this.doLogout() });
     return cmds;
   }
 
@@ -677,7 +677,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       if (this.mobile() && this.drawer > 0) { this.drawer = 0; return true; }
       if (this.view === 'graph') { history.back(); return true; }
     }
-    // Tippen ohne Fokus → in den Editor
+    // typing without focus → into the editor
     if (!this.input.target && this.view === 'page' && this.editor.pageId && !this.readOnly && !k.mod && !k.alt && k.key.length === 1) {
       this.editor.focus();
       return false;
@@ -685,7 +685,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     return false;
   }
 
-  // ================================================================ Drag&Drop von Dateien
+  // ================================================================ Drag & drop of files
 
   private setupDrop(): void {
     const c = this.canvas;
@@ -701,13 +701,13 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       if (this.view !== 'page' || !this.editor.pageId || this.readOnly) return;
       const rect = c.getBoundingClientRect();
       const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
-      if (!files.length) { this.toast('Nur Bilder können eingefügt werden', 'error'); return; }
+      if (!files.length) { this.toast('Only images can be inserted', 'error'); return; }
       this.editor.focus(false);
       void this.editor.insertImages(files, this.editor.posAtScreen(e.clientX - rect.left, e.clientY - rect.top));
     });
   }
 
-  // ================================================================ Graph-Pointer (roh, für Multi-Touch-Pinch)
+  // ================================================================ Graph pointer (raw, for multi-touch pinch)
 
   private setupGraphPointers(): void {
     const c = this.canvas;
@@ -765,7 +765,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     r.beginFrame(th.bg);
     ui.begin();
 
-    // Sidebar (Desktop)
+    // sidebar (desktop)
     const sbFull = mobile ? 0 : Math.min(this.sidebar.width, Math.max(layout.sidebarMin, w - 360));
     const sbW = !mobile && this.sidebarVisible ? sbFull : 0;
     const mx = sbW;
@@ -775,17 +775,17 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     const kbH = toolbar ? 44 : 0;
     this.kbH = kbH;
 
-    // Inhaltsbreite: normal (900 px) oder voll. Der Editor rechnet den Seitenrand selbst
-    // (setContentWidth(900) bzw. setContentWidth(0)).
+    // content width: normal (900 px) or full. The editor computes the page margin itself
+    // (setContentWidth(900) or setContentWidth(0)).
     (this.editor as unknown as EditorExtras).setContentWidth?.(this.wide ? 0 : layout.contentMaxWidth);
 
-    // Inhalt
+    // content
     if (this.view === 'graph') {
       if (this.graph) {
         this.graph.layout(mx, tbH, mw, h - tbH);
         this.graph.draw();
       } else {
-        label(r, 'Graph lädt …', mx + 24, tbH + 32, th.textFaint);
+        label(r, 'Loading graph…', mx + 24, tbH + 32, th.textFaint);
       }
       ui.hit(mx, tbH, mw, h - tbH, this.hGraph, null, 'grab');
     } else if (this.editor.pageId) {
@@ -795,7 +795,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     }
     this.drawTopbar(mx, 0, mw, tbH, mobile);
 
-    // Sidebar
+    // sidebar
     if (sbW > 0) {
       ui.pushClip(0, 0, sbW, h);
       this.sidebar.draw(ui, th, 0, 0, sbFull, h);
@@ -813,14 +813,14 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
         this.sidebar.draw(ui, th, dx, 0, dw, h);
         ui.popClip();
       } else if (this.view === 'page') {
-        // Wischen vom linken Rand öffnet den Drawer
+        // swiping from the left edge opens the drawer
         ui.hit(0, tbH, 14, h - tbH, this.hEdge, null, 'default');
       }
     }
 
     if (toolbar) this.drawToolbar(0, h - kbH, w, kbH);
     this.toasts.draw(ui, th, w, h - kbH, mobile);
-    // Overlays
+    // overlays
     if (this.menu) this.fx.draw(this.menu);
     if (this.trash) this.fx.draw(this.trash);
     if (this.palette) this.fx.draw(this.palette);
@@ -848,12 +848,12 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     const cx = x + w / 2;
     const cy = y + h * 0.38;
     if (!this.store.treeLoaded) {
-      label(r, 'Lädt …', cx - labelWidth(r, 'Lädt …') / 2, cy, th.textFaint);
+      label(r, 'Loading…', cx - labelWidth(r, 'Loading…') / 2, cy, th.textFaint);
       return;
     }
-    const t = 'Keine Seite geöffnet';
+    const t = 'No page open';
     r.text(t, cx - r.measure(t, fonts.h4) / 2, cy, fonts.h4, th.textMuted);
-    const bl = 'Neue Seite';
+    const bl = 'New page';
     const bw = textButtonWidth(r, bl) + 8;
     textButton(r, th, bl, cx - bw / 2, cy + 24, bw, 36, this.ui.isHover(this.hEmpty), true, false, this.ui.isActive(this.hEmpty));
     this.ui.hit(cx - bw / 2, cy + 24, bw, 36, this.hEmpty, null, 'pointer');
@@ -878,7 +878,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       lx += bs + 4;
     }
     const cur = this.view === 'page' && this.store.currentId ? this.store.pages.get(this.store.currentId) : null;
-    // rechts: Buttons
+    // right: buttons
     let rx = x + w - 8;
     const btn = (id: string, ic: IconName, active = false) => {
       rx -= bs;
@@ -891,7 +891,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     if (!mobile) btn('width', 'width', this.wide);
     if (cur && this.store.canShare(cur.id)) btn('share', 'share');
     rx -= 8;
-    // Status-Badge
+    // status badge
     const st = this.store.saveState;
     const [txt, col] = this.statusInfo(st);
     const lw = labelWidth(r, txt);
@@ -908,9 +908,9 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       ui.hit(bx, byy, bw, bh, this.hTop, 'status', st === 'conflict' || st === 'error' ? 'pointer' : 'default');
       rx = bx - 12;
     }
-    // Nur-lesen-Badge
+    // read-only badge
     if (cur && cur.role === 'read') {
-      const t = 'Nur lesen';
+      const t = 'Read-only';
       const w2 = Math.ceil(labelWidth(r, t)) + 34;
       const x2 = rx - w2;
       r.strokeRect(x2, byy, w2, bh, th.lineStrong, 1);
@@ -919,7 +919,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       rx = x2 - 12;
     }
 
-    // Breadcrumbs
+    // breadcrumbs
     const maxX = rx;
     const crumbs = this.view === 'graph' ? [] : this.crumbs();
     let cx = lx + 4;
@@ -927,9 +927,9 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       label(r, 'Graph', cx, baseline(r, fonts.uiLabel, y, h), th.text);
       return;
     }
-    // ggf. vorne kürzen
+    // truncate at the front if needed
     let start = 0;
-    const widths = crumbs.map((c) => Math.min(200, r.measure((c.icon ? c.icon + ' ' : '') + (c.title || 'Ohne Titel'), fonts.ui)) + 18);
+    const widths = crumbs.map((c) => Math.min(200, r.measure((c.icon ? c.icon + ' ' : '') + (c.title || 'Untitled'), fonts.ui)) + 18);
     let total = widths.reduce((a, b) => a + b, 0);
     while (start < crumbs.length - 1 && total > maxX - cx - 30) { total -= widths[start]; start++; }
     if (start > 0) {
@@ -939,7 +939,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     for (let i = start; i < crumbs.length; i++) {
       const c = crumbs[i];
       const last = i === crumbs.length - 1;
-      const t = fit(r, (c.icon ? c.icon + ' ' : '') + (c.title || 'Ohne Titel'), fonts.ui, Math.min(200, maxX - cx - 10));
+      const t = fit(r, (c.icon ? c.icon + ' ' : '') + (c.title || 'Untitled'), fonts.ui, Math.min(200, maxX - cx - 10));
       const tw = r.measure(t, fonts.ui);
       const hov = ui.isHover(this.hTop, c);
       if (hov && !last) r.fillRect(cx - 6, y + (h - 24) / 2, tw + 12, 24, th.bgHover);
@@ -973,12 +973,12 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
   private statusInfo(s: SaveState): [string, number] {
     const th = this.th;
     switch (s) {
-      case 'saved': return ['Gespeichert', th.ok];
-      case 'pending': return ['Geändert', th.textMuted];
-      case 'saving': return ['Speichert …', th.accent];
+      case 'saved': return ['Saved', th.ok];
+      case 'pending': return ['Modified', th.textMuted];
+      case 'saving': return ['Saving…', th.accent];
       case 'offline': return ['Offline', th.warn];
-      case 'conflict': return ['Konflikt', th.danger];
-      case 'error': return ['Fehler', th.danger];
+      case 'conflict': return ['Conflict', th.danger];
+      case 'error': return ['Error', th.danger];
     }
   }
 
@@ -992,13 +992,13 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     else if (a === 'search') this.openPalette();
     else if (a === 'status') {
       if (this.store.saveState === 'conflict') this.showConflict();
-      else if (this.store.saveState === 'error') { this.toast(this.store.lastError || 'Fehler', 'error'); this.store.clearError(); }
+      else if (this.store.saveState === 'error') { this.toast(this.store.lastError || 'Error', 'error'); this.store.clearError(); }
       else this.store.flush();
     } else if (a && typeof a === 'object' && 'id' in (a as object)) this.openPage((a as { id: string }).id);
     return true;
   }
 
-  // ---------------------------------------------------------------- Mobile: Drawer & Toolbar
+  // ---------------------------------------------------------------- Mobile: drawer & toolbar
 
   private edgeEv(e: UIEvent): boolean {
     if (e.type === 'down') { this.drawerDrag = true; this.editor.blur(); this.input.blur(); return true; }
@@ -1086,11 +1086,11 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
     const rows: [string, string][] = [
       ['Renderer', this.r.kind],
       ['Frame (CPU)', `${this.cpuMs.toFixed(2)} ms · Ø ${avg.toFixed(2)} · max ${max.toFixed(1)}`],
-      ['GPU-Submit', `${s.frameMs.toFixed(2)} ms`],
-      ['Draw-Calls / Quads', `${s.drawCalls} / ${s.quads}`],
-      ['Atlas', `${s.atlasPages} Seiten · ${(s.atlasFill * 100).toFixed(0)} %`],
+      ['GPU submit', `${s.frameMs.toFixed(2)} ms`],
+      ['Draw calls / quads', `${s.drawCalls} / ${s.quads}`],
+      ['Atlas', `${s.atlasPages} pages · ${(s.atlasFill * 100).toFixed(0)} %`],
       ['Layout', `${this.editor.layoutMs.toFixed(2)} ms`],
-      ['Blöcke sichtbar', `${this.editor.visibleBlocks} / ${this.editor.blocks.length} · ${this.editor.lineCount} Z.`],
+      ['Blocks visible', `${this.editor.visibleBlocks} / ${this.editor.blocks.length} · ${this.editor.lineCount} ln.`],
       ['Frames', String(sched.frames)],
     ];
     let yy = y + 20;
@@ -1101,7 +1101,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
       r.text(fit(r, v, fonts.uiSmall, pw - 136), x + 128, yy, fonts.uiSmall, th.text);
       yy += 15;
     }
-    // Frametime-Balken (16,7 ms = volle Höhe)
+    // frame time bars (16.7 ms = full height)
     const gy = y + ph - 34;
     const gh = 24;
     r.fillRect(x + 12, gy, pw - 24, gh, th.bg);
@@ -1116,7 +1116,7 @@ export class App implements EditorHost, SidebarHost, SettingsHost, ShareHost {
 }
 
 
-// ------------------------------------------------------------------ Papierkorb
+// ------------------------------------------------------------------ Trash
 
 class TrashView implements Handler {
   onClose: (() => void) | null = null;
@@ -1151,14 +1151,14 @@ class TrashView implements Handler {
     panel(r, th, x, y, w, h);
     ui.hit(x, y, w, h, this, 'panel');
     icon(r, 'trash', x + 20, y + 20, th.textMuted);
-    r.text('Papierkorb', x + 46, y + 33, fonts.h4, th.text);
+    r.text('Trash', x + 46, y + 33, fonts.h4, th.text);
     iconButton(r, th, 'close', x + w - 40, y + 14, ui.isHover(this, 'close'));
     ui.hit(x + w - 40, y + 14, 28, 28, this, 'close', 'pointer');
     r.fillRect(x, y + 56, w, 1, th.line);
     const ly = y + 64;
     ui.pushClip(x, ly, w, listH);
-    if (!this.pages) label(r, 'Lädt …', x + 20, ly + 26, th.textFaint);
-    else if (!n) r.text('Der Papierkorb ist leer.', x + 20, ly + 26, fonts.ui, th.textFaint);
+    if (!this.pages) label(r, 'Loading…', x + 20, ly + 26, th.textFaint);
+    else if (!n) r.text('The trash is empty.', x + 20, ly + 26, fonts.ui, th.textFaint);
     else {
       const max = Math.max(0, n * rowH - listH);
       this.scroll = Math.max(0, Math.min(max, this.scroll));
@@ -1167,9 +1167,9 @@ class TrashView implements Handler {
         const ry = ly + i * rowH - this.scroll;
         if (ry + rowH < ly || ry > ly + listH) continue;
         const bw = 32;
-        const title = (p.icon ? p.icon + ' ' : '') + (p.title || 'Ohne Titel');
+        const title = (p.icon ? p.icon + ' ' : '') + (p.title || 'Untitled');
         r.text(fit(r, title, fonts.ui, w - 40 - bw * 2 - 120), x + 20, ry + 20, fonts.ui, th.text);
-        label(r, new Date(p.updated).toLocaleDateString('de-DE'), x + 20, ry + 36, th.textFaint);
+        label(r, new Date(p.updated).toLocaleDateString('en-US'), x + 20, ry + 36, th.textFaint);
         const b1 = x + w - 16 - bw * 2 - 4;
         iconButton(r, th, 'restore', b1, ry + 6, ui.isHover(this, 'r' + p.id), false, bw);
         iconButton(r, th, 'trash', b1 + bw + 4, ry + 6, ui.isHover(this, 'p' + p.id), false, bw);
@@ -1188,9 +1188,9 @@ class TrashView implements Handler {
     if (typeof a === 'string' && a.length > 1 && (a[0] === 'r' || a[0] === 'p') && a !== 'panel') {
       const id = a.slice(1);
       if (a[0] === 'r') {
-        void this.app.store.restore(id).then(() => { this.app.toast('Wiederhergestellt'); void this.load(); });
+        void this.app.store.restore(id).then(() => { this.app.toast('Restored'); void this.load(); });
       } else {
-        void this.app.store.purge(id).then((ok) => { if (ok) { this.app.toast('Endgültig gelöscht'); void this.load(); } });
+        void this.app.store.purge(id).then((ok) => { if (ok) { this.app.toast('Permanently deleted'); void this.load(); } });
       }
     }
     return true;

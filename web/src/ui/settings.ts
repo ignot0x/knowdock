@@ -1,6 +1,6 @@
 /**
- * Einstellungen (Canvas-Overlay): Konto, Sicherheit (2FA mit QR-Code und Backup-Codes), API-Tokens
- * (inkl. MCP-Kurzanleitung), Admin (Benutzer, Einladungen, Reset-Links) und Darstellung.
+ * Settings (canvas overlay): account, security (2FA with QR code and backup codes), API tokens
+ * (incl. MCP quick guide), admin (users, invites, reset links) and appearance.
  */
 import type { ApiToken, Renderer, User } from '../contracts';
 import { apiErrorText, type Api, type Invite, type Scope } from '../core/api';
@@ -24,7 +24,7 @@ export interface SettingsHost {
   user(): User;
   setUser(u: User): void;
   toast(msg: string, kind?: 'info' | 'error'): void;
-  /** null = Systemeinstellung */
+  /** null = system setting */
   themePref(): 'dark' | 'light' | null;
   setTheme(pref: 'dark' | 'light' | null): void;
   fullWidth(): boolean;
@@ -36,14 +36,14 @@ export interface SettingsHost {
 type Section = 'account' | 'security' | 'tokens' | 'admin' | 'appearance';
 
 const SECTIONS: { id: Section; label: string; icon: IconName }[] = [
-  { id: 'account', label: 'Konto', icon: 'user' },
-  { id: 'security', label: 'Sicherheit', icon: 'lock' },
-  { id: 'tokens', label: 'API-Tokens', icon: 'key' },
+  { id: 'account', label: 'Account', icon: 'user' },
+  { id: 'security', label: 'Security', icon: 'lock' },
+  { id: 'tokens', label: 'API tokens', icon: 'key' },
   { id: 'admin', label: 'Admin', icon: 'shield' },
-  { id: 'appearance', label: 'Darstellung', icon: 'theme' },
+  { id: 'appearance', label: 'Appearance', icon: 'theme' },
 ];
 
-const date = (t: number): string => new Date(t).toLocaleDateString('de-DE');
+const date = (t: number): string => new Date(t).toLocaleDateString('en-US');
 
 export class SettingsView implements Handler {
   onClose: (() => void) | null = null;
@@ -53,7 +53,7 @@ export class SettingsView implements Handler {
   private busy = false;
   private ctx = new Ctx(this);
 
-  // Felder
+  // fields
   private fName: TextField;
   private fPwCur: TextField;
   private fPwNew: TextField;
@@ -65,7 +65,7 @@ export class SettingsView implements Handler {
   private fTokenName: TextField;
   private fInviteEmail: TextField;
 
-  // Daten
+  // data
   private scope: Scope = 'read';
   private tokens: { t: ApiToken; del: Btn }[] | null = null;
   private newToken: string | null = null;
@@ -75,7 +75,7 @@ export class SettingsView implements Handler {
   private totp: { secret: string; hint?: string; qr: QrCode | null } | null = null;
   private backup: string[] | null = null;
 
-  // Aktionen (stabile Objekte für Hover/Pressed)
+  // actions (stable objects for hover/pressed)
   private bName: Btn;
   private bLogout: Btn;
   private bPw: Btn;
@@ -101,32 +101,32 @@ export class SettingsView implements Handler {
     const mk = (placeholder: string, mask = false, onSubmit?: () => void, maxLength?: number): TextField =>
       new TextField(r, input, { font: fonts.ui, placeholder, mask, maxLength, onSubmit });
     this.fName = mk('Name', false, () => void this.saveName(), 200);
-    this.fPwCur = mk('Aktuelles Passwort', true, () => void this.changePassword());
-    this.fPwNew = mk('Neues Passwort', true, () => void this.changePassword());
-    this.fPwNew2 = mk('Passwort wiederholen', true, () => void this.changePassword());
-    this.fTotpPw = mk('Passwort', true, () => void this.startTotp());
-    this.fTotpCode = mk('6-stelliger Code', false, () => void this.enableTotp(), 6);
-    this.fDisPw = mk('Passwort', true, () => void this.disableTotp());
-    this.fDisCode = mk('Code oder Backup-Code', false, () => void this.disableTotp());
-    this.fTokenName = mk('z.B. Claude Desktop', false, () => void this.createToken(), 100);
-    this.fInviteEmail = mk('leer = jeder mit dem Link', false, () => void this.createInvite());
+    this.fPwCur = mk('Current password', true, () => void this.changePassword());
+    this.fPwNew = mk('New password', true, () => void this.changePassword());
+    this.fPwNew2 = mk('Repeat password', true, () => void this.changePassword());
+    this.fTotpPw = mk('Password', true, () => void this.startTotp());
+    this.fTotpCode = mk('6-digit code', false, () => void this.enableTotp(), 6);
+    this.fDisPw = mk('Password', true, () => void this.disableTotp());
+    this.fDisCode = mk('Code or backup code', false, () => void this.disableTotp());
+    this.fTokenName = mk('e.g. Claude Desktop', false, () => void this.createToken(), 100);
+    this.fInviteEmail = mk('empty = anyone with the link', false, () => void this.createInvite());
 
-    this.bName = mkBtn('Speichern', () => void this.saveName(), true);
-    this.bLogout = mkBtn('Abmelden', () => this.host.logout(), false, true);
-    this.bPw = mkBtn('Passwort ändern', () => void this.changePassword(), true);
-    this.bTotpStart = mkBtn('2FA einrichten', () => void this.startTotp(), true);
-    this.bTotpEnable = mkBtn('Aktivieren', () => void this.enableTotp(), true);
-    this.bTotpCancel = mkBtn('Abbrechen', () => { this.totp = null; this.note = null; invalidate(); });
-    this.bTotpDisable = mkBtn('2FA deaktivieren', () => void this.disableTotp(), false, true);
-    this.bBackupCopy = mkBtn('Kopieren', () => void this.copy(this.backupText()));
-    this.bBackupDl = mkBtn('Herunterladen', () => downloadText('knowdock-backup-codes.txt', this.backupText()));
-    this.bBackupDone = mkBtn('Fertig', () => { this.backup = null; invalidate(); }, true);
-    this.bTokenCreate = mkBtn('Token erstellen', () => void this.createToken(), true);
-    this.bTokenCopy = mkBtn('Kopieren', () => void this.copy(this.newToken ?? ''));
-    this.bMcpCopy = mkBtn('Befehl kopieren', () => void this.copy(this.mcpCmd()));
-    this.bInviteCreate = mkBtn('Einladung erstellen', () => void this.createInvite(), true);
-    this.bLinkCopy = mkBtn('Link kopieren', () => void this.copy(this.link?.url ?? ''));
-    this.bLinkClose = mkBtn('Schließen', () => { this.link = null; invalidate(); });
+    this.bName = mkBtn('Save', () => void this.saveName(), true);
+    this.bLogout = mkBtn('Log out', () => this.host.logout(), false, true);
+    this.bPw = mkBtn('Change password', () => void this.changePassword(), true);
+    this.bTotpStart = mkBtn('Set up 2FA', () => void this.startTotp(), true);
+    this.bTotpEnable = mkBtn('Enable', () => void this.enableTotp(), true);
+    this.bTotpCancel = mkBtn('Cancel', () => { this.totp = null; this.note = null; invalidate(); });
+    this.bTotpDisable = mkBtn('Disable 2FA', () => void this.disableTotp(), false, true);
+    this.bBackupCopy = mkBtn('Copy', () => void this.copy(this.backupText()));
+    this.bBackupDl = mkBtn('Download', () => downloadText('knowdock-backup-codes.txt', this.backupText()));
+    this.bBackupDone = mkBtn('Done', () => { this.backup = null; invalidate(); }, true);
+    this.bTokenCreate = mkBtn('Create token', () => void this.createToken(), true);
+    this.bTokenCopy = mkBtn('Copy', () => void this.copy(this.newToken ?? ''));
+    this.bMcpCopy = mkBtn('Copy command', () => void this.copy(this.mcpCmd()));
+    this.bInviteCreate = mkBtn('Create invite', () => void this.createInvite(), true);
+    this.bLinkCopy = mkBtn('Copy link', () => void this.copy(this.link?.url ?? ''));
+    this.bLinkClose = mkBtn('Close', () => { this.link = null; invalidate(); });
 
     this.aScope = [{ run: () => { this.scope = 'read'; invalidate(); } }, { run: () => { this.scope = 'write'; invalidate(); } }];
     this.aTheme = [
@@ -170,7 +170,7 @@ export class SettingsView implements Handler {
     invalidate();
   }
 
-  /** Daten laden (Fehler landen als Hinweis, kein Busy-Zustand) */
+  /** Load data (errors end up as a notice, no busy state) */
   private async fetch(fn: () => Promise<void>): Promise<void> {
     try {
       await fn();
@@ -180,7 +180,7 @@ export class SettingsView implements Handler {
     invalidate();
   }
 
-  /** Aktion ausführen (mit Busy-Zustand und Rückmeldung) */
+  /** Run an action (with busy state and feedback) */
   private async run(fn: () => Promise<void>, ok?: string): Promise<void> {
     if (this.busy) return;
     this.busy = true;
@@ -198,23 +198,23 @@ export class SettingsView implements Handler {
 
   private async copy(s: string): Promise<void> {
     const ok = await copyText(s);
-    this.host.toast(ok ? 'In die Zwischenablage kopiert' : 'Kopieren fehlgeschlagen', ok ? 'info' : 'error');
+    this.host.toast(ok ? 'Copied to clipboard' : 'Copy failed', ok ? 'info' : 'error');
   }
 
-  // ---------------------------------------------------------------- Konto
+  // ---------------------------------------------------------------- Account
 
   private async saveName(): Promise<void> {
     const name = this.fName.value.trim();
-    if (!name) { this.fail('Bitte gib einen Namen ein.'); return; }
+    if (!name) { this.fail('Please enter a name.'); return; }
     await this.run(async () => {
       const u = await this.host.api.updateAccount({ name });
       this.host.setUser(u);
       this.fName.set(u.name);
-    }, 'Name gespeichert.');
+    }, 'Name saved.');
   }
 
   private async changePassword(): Promise<void> {
-    if (!this.fPwCur.value) { this.fail('Bitte gib das aktuelle Passwort ein.'); return; }
+    if (!this.fPwCur.value) { this.fail('Please enter the current password.'); return; }
     const pe = passwordError(this.fPwNew.value, this.fPwNew2.value);
     if (pe) { this.fail(pe); return; }
     await this.run(async () => {
@@ -222,14 +222,14 @@ export class SettingsView implements Handler {
       this.fPwCur.set('');
       this.fPwNew.set('');
       this.fPwNew2.set('');
-    }, 'Passwort geändert. Andere Sitzungen wurden abgemeldet.');
+    }, 'Password changed. Other sessions have been logged out.');
   }
 
-  // ---------------------------------------------------------------- Sicherheit
+  // ---------------------------------------------------------------- Security
 
   private async startTotp(): Promise<void> {
     const pw = this.fTotpPw.value;
-    if (!pw) { this.fail('Bitte gib dein Passwort ein.'); return; }
+    if (!pw) { this.fail('Please enter your password.'); return; }
     await this.run(async () => {
       const res = await this.host.api.totpSetup(pw);
       let qr: QrCode | null = null;
@@ -242,7 +242,7 @@ export class SettingsView implements Handler {
 
   private async enableTotp(): Promise<void> {
     const code = this.fTotpCode.value.replace(/\s/g, '');
-    if (code.length !== 6) { this.fail('Bitte gib den 6-stelligen Code aus der App ein.'); return; }
+    if (code.length !== 6) { this.fail('Please enter the 6-digit code from the app.'); return; }
     await this.run(async () => {
       const res = await this.host.api.totpEnable(code);
       this.backup = res.backupCodes;
@@ -253,31 +253,31 @@ export class SettingsView implements Handler {
   }
 
   private async disableTotp(): Promise<void> {
-    if (!this.fDisPw.value || !this.fDisCode.value.trim()) { this.fail('Bitte Passwort und Code eingeben.'); return; }
+    if (!this.fDisPw.value || !this.fDisCode.value.trim()) { this.fail('Please enter password and code.'); return; }
     await this.run(async () => {
       await this.host.api.totpDisable({ password: this.fDisPw.value, code: this.fDisCode.value.trim() });
       this.host.setUser({ ...this.host.user(), totpEnabled: false });
       this.fDisPw.set('');
       this.fDisCode.set('');
-    }, 'Zwei-Faktor-Authentifizierung deaktiviert.');
+    }, 'Two-factor authentication disabled.');
   }
 
   private backupText(): string {
-    return 'knowdock – Backup-Codes\n\n' + (this.backup ?? []).join('\n') + '\n\nJeder Code kann nur einmal verwendet werden.\n';
+    return 'knowdock – backup codes\n\n' + (this.backup ?? []).join('\n') + '\n\nEach code can only be used once.\n';
   }
 
-  // ---------------------------------------------------------------- API-Tokens
+  // ---------------------------------------------------------------- API tokens
 
   private async reloadTokens(): Promise<void> {
     await this.fetch(async () => {
       const list = await this.host.api.tokens();
-      this.tokens = list.map((t) => ({ t, del: mkBtn('Widerrufen', () => void this.revokeToken(t.id), false, true) }));
+      this.tokens = list.map((t) => ({ t, del: mkBtn('Revoke', () => void this.revokeToken(t.id), false, true) }));
     });
   }
 
   private async createToken(): Promise<void> {
     const name = this.fTokenName.value.trim();
-    if (!name) { this.fail('Bitte gib dem Token einen Namen.'); return; }
+    if (!name) { this.fail('Please give the token a name.'); return; }
     await this.run(async () => {
       const t = await this.host.api.createToken({ name, scope: this.scope });
       this.newToken = t.token;
@@ -290,7 +290,7 @@ export class SettingsView implements Handler {
     await this.run(async () => {
       await this.host.api.deleteToken(id);
       await this.reloadTokens();
-    }, 'Token widerrufen.');
+    }, 'Token revoked.');
   }
 
   private mcpCmd(): string {
@@ -306,13 +306,13 @@ export class SettingsView implements Handler {
       this.users = users.map((u) => ({
         u,
         self: u.id === me,
-        reset: mkBtn('Reset-Link', () => void this.resetUser(u.id)),
-        del: mkBtn('Löschen', () => this.confirmDelete(u), false, true),
+        reset: mkBtn('Reset link', () => void this.resetUser(u.id)),
+        del: mkBtn('Delete', () => this.confirmDelete(u), false, true),
       }));
       this.invites = invites.map((i) => ({
         i,
-        copy: mkBtn('Kopieren', () => void this.copy(location.origin + '/invite/' + i.token)),
-        del: mkBtn('Widerrufen', () => void this.deleteInvite(i.token), false, true),
+        copy: mkBtn('Copy', () => void this.copy(location.origin + '/invite/' + i.token)),
+        del: mkBtn('Revoke', () => void this.deleteInvite(i.token), false, true),
       }));
     });
   }
@@ -321,7 +321,7 @@ export class SettingsView implements Handler {
     const email = this.fInviteEmail.value.trim();
     await this.run(async () => {
       const inv = await this.host.api.adminCreateInvite(email || undefined);
-      this.link = { title: 'Einladungslink (7 Tage gültig)', url: location.origin + inv.url };
+      this.link = { title: 'Invite link (valid for 7 days)', url: location.origin + inv.url };
       this.fInviteEmail.set('');
       await this.reloadAdmin();
     });
@@ -331,30 +331,30 @@ export class SettingsView implements Handler {
     await this.run(async () => {
       await this.host.api.adminDeleteInvite(token);
       await this.reloadAdmin();
-    }, 'Einladung widerrufen.');
+    }, 'Invite revoked.');
   }
 
   private async resetUser(id: string): Promise<void> {
     await this.run(async () => {
       const res = await this.host.api.adminReset(id);
-      this.link = { title: 'Reset-Link (24 Stunden gültig)', url: location.origin + res.url };
+      this.link = { title: 'Reset link (valid for 24 hours)', url: location.origin + res.url };
     });
   }
 
   private confirmDelete(u: User): void {
     this.host.confirm({
-      title: 'Benutzer löschen',
-      message: `„${u.name}“ (${u.email}) wird mit allen seinen Seiten gelöscht. Das lässt sich nicht rückgängig machen.`,
-      confirm: 'Löschen',
+      title: 'Delete user',
+      message: `“${u.name}” (${u.email}) will be deleted together with all of their pages. This cannot be undone.`,
+      confirm: 'Delete',
       danger: true,
       onConfirm: () => void this.run(async () => {
         await this.host.api.adminDeleteUser(u.id);
         await this.reloadAdmin();
-      }, 'Benutzer gelöscht.'),
+      }, 'User deleted.'),
     });
   }
 
-  // ---------------------------------------------------------------- Zeichnen
+  // ---------------------------------------------------------------- Drawing
 
   draw(r: Renderer, ui: UI, th: Theme, vw: number, vh: number): void {
     r.fillRect(0, 0, vw, vh, withAlpha(th.shadow, 0.45));
@@ -366,12 +366,12 @@ export class SettingsView implements Handler {
     const y = Math.round(Math.max(8, (vh - h) / 2 - 16));
     panel(r, th, x, y, w, h);
     ui.hit(x, y, w, h, this, 'panel');
-    r.text('Einstellungen', x + 20, y + 29, fonts.h4, th.text);
+    r.text('Settings', x + 20, y + 29, fonts.h4, th.text);
     iconButton(r, th, 'close', x + w - 40, y + 10, ui.isHover(this, 'close'));
     ui.hit(x + w - 40, y + 10, 28, 28, this, 'close', 'pointer');
     r.fillRect(x, y + 48, w, 1, th.line);
 
-    // Navigation
+    // navigation
     const secs = this.host.user().isAdmin ? SECTIONS : SECTIONS.filter((s) => s.id !== 'admin');
     let cx = x;
     let cy = y + 49;
@@ -393,7 +393,7 @@ export class SettingsView implements Handler {
       cx = x + navW + 1;
       cw = w - navW - 1;
     } else {
-      // Tabs (umbruchend)
+      // tabs (wrapping)
       let tx = x + 12;
       let ty = y + 56;
       for (const s of secs) {
@@ -417,12 +417,12 @@ export class SettingsView implements Handler {
       ch = h - 50 - navH;
     }
 
-    // Inhalt
+    // content
     const pad = compact ? 16 : 24;
     const sec = SECTIONS.find((s) => s.id === this.section) ?? SECTIONS[0];
     r.text(sec.label, cx + pad, cy + 30, fontsX.uiLarge, th.text);
     if (this.busy) {
-      const t = 'Bitte warten …';
+      const t = 'Please wait…';
       label(r, t, cx + cw - pad - labelWidth(r, t), cy + 30, th.textFaint);
     }
     const iy = cy + 44;
@@ -452,30 +452,30 @@ export class SettingsView implements Handler {
 
   private drawAccount(c: Ctx): void {
     const u = this.host.user();
-    c.head('Profil');
+    c.head('Profile');
     c.field('Name', this.fName);
-    c.kv('E-Mail', u.email);
-    c.kv('Rolle', u.isAdmin ? 'Administrator' : 'Mitglied');
-    c.kv('Konto erstellt', date(u.created));
+    c.kv('Email', u.email);
+    c.kv('Role', u.isAdmin ? 'Administrator' : 'Member');
+    c.kv('Account created', date(u.created));
     c.gap(4);
     c.buttons(this.bName);
     c.gap(12);
-    c.head('Passwort ändern');
-    c.field('Aktuelles Passwort', this.fPwCur);
-    c.field('Neues Passwort', this.fPwNew);
+    c.head('Change password');
+    c.field('Current password', this.fPwCur);
+    c.field('New password', this.fPwNew);
     c.meter(this.fPwNew.value);
-    c.field('Neues Passwort wiederholen', this.fPwNew2);
+    c.field('Repeat new password', this.fPwNew2);
     c.buttons(this.bPw);
     c.gap(12);
-    c.head('Sitzung');
+    c.head('Session');
     c.buttons(this.bLogout);
   }
 
   private drawSecurity(c: Ctx): void {
     const u = this.host.user();
-    c.head('Zwei-Faktor-Authentifizierung');
+    c.head('Two-factor authentication');
     if (this.backup) {
-      c.text('Bewahre diese Backup-Codes sicher auf. Jeder Code kann nur einmal verwendet werden – sie ersetzen den Code aus der Authenticator-App, wenn du keinen Zugriff mehr darauf hast.');
+      c.text('Keep these backup codes somewhere safe. Each code can only be used once – they replace the code from the authenticator app if you no longer have access to it.');
       const codes = this.backup;
       const cols = c.w >= 360 ? 2 : 1;
       const rowsN = Math.ceil(codes.length / cols);
@@ -494,67 +494,67 @@ export class SettingsView implements Handler {
       return;
     }
     if (this.totp) {
-      c.text('Scanne den QR-Code mit einer Authenticator-App (z.B. 1Password, Authy, Google Authenticator) oder tippe das Secret ab.');
+      c.text('Scan the QR code with an authenticator app (e.g. 1Password, Authy, Google Authenticator) or type in the secret.');
       const qr = this.totp.qr;
       if (qr) c.qr(qr, Math.max(2, Math.min(5, Math.floor(208 / (qr.size + 8)))));
-      c.head('Secret zum Abtippen');
+      c.head('Secret for manual entry');
       c.code(this.totp.secret.replace(/(.{4})(?=.)/g, '$1 '));
-      if (this.totp.hint) c.text('Test-Code (nur im Mock): ' + this.totp.hint, c.th.textFaint);
-      c.field('Code aus der App', this.fTotpCode);
+      if (this.totp.hint) c.text('Test code (mock only): ' + this.totp.hint, c.th.textFaint);
+      c.field('Code from the app', this.fTotpCode);
       c.buttons(this.bTotpEnable, this.bTotpCancel);
       return;
     }
     if (u.totpEnabled) {
-      c.text('Zwei-Faktor-Authentifizierung ist aktiv. Beim Anmelden wird zusätzlich ein Code aus deiner Authenticator-App abgefragt.');
+      c.text('Two-factor authentication is enabled. When logging in, you will also be asked for a code from your authenticator app.');
       c.gap(8);
-      c.head('2FA deaktivieren');
-      c.field('Passwort', this.fDisPw);
-      c.field('Code oder Backup-Code', this.fDisCode);
+      c.head('Disable 2FA');
+      c.field('Password', this.fDisPw);
+      c.field('Code or backup code', this.fDisCode);
       c.buttons(this.bTotpDisable);
     } else {
-      c.text('Schütze dein Konto mit einem zweiten Faktor: Beim Anmelden wird zusätzlich ein 6-stelliger Code aus einer Authenticator-App abgefragt (TOTP).');
-      c.field('Passwort zur Bestätigung', this.fTotpPw);
+      c.text('Protect your account with a second factor: when logging in, you will also be asked for a 6-digit code from an authenticator app (TOTP).');
+      c.field('Password to confirm', this.fTotpPw);
       c.buttons(this.bTotpStart);
     }
   }
 
   private drawTokens(c: Ctx): void {
-    c.head('Neuer Token');
+    c.head('New token');
     c.field('Name', this.fTokenName);
-    c.seg(['Lesen', 'Schreiben'], this.scope === 'read' ? 0 : 1, this.aScope);
-    c.text(this.scope === 'read' ? 'Nur lesender Zugriff: Seiten abrufen und suchen, lesende MCP-Tools.' : 'Lese- und Schreibzugriff: Seiten anlegen, ändern, verschieben und löschen.');
+    c.seg(['Read', 'Write'], this.scope === 'read' ? 0 : 1, this.aScope);
+    c.text(this.scope === 'read' ? 'Read-only access: fetch and search pages, read-only MCP tools.' : 'Read and write access: create, edit, move and delete pages.');
     c.buttons(this.bTokenCreate);
     if (this.newToken) {
       c.gap(8);
-      c.head('Token – wird nur einmal angezeigt');
+      c.head('Token – shown only once');
       c.code(this.newToken);
       c.buttons(this.bTokenCopy);
     }
     c.gap(12);
-    c.head('Vorhandene Tokens');
-    if (!this.tokens) c.text('Lädt …', c.th.textFaint);
-    else if (!this.tokens.length) c.text('Noch keine Tokens.', c.th.textFaint);
+    c.head('Existing tokens');
+    if (!this.tokens) c.text('Loading…', c.th.textFaint);
+    else if (!this.tokens.length) c.text('No tokens yet.', c.th.textFaint);
     else {
       for (const it of this.tokens) {
-        const used = it.t.lastUsed ? `zuletzt benutzt ${date(it.t.lastUsed)}` : 'noch nie benutzt';
-        c.row(it.t.name, `${it.t.scope === 'read' ? 'Lesen' : 'Schreiben'} · erstellt ${date(it.t.created)} · ${used}`, [it.del]);
+        const used = it.t.lastUsed ? `last used ${date(it.t.lastUsed)}` : 'never used';
+        c.row(it.t.name, `${it.t.scope === 'read' ? 'Read' : 'Write'} · created ${date(it.t.created)} · ${used}`, [it.del]);
       }
     }
     c.gap(12);
-    c.head('MCP-Schnellanleitung');
-    c.text('So verbindest du einen AI-Agenten (z.B. Claude) über das Model Context Protocol mit knowdock:');
+    c.head('MCP quick guide');
+    c.text('How to connect an AI agent (e.g. Claude) to knowdock via the Model Context Protocol:');
     c.code(this.mcpCmd());
     c.buttons(this.bMcpCopy);
   }
 
   private drawAdmin(c: Ctx): void {
-    c.head('Benutzer');
-    if (!this.users) c.text('Lädt …', c.th.textFaint);
+    c.head('Users');
+    if (!this.users) c.text('Loading…', c.th.textFaint);
     else {
       for (const it of this.users) {
         const badges = [it.u.isAdmin ? 'Admin' : '', it.u.totpEnabled ? '2FA' : ''].filter(Boolean).join(' · ');
-        const sub = `${it.u.email} · ${badges ? badges + ' · ' : ''}seit ${date(it.u.created)}`;
-        c.row(it.u.name + (it.self ? ' (du)' : ''), sub, it.self ? [] : [it.reset, it.del]);
+        const sub = `${it.u.email} · ${badges ? badges + ' · ' : ''}since ${date(it.u.created)}`;
+        c.row(it.u.name + (it.self ? ' (you)' : ''), sub, it.self ? [] : [it.reset, it.del]);
       }
     }
     if (this.link) {
@@ -564,29 +564,29 @@ export class SettingsView implements Handler {
       c.buttons(this.bLinkCopy, this.bLinkClose);
     }
     c.gap(12);
-    c.head('Einladungen');
-    c.text('Registrierung ist nur per Einladung möglich. Der Link ist 7 Tage gültig und einmalig einlösbar.');
-    c.field('E-Mail (optional)', this.fInviteEmail);
+    c.head('Invites');
+    c.text('Registration is by invite only. The link is valid for 7 days and can be used once.');
+    c.field('Email (optional)', this.fInviteEmail);
     c.buttons(this.bInviteCreate);
     if (this.invites && this.invites.length) {
       c.gap(4);
-      for (const it of this.invites) c.row(it.i.email || 'Offene Einladung', `gültig bis ${date(it.i.expires)}`, [it.copy, it.del]);
-    } else if (this.invites) c.text('Keine offenen Einladungen.', c.th.textFaint);
+      for (const it of this.invites) c.row(it.i.email || 'Open invite', `valid until ${date(it.i.expires)}`, [it.copy, it.del]);
+    } else if (this.invites) c.text('No open invites.', c.th.textFaint);
   }
 
   private drawAppearance(c: Ctx): void {
     const tp = this.host.themePref();
-    c.head('Design');
-    c.seg(['System', 'Dunkel', 'Hell'], tp === 'dark' ? 1 : tp === 'light' ? 2 : 0, this.aTheme);
+    c.head('Theme');
+    c.seg(['System', 'Dark', 'Light'], tp === 'dark' ? 1 : tp === 'light' ? 2 : 0, this.aTheme);
     c.gap(8);
-    c.head('Inhaltsbreite');
-    c.seg(['Normal', 'Voll'], this.host.fullWidth() ? 1 : 0, this.aWidth);
-    c.text('Normal: 900 px Textbreite. Voll: Text über die ganze Fensterbreite. Shortcut: Strg+Shift+F.');
+    c.head('Content width');
+    c.seg(['Normal', 'Full'], this.host.fullWidth() ? 1 : 0, this.aWidth);
+    c.text('Normal: 900 px text width. Full: text spans the whole window width. Shortcut: Ctrl+Shift+F.');
   }
 
   ev(e: UIEvent, arg: unknown): boolean {
     if (e.type === 'wheel') return false; // ScrollView
-    if (e.type === 'move') return false; // Touch-Geste an den Scroll-Container übergeben
+    if (e.type === 'move') return false; // hand the touch gesture to the scroll container
     if (e.type !== 'click') return true;
     if (arg === 'scrim' || arg === 'close') {
       this.close();

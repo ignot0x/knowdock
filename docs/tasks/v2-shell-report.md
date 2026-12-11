@@ -1,97 +1,99 @@
-# Abschlussbericht v2: Agent `shell` (App-Rahmen, Konten, Animationen)
+# Final report v2: Agent `shell` (app shell, accounts, animations)
 
-Stand: Auftrag `docs/tasks/v2-shell.md` umgesetzt.
-`cd web && npm run typecheck && npm test && npm run build` ist grün (272 Tests in 16 Dateien, Build ok).
-Zusätzlich wurden alle Flows im Headless-Chrome gegen den Mock durchgespielt (Einrichtung, Login mit TOTP und Backup-Code, Einladung, Reset, Einstellungen, 2FA mit QR, Tokens, Admin, Teilen, Nur-lesen, Drag&Drop, Inhaltsbreite, Animationen) – ohne Konsolenfehler.
+> Note: historical report. The software and these documents have since been translated from German to English.
 
-Bearbeitet wurden nur die freigegebenen Pfade (`web/src/main.ts`, `web/src/core/api.ts`, `store.ts`, `mock.ts`, `idb.ts`, `scheduler.ts`, `web/src/ui/**` außer `editor/`, `code/`, `graph/`). Keine git-Commits, keine npm-Pakete.
+Status: task `docs/tasks/v2-shell.md` implemented.
+`cd web && npm run typecheck && npm test && npm run build` is green (272 tests in 16 files, build ok).
+In addition, all flows were played through in headless Chrome against the mock (setup, login with TOTP and backup code, invite, reset, settings, 2FA with QR, tokens, admin, sharing, read-only, drag & drop, content width, animations) – without console errors.
+
+Only the approved paths were edited (`web/src/main.ts`, `web/src/core/api.ts`, `store.ts`, `mock.ts`, `idb.ts`, `scheduler.ts`, `web/src/ui/**` except `editor/`, `code/`, `graph/`). No git commits, no npm packages.
 
 ---
 
-## Erledigt
+## Done
 
-### 1. API-Client (`core/api.ts`)
-- Header `X-Requested-With: knowdock` auf allen Requests; `X-Client-Id` weiterhin auf allen Nicht-GET-Requests.
-- Alle v2-Endpunkte: `/me` (`{ setup, user }`), Setup, Einladung, Registrierung, Login + TOTP, Logout, Konto, Passwort, TOTP-Setup/Enable/Disable, Reset, API-Tokens, Admin (Benutzer, Einladungen, Reset-Link, Löschen), Baum mit `sharedRoots`, Freigaben.
-- `apiErrorText()` liefert deutsche Fehlertexte ohne technische Codes.
-- 401 löst `onUnauthorized` nur außerhalb der Auth-Endpunkte aus (falsches Passwort ist keine abgelaufene Sitzung).
-- Mock (`core/mock.ts`): Mehrbenutzer, Sitzung, Einladungen, Freigaben mit Rollen, echtes TOTP (RFC 6238, WebCrypto), Backup-Codes, Tokens, Admin, `access`-Event, v1-Zustand wird beim Setup dem ersten Admin zugeordnet.
-  - `?mock` leer → Ersteinrichtung, `?mock=demo` Anna (Admin) + Bob mit einer Freigabe (`&as=anna` meldet Anna an), `?mock&reset` verwirft den gespeicherten Zustand einmalig.
+### 1. API client (`core/api.ts`)
+- Header `X-Requested-With: knowdock` on all requests; `X-Client-Id` still on all non-GET requests.
+- All v2 endpoints: `/me` (`{ setup, user }`), setup, invite, registration, login + TOTP, logout, account, password, TOTP setup/enable/disable, reset, API tokens, admin (users, invites, reset link, delete), tree with `sharedRoots`, shares.
+- `apiErrorText()` returns German error texts without technical codes.
+- 401 triggers `onUnauthorized` only outside the auth endpoints (a wrong password is not an expired session).
+- Mock (`core/mock.ts`): multi-user, session, invites, shares with roles, real TOTP (RFC 6238, WebCrypto), backup codes, tokens, admin, `access` event, v1 state is assigned to the first admin during setup.
+  - `?mock` empty → initial setup, `?mock=demo` Anna (admin) + Bob with one share (`&as=anna` logs in Anna), `?mock&reset` discards the stored state once.
 
-### 2. Auth-Screens (`ui/auth.ts`, ersetzt `ui/login.ts`)
-- Ersteinrichtung (Name, E-Mail, Passwort + Wiederholung, Stärke-Anzeige), Login, TOTP-Schritt (6-stelliges Feld mit Auto-Submit, Paste, „Backup-Code verwenden“), Einladung annehmen (`/invite/<token>`), Passwort zurücksetzen (`/reset/<token>`).
-- Fehlermeldungen verraten nicht, ob eine E-Mail existiert; passwortmanager-freundlich (`autocomplete="username"`, `current-password`, `new-password`, `one-time-code`, `inputmode="numeric"`).
-- Eckig, Theme-Farben aus `theme.ts`, responsive, kleine Animationen (Einblenden, Fehler-Shake, Stärke-Balken, Button-Press); respektiert `prefers-reduced-motion` und die App-Einstellung.
-- Einladungs-/Reset-Link öffnet auch angemeldet (Hinweis „Konto wechseln“, „Zurück zur App“); nach Erfolg wird die URL auf `/` bereinigt.
+### 2. Auth screens (`ui/auth.ts`, replaces `ui/login.ts`)
+- Initial setup (name, email, password + repeat, strength indicator), login, TOTP step (6-digit field with auto-submit, paste, "Use backup code"), accept invite (`/invite/<token>`), reset password (`/reset/<token>`).
+- Error messages do not reveal whether an email exists; password-manager friendly (`autocomplete="username"`, `current-password`, `new-password`, `one-time-code`, `inputmode="numeric"`).
+- Angular, theme colors from `theme.ts`, responsive, small animations (fade-in, error shake, strength bar, button press); respects `prefers-reduced-motion` and the app setting.
+- Invite/reset link also opens when logged in (hint "Switch account", "Back to app"); after success the URL is cleaned up to `/`.
 
-### 3. Einstellungen (`ui/settings.ts`, `ui/widgets.ts`, `ui/qr.ts`, `ui/clipboard.ts`)
-- Erreichbar über die Kontozeile unten in der Sidebar und über die Palette („Einstellungen“).
-- **Konto**: Name ändern, Passwort ändern (mit Stärke-Anzeige), Abmelden.
-- **Sicherheit**: 2FA einrichten (Passwort bestätigen → QR-Code aus eigenem Encoder, Secret zum Abtippen, Code bestätigen → Backup-Codes anzeigen/kopieren/herunterladen), 2FA deaktivieren.
-- **API-Tokens**: Name + Scope, Token einmalig anzeigen + kopieren, Liste mit „zuletzt benutzt“, widerrufen, MCP-Kurzanleitung mit Kopierbefehl.
-- **Admin** (nur für Admins): Benutzerliste, Einladung erstellen + Link kopieren, Reset-Link erzeugen, Benutzer löschen mit Bestätigung.
-- **Darstellung**: Design (System/Dunkel/Hell), Inhaltsbreite (Normal/Voll), Bewegung (System/Reduziert/Vollständig).
+### 3. Settings (`ui/settings.ts`, `ui/widgets.ts`, `ui/qr.ts`, `ui/clipboard.ts`)
+- Reachable via the account row at the bottom of the sidebar and via the palette ("Settings").
+- **Account**: change name, change password (with strength indicator), log out.
+- **Security**: set up 2FA (confirm password → QR code from own encoder, secret to type in, confirm code → show/copy/download backup codes), disable 2FA.
+- **API tokens**: name + scope, show token once + copy, list with "last used", revoke, short MCP instructions with copy command.
+- **Admin** (admins only): user list, create invite + copy link, generate reset link, delete user with confirmation.
+- **Appearance**: theme (system/dark/light), content width (normal/full), motion (system/reduced/full).
 
-### 4. Teilen (`ui/share.ts`, `ui/sidebar.ts`, `core/store.ts`)
-- „Teilen“-Button in der Topbar (nur Owner) und Menüpunkt im Baum; Dialog mit E-Mail, Rolle (Lesen/Bearbeiten), Liste mit Rollenwechsel und Entfernen.
-- Sidebar: Abschnitt „Mit mir geteilt“ (mit Besitzername), Freigabe-Symbol an eigenen geteilten Seiten.
-- Rolle `read`: Editor read-only, keine Bearbeiten-Aktionen im Menü, keine Hover-Buttons, Badge „Nur lesen“ in der Topbar.
-- `access`-Event lädt den Baum neu; Rollenregeln liegen im Store (`canEdit`, `canCreate`, `canDelete`, `canMove`, `canShare`) und greifen auch bei Drag&Drop.
+### 4. Sharing (`ui/share.ts`, `ui/sidebar.ts`, `core/store.ts`)
+- "Share" button in the topbar (owner only) and menu item in the tree; dialog with email, role (Read/Edit), list with role change and remove.
+- Sidebar: section "Shared with me" (with owner name), share icon on own shared pages.
+- Role `read`: editor read-only, no edit actions in the menu, no hover buttons, badge "Read-only" in the topbar.
+- `access` event reloads the tree; role rules live in the store (`canEdit`, `canCreate`, `canDelete`, `canMove`, `canShare`) and also apply to drag & drop.
 
-### 5. Inhaltsbreite
-- Standard 900 px (`theme.layout.contentMaxWidth`), Toggle in der Topbar, Palette-Befehl und Strg+Shift+F, Einstellung in localStorage (`kd-width`), Übergang animiert.
-- Editor-API von `wys` eingebaut: `setContentWidth(900)` normal, `setContentWidth(0)` voll; während der Animation werden Zwischenwerte in px übergeben. `setReadOnly` wird beim Laden und bei Rollenwechsel gesetzt. Die neuen Editor-Shortcuts (Strg+U, Strg+Shift+S/H, Strg+Alt+1..3, Strg+Shift+7/8/9) werden global nicht überschrieben.
+### 5. Content width
+- Default 900 px (`theme.layout.contentMaxWidth`), toggle in the topbar, palette command and Ctrl+Shift+F, setting in localStorage (`kd-width`), animated transition.
+- Editor API from `wys` integrated: `setContentWidth(900)` normal, `setContentWidth(0)` full; during the animation intermediate values are passed in px. `setReadOnly` is set on load and on role change. The new editor shortcuts (Ctrl+U, Ctrl+Shift+S/H, Ctrl+Alt+1..3, Ctrl+Shift+7/8/9) are not overridden globally.
 
-### 6. Animationen & Smooth Scroll
-- Gemeinsame Helfer in `ui/anim.ts` (Easing, `Tween`, kritisch gedämpfte `Spring`, Einstellung „Bewegung“); alles läuft über den Frame-Scheduler, es wird nur gerendert, solange animiert wird.
-- **Scroll** (`ui/scroll.ts`): Mausrad weich animiert, Touchpad-Pixel-Deltas direkt + leicht geglättet, Touch-Trägheit beibehalten, Scrollbar blendet ein/aus, `scrollTo`/`reveal` gleiten (Suche, Caret folgen, Sprung zu Überschrift).
-- **Seitenwechsel**: Fade + Slide (8 px, 140 ms).
-- **Sidebar**: Auf-/Zuklappen mit Höhe + Pfeilrotation, gleitender Hover-Indikator, animierte Auswahlmarkierung, Drag&Drop mit weich ausweichenden Zeilen, Ein-/Ausklappen (Strg+\) und Mobile-Drawer mit Easing.
-- **Overlays** (`ui/overlay.ts`): Palette, Menüs (auch Slash-Menü), Dialoge, Toasts, Einstellungen, Teilen, Papierkorb mit Scale 0.98→1 + Fade (120 ms), hartem Schatten, der mit einfährt, und schnellerem Ausblenden (80 ms).
-- **Mikroanimationen**: Button-Press (1 px in den harten Schatten), Speichern-Badge (Slide/Fade, pulsierender Punkt beim Speichern).
+### 6. Animations & smooth scroll
+- Shared helpers in `ui/anim.ts` (easing, `Tween`, critically damped `Spring`, "Motion" setting); everything runs via the frame scheduler, rendering only happens while animating.
+- **Scroll** (`ui/scroll.ts`): mouse wheel softly animated, trackpad pixel deltas directly + slightly smoothed, touch inertia kept, scrollbar fades in/out, `scrollTo`/`reveal` glide (search, follow caret, jump to heading).
+- **Page change**: fade + slide (8 px, 140 ms).
+- **Sidebar**: expand/collapse with height + arrow rotation, gliding hover indicator, animated selection marker, drag & drop with rows giving way softly, expand/collapse (Ctrl+\) and mobile drawer with easing.
+- **Overlays** (`ui/overlay.ts`): palette, menus (also slash menu), dialogs, toasts, settings, share, trash with scale 0.98→1 + fade (120 ms), hard shadow that moves in, and faster fade-out (80 ms).
+- **Micro-animations**: button press (1 px into the hard shadow), save badge (slide/fade, pulsing dot while saving).
 
-### 7. Tests (neu)
-- `ui/__tests__/qr.test.ts` (37): Struktur, Format-/Versionsinfo, Round-Trip mit eigenem Decoder, RS-Syndrome.
+### 7. Tests (new)
+- `ui/__tests__/qr.test.ts` (37): structure, format/version info, round trip with own decoder, RS syndromes.
 - `ui/__tests__/anim.test.ts` (10), `ui/__tests__/password.test.ts` (7).
-- `core/__tests__/mock.test.ts` (13): Konto, Einladung, Login, 2FA, Teilen, Tokens, Admin.
-- `core/__tests__/store.test.ts` (6): geteilte Teilbäume, Berechtigungen, `access`-Event.
+- `core/__tests__/mock.test.ts` (13): account, invite, login, 2FA, sharing, tokens, admin.
+- `core/__tests__/store.test.ts` (6): shared subtrees, permissions, `access` event.
 
 ---
 
-## Geänderte Dateien
+## Changed files
 
-- **Geändert:** `web/src/core/api.ts`, `store.ts`, `mock.ts`, `idb.ts`, `scheduler.ts`; `web/src/main.ts`; `web/src/ui/app.ts`, `sidebar.ts`, `scroll.ts`, `dialog.ts`, `menu.ts`, `palette.ts`, `draw.ts`, `textfield.ts`, `theme.ts`, `ui.ts`
-- **Gelöscht:** `web/src/ui/login.ts` (ersetzt durch `auth.ts`)
-- **Neu:** `web/src/ui/anim.ts`, `auth.ts`, `overlay.ts`, `settings.ts`, `share.ts`, `widgets.ts`, `clipboard.ts`, `password.ts`, `qr.ts`; Tests siehe oben
+- **Changed:** `web/src/core/api.ts`, `store.ts`, `mock.ts`, `idb.ts`, `scheduler.ts`; `web/src/main.ts`; `web/src/ui/app.ts`, `sidebar.ts`, `scroll.ts`, `dialog.ts`, `menu.ts`, `palette.ts`, `draw.ts`, `textfield.ts`, `theme.ts`, `ui.ts`
+- **Deleted:** `web/src/ui/login.ts` (replaced by `auth.ts`)
+- **New:** `web/src/ui/anim.ts`, `auth.ts`, `overlay.ts`, `settings.ts`, `share.ts`, `widgets.ts`, `clipboard.ts`, `password.ts`, `qr.ts`; tests see above
 
-### Schnittstellen, die andere Agents betreffen
-- `core/scheduler.ts`: `Tween` und `easeOut` sind nach `ui/anim.ts` verschoben; `reducedMotion()` berücksichtigt zusätzlich die App-Einstellung (`setReducedMotion`). Der Editor importiert nur noch `sched`, `invalidate`, `Animator`, `reducedMotion`.
-- `ui/ui.ts`: `UIEvent` hat zusätzlich `deltaMode` (0 = Pixel, 1 = Zeilen, 2 = Seiten).
-- `ui/textfield.ts`: `FieldOpts.mask` (Passwortfelder), `draw(..., r?)` für den Overlay-Proxy, Mausrad wird durchgereicht.
-- `ui/draw.ts`: neue Icons (share, settings, lock, key, user, shield, copy, width, logout, mail, download), `chevron()` mit Drehung, `setPanelShadow()`, `textButton(..., pressed)` mit hartem 2-px-Schatten.
-- `ui/menu.ts`: Getter `ax`/`ay` (Ankerpunkt für den Scale-Effekt).
-- `ui/scroll.ts`: `reveal()` gleitet immer (kurz beim Caret folgen, weich bei Sprüngen); `setY()` bricht eine laufende Feder ab.
-- `ui/sidebar.ts`: `SidebarHost` hat zusätzlich `openSettings()`, `openShare(id)`, `userName()`.
-- `ui/app.ts`: Konstruktor `(canvas, renderer, api, user)`; implementiert zusätzlich `SettingsHost` und `ShareHost`.
-
----
-
-## Offen
-
-- **Checkbox-Haken-Animation**: nicht umgesetzt. Die Checkbox wird im Editor gezeichnet (`ui/editor/**`, Bereich von `wys`); von außen gibt es keinen Hook. Vorschlag: `wys` blendet beim Umschalten einen kurzen Tween (z. B. 80–120 ms) für den Haken ein.
-- **Seitenrand bei voller Breite**: Der Editor rechnet ihn selbst (56 px Desktop / 20 px Mobile) statt der im Auftrag genannten 48 px. `shell` übergibt deshalb `0` für „voll“ und 900 für „normal“.
-- **Kein Test gegen den echten Server**: geprüft wurde nur gegen den Mock. Das 401-Verhalten einzelner Endpunkte (z. B. `/api/account/password`, `/api/account/totp/*`) ist angenommen: 401 bedeutet dort „falsche Eingabe“ und löst keinen Login-Screen aus.
-- **README-Hinweise**: wie im Auftrag vorgesehen nicht erstellt (Koordinator).
+### Interfaces that affect other agents
+- `core/scheduler.ts`: `Tween` and `easeOut` moved to `ui/anim.ts`; `reducedMotion()` additionally takes the app setting into account (`setReducedMotion`). The editor only imports `sched`, `invalidate`, `Animator`, `reducedMotion`.
+- `ui/ui.ts`: `UIEvent` additionally has `deltaMode` (0 = pixels, 1 = lines, 2 = pages).
+- `ui/textfield.ts`: `FieldOpts.mask` (password fields), `draw(..., r?)` for the overlay proxy, mouse wheel is passed through.
+- `ui/draw.ts`: new icons (share, settings, lock, key, user, shield, copy, width, logout, mail, download), `chevron()` with rotation, `setPanelShadow()`, `textButton(..., pressed)` with hard 2 px shadow.
+- `ui/menu.ts`: getters `ax`/`ay` (anchor point for the scale effect).
+- `ui/scroll.ts`: `reveal()` always glides (short when following the caret, soft on jumps); `setY()` aborts a running spring.
+- `ui/sidebar.ts`: `SidebarHost` additionally has `openSettings()`, `openShare(id)`, `userName()`.
+- `ui/app.ts`: constructor `(canvas, renderer, api, user)`; additionally implements `SettingsHost` and `ShareHost`.
 
 ---
 
-## Annahmen
+## Open
 
-- **Cache pro Benutzer:** Der IndexedDB-Namespace ist `u:<userId>:` (Mock zusätzlich `mock:`), damit sich Konten am selben Browser keine Daten teilen.
-- **Sitzung abgelaufen:** Login-Screen legt sich über die laufende App, nach erfolgreicher Anmeldung wird neu geladen.
-- **Offline-Start:** zuletzt angemeldetes Konto aus localStorage (`kd-user`) plus Cache; ohne Cache erscheint der Login-Screen mit Hinweis „Server nicht erreichbar“.
-- **Bewegung:** Einstellung mit drei Werten (System / Reduziert / Vollständig) in localStorage `kd-motion`.
-- **Inhaltsbreite:** `theme.layout.contentMaxWidth` steht auf 900.
-- **Text-Buttons:** haben jetzt einen harten 2-px-Schatten, damit der Button-Press sichtbar wird (Design-Regel „harter Versatz-Schatten“).
-- **Mock-2FA:** `totpSetup` liefert zusätzlich `currentCode` (nur im Mock), damit die Einrichtung ohne Authenticator testbar ist.
-- **Einladung mit fester E-Mail:** Das E-Mail-Feld ist schreibgeschützt; der Server muss die E-Mail prüfen (`400 email_mismatch`).
+- **Checkbox tick animation**: not implemented. The checkbox is drawn in the editor (`ui/editor/**`, `wys`'s area); there is no hook from outside. Suggestion: `wys` fades in a short tween (e.g. 80–120 ms) for the tick when toggling.
+- **Page margin at full width**: the editor computes it itself (56 px desktop / 20 px mobile) instead of the 48 px named in the task. `shell` therefore passes `0` for "full" and 900 for "normal".
+- **No test against the real server**: only checked against the mock. The 401 behavior of individual endpoints (e.g. `/api/account/password`, `/api/account/totp/*`) is assumed: 401 there means "wrong input" and does not trigger a login screen.
+- **README notes**: not written, as planned in the task (coordinator).
+
+---
+
+## Assumptions
+
+- **Cache per user:** the IndexedDB namespace is `u:<userId>:` (mock additionally `mock:`), so that accounts in the same browser do not share data.
+- **Session expired:** the login screen overlays the running app; after a successful login the app reloads.
+- **Offline start:** last logged-in account from localStorage (`kd-user`) plus cache; without cache the login screen appears with the hint "Server unreachable".
+- **Motion:** setting with three values (system / reduced / full) in localStorage `kd-motion`.
+- **Content width:** `theme.layout.contentMaxWidth` is 900.
+- **Text buttons:** now have a hard 2 px shadow so that the button press becomes visible (design rule "hard offset shadow").
+- **Mock 2FA:** `totpSetup` additionally returns `currentCode` (mock only), so that setup can be tested without an authenticator.
+- **Invite with fixed email:** the email field is read-only; the server must verify the email (`400 email_mismatch`).

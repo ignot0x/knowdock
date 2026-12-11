@@ -1,11 +1,11 @@
 /**
- * In-Memory-Mock der API (aktivierbar mit `?mock`). Persistiert in localStorage, damit Reloads den
- * Zustand behalten. Verhält sich wie der Server laut docs/API.md (Mehrbenutzer, Freigaben, 2FA,
- * rev/409, Soft-Delete, SSE-Echo).
+ * In-memory mock of the API (enabled with `?mock`). Persists to localStorage so reloads keep the
+ * state. Behaves like the server per docs/API.md (multi-user, shares, 2FA,
+ * rev/409, soft delete, SSE echo).
  *
- *   ?mock             leer → Ersteinrichtung (danach Login/Setup wie am echten Server)
- *   ?mock=demo        Anna (Admin) + Bob mit einer Freigabe; angemeldet als Bob (`&as=anna` → Anna)
- *   ?mock&reset       gespeicherten Zustand verwerfen
+ *   ?mock             empty → initial setup (then login/setup as on the real server)
+ *   ?mock=demo        Anna (admin) + Bob with one share; logged in as Bob (`&as=anna` → Anna)
+ *   ?mock&reset       discard the saved state
  */
 import type { ApiToken, GraphData, Me, Page, PageMeta, SearchResult, ServerEvent, Share, SharedRoot, User } from '../contracts';
 import {
@@ -15,7 +15,7 @@ import {
 } from './api';
 
 interface MPage extends Page {
-  deleted: number; // 0 = aktiv, sonst Lösch-Zeitpunkt (Batch-Kennung)
+  deleted: number; // 0 = active, else deletion time (batch id)
 }
 
 interface MUser {
@@ -26,7 +26,7 @@ interface MUser {
   isAdmin: boolean;
   totpEnabled: boolean;
   totpSecret: string | null;
-  /** zuletzt verbrauchter TOTP-Zeitschritt (kein Wiederverwenden) */
+  /** last used TOTP time step (no reuse) */
   totpUsed: number;
   backup: string[];
   created: number;
@@ -114,7 +114,7 @@ function unbase32(s: string): Uint8Array {
   return Uint8Array.from(out);
 }
 
-/** RFC 6238: HMAC-SHA1, 6 Stellen, 30 s */
+/** RFC 6238: HMAC-SHA1, 6 digits, 30 s */
 async function totpCode(secret: string, step: number): Promise<string> {
   const buf = new ArrayBuffer(8);
   new DataView(buf).setBigUint64(0, BigInt(step));
@@ -128,7 +128,7 @@ async function totpCode(secret: string, step: number): Promise<string> {
 const norm = (email: string) => email.trim().toLowerCase();
 const strip = (code: string) => code.replace(/[-\s]/g, '').toLowerCase();
 
-/** häufige Passwörter, die auch der Server ablehnt (für den Mock reicht eine kleine Liste) */
+/** common passwords the server also rejects (a small list is enough for the mock) */
 const COMMON = new Set([
   'passwort123', 'passwort1234', 'passwort12345', 'password123', 'password1234', 'password12345', 'qwertyuiop', 'qwerty12345',
   '1234567890', '123456789012', '1234567890123', 'admin12345', 'adminadmin', 'administrator', 'knowdock123', 'knowdock1234',
@@ -137,11 +137,11 @@ const COMMON = new Set([
 ]);
 
 export interface MockOpts {
-  /** Demo-Daten (Anna + Bob) anlegen, falls noch keine Benutzer existieren */
+  /** create demo data (Anna + Bob) if no users exist yet */
   demo?: boolean;
-  /** Demo: als dieser Benutzer anmelden ('anna' | 'bob') */
+  /** demo: log in as this user ('anna' | 'bob') */
   as?: string;
-  /** gespeicherten Zustand verwerfen */
+  /** discard the saved state */
   reset?: boolean;
 }
 
@@ -161,7 +161,7 @@ export class MockApi implements Api {
     if (opts.demo && !this.st.users.length) this.seedDemo(opts.as);
   }
 
-  // ---------------------------------------------------------------- Zustand
+  // ---------------------------------------------------------------- State
 
   private load(): MState {
     const empty: MState = { v: 2, users: [], session: null, pages: [], shares: [], invites: [], resets: [], tokens: [] };
@@ -170,7 +170,7 @@ export class MockApi implements Api {
       if (!raw) return empty;
       const data = JSON.parse(raw);
       if (Array.isArray(data)) {
-        // v1-Zustand (nur Seiten): gehört nach dem Setup dem ersten Admin
+        // v1 state (pages only): belongs to the first admin after setup
         return { ...empty, pages: (data as MPage[]).map((p) => ({ ...p, ownerId: '', updatedBy: null })) };
       }
       return { ...empty, ...(data as Partial<MState>) };
@@ -195,16 +195,16 @@ export class MockApi implements Api {
     return { id: u.id, email: u.email, name: u.name, isAdmin: u.isAdmin, totpEnabled: u.totpEnabled, created: u.created };
   }
 
-  /** angemeldeter Benutzer oder 401 */
+  /** logged-in user or 401 */
   private uid(): string {
     const u = this.user(this.st.session);
-    if (!u) throw new ApiError(401, 'unauthorized', 'Nicht angemeldet');
+    if (!u) throw new ApiError(401, 'unauthorized', 'Not logged in');
     return u.id;
   }
 
   private admin(): MUser {
     const u = this.user(this.uid());
-    if (!u?.isAdmin) throw new ApiError(403, 'forbidden', 'Nur für Administratoren');
+    if (!u?.isAdmin) throw new ApiError(403, 'forbidden', 'Administrators only');
     return u;
   }
 
@@ -216,18 +216,18 @@ export class MockApi implements Api {
 
   private checkPw(pw: string): void {
     if (pw.length < 10 || pw.length > 256 || COMMON.has(pw.toLowerCase())) {
-      throw new ApiError(400, 'weak_password', 'Passwort ist zu schwach');
+      throw new ApiError(400, 'weak_password', 'Password is too weak');
     }
   }
 
-  // ---------------------------------------------------------------- Zugriff
+  // ---------------------------------------------------------------- Access
 
   private page(id: string | null | undefined): MPage | undefined {
     const p = id ? this.st.pages.find((x) => x.id === id) : undefined;
     return p && !p.deleted ? p : undefined;
   }
 
-  /** effektive Rolle: owner, sonst die höchste Freigabe auf der Seite selbst oder einem Vorfahren */
+  /** effective role: owner, else the highest share on the page itself or an ancestor */
   private roleOf(p: MPage, uid: string): PageRole | null {
     if (p.ownerId === uid) return 'owner';
     let best: ShareRole | null = null;
@@ -239,7 +239,7 @@ export class MockApi implements Api {
     return best;
   }
 
-  /** Seite (oder ein Vorfahr) ist mit jemandem geteilt */
+  /** page (or an ancestor) is shared with someone */
   private isShared(p: MPage): boolean {
     for (let q: MPage | undefined = p; q; q = this.page(q.parentId)) {
       if (this.st.shares.some((x) => x.pageId === q.id)) return true;
@@ -261,14 +261,14 @@ export class MockApi implements Api {
 
   private get(id: string): MPage {
     const p = this.page(id);
-    if (!p) throw new ApiError(404, 'not_found', 'Seite nicht gefunden');
+    if (!p) throw new ApiError(404, 'not_found', 'Page not found');
     return p;
   }
 
   private need(p: MPage, uid: string, write: boolean): PageRole {
     const r = this.roleOf(p, uid);
-    if (!r) throw new ApiError(404, 'not_found', 'Seite nicht gefunden');
-    if (write && r === 'read') throw new ApiError(403, 'forbidden', 'Nur lesen');
+    if (!r) throw new ApiError(404, 'not_found', 'Page not found');
+    if (write && r === 'read') throw new ApiError(403, 'forbidden', 'Read-only');
     return r;
   }
 
@@ -298,14 +298,14 @@ export class MockApi implements Api {
     setTimeout(() => { for (const l of this.listeners) l(e); }, 20);
   }
 
-  /** page-Event, sofern der angemeldete Benutzer die Seite sehen darf */
+  /** page event, if the logged-in user may see the page */
   private emitPage(p: MPage): void {
     const uid = this.st.session;
     if (!uid || p.deleted || this.roleOf(p, uid) === null) return;
     this.emit({ type: 'page', page: this.meta(p, uid), origin: this.clientId });
   }
 
-  // ---------------------------------------------------------------- Baum-Operationen
+  // ---------------------------------------------------------------- Tree operations
 
   private siblings(parentId: string | null, ownerId?: string): MPage[] {
     return this.st.pages
@@ -338,7 +338,7 @@ export class MockApi implements Api {
     return p;
   }
 
-  // ---------------------------------------------------------------- Konto
+  // ---------------------------------------------------------------- Account
 
   async me(): Promise<Me> {
     const u = this.user(this.st.session);
@@ -346,9 +346,9 @@ export class MockApi implements Api {
   }
 
   async setup(body: { email: string; name: string; password: string }): Promise<User> {
-    if (this.st.users.length) throw new ApiError(409, 'setup_done', 'Die Einrichtung wurde bereits durchgeführt.');
+    if (this.st.users.length) throw new ApiError(409, 'setup_done', 'Setup has already been completed.');
     const email = norm(body.email);
-    if (!email) throw new ApiError(400, 'invalid_email', 'E-Mail fehlt');
+    if (!email) throw new ApiError(400, 'invalid_email', 'Email missing');
     this.checkPw(body.password);
     const u = this.addUser(email, body.name.trim() || email, body.password, true);
     for (const p of this.st.pages) if (!p.ownerId) p.ownerId = u.id;
@@ -360,16 +360,16 @@ export class MockApi implements Api {
 
   async invite(token: string): Promise<InviteInfo> {
     const inv = this.st.invites.find((i) => i.token === token);
-    if (!inv || inv.expires < Date.now()) throw new ApiError(404, 'not_found', 'Einladung ungültig oder abgelaufen');
+    if (!inv || inv.expires < Date.now()) throw new ApiError(404, 'not_found', 'Invite is invalid or expired');
     return this.wait({ email: inv.email, valid: true as const });
   }
 
   async register(body: { token: string; email: string; name: string; password: string }): Promise<User> {
     const inv = this.st.invites.find((i) => i.token === body.token);
-    if (!inv || inv.expires < Date.now()) throw new ApiError(404, 'not_found', 'Einladung ungültig oder abgelaufen');
+    if (!inv || inv.expires < Date.now()) throw new ApiError(404, 'not_found', 'Invite is invalid or expired');
     const email = norm(body.email);
-    if (inv.email && inv.email !== email) throw new ApiError(400, 'email_mismatch', 'Die E-Mail-Adresse stimmt nicht mit der Einladung überein.');
-    if (this.st.users.some((u) => u.email === email)) throw new ApiError(409, 'email_taken', 'Diese E-Mail-Adresse wird bereits verwendet.');
+    if (inv.email && inv.email !== email) throw new ApiError(400, 'email_mismatch', 'The email address does not match the invite.');
+    if (this.st.users.some((u) => u.email === email)) throw new ApiError(409, 'email_taken', 'This email address is already in use.');
     this.checkPw(body.password);
     const u = this.addUser(email, body.name.trim() || email, body.password, false);
     this.st.invites = this.st.invites.filter((i) => i !== inv);
@@ -380,8 +380,8 @@ export class MockApi implements Api {
 
   async login(body: { email: string; password: string }): Promise<LoginResult> {
     const u = this.st.users.find((x) => x.email === norm(body.email));
-    // gleiche Meldung für unbekannte E-Mail und falsches Passwort
-    if (!u || u.pw !== body.password) throw new ApiError(401, 'invalid_credentials', 'E-Mail oder Passwort ist falsch.');
+    // same message for unknown email and wrong password
+    if (!u || u.pw !== body.password) throw new ApiError(401, 'invalid_credentials', 'Email or password is incorrect.');
     if (u.totpEnabled && u.totpSecret) {
       const ticket = rand(32);
       this.tickets.set(ticket, { uid: u.id, expires: Date.now() + 5 * 60_000, tries: 0 });
@@ -395,11 +395,11 @@ export class MockApi implements Api {
   async loginTotp(body: { ticket: string; code: string }): Promise<{ user: User }> {
     const t = this.tickets.get(body.ticket);
     const u = this.user(t?.uid);
-    if (!t || t.expires < Date.now() || !u) throw new ApiError(401, 'invalid_code', 'Der Code ist falsch oder abgelaufen.');
+    if (!t || t.expires < Date.now() || !u) throw new ApiError(401, 'invalid_code', 'The code is incorrect or expired.');
     if (!(await this.verifyTotp(u, body.code))) {
-      // Ticket bleibt für wenige Versuche gültig (Rate-Limit macht der Server)
+      // ticket stays valid for a few attempts (the server does rate limiting)
       if (++t.tries >= 5) this.tickets.delete(body.ticket);
-      throw new ApiError(401, 'invalid_code', 'Der Code ist falsch oder abgelaufen.');
+      throw new ApiError(401, 'invalid_code', 'The code is incorrect or expired.');
     }
     this.tickets.delete(body.ticket);
     this.st.session = u.id;
@@ -422,7 +422,7 @@ export class MockApi implements Api {
 
   async changePassword(body: { current: string; next: string }): Promise<void> {
     const u = this.user(this.uid())!;
-    if (u.pw !== body.current) throw new ApiError(401, 'invalid_credentials', 'Das aktuelle Passwort ist falsch.');
+    if (u.pw !== body.current) throw new ApiError(401, 'invalid_credentials', 'The current password is incorrect.');
     this.checkPw(body.next);
     u.pw = body.next;
     this.persist();
@@ -440,7 +440,7 @@ export class MockApi implements Api {
     if (!/^\d{6}$/.test(c) || !u.totpSecret) return false;
     const step = Math.floor(Date.now() / 30000);
     for (const d of [-1, 0, 1]) {
-      if (u.totpUsed === step + d) continue; // kein Wiederverwenden desselben Codes
+      if (u.totpUsed === step + d) continue; // no reuse of the same code
       if ((await totpCode(u.totpSecret, step + d)) === c) {
         u.totpUsed = step + d;
         this.persist();
@@ -452,7 +452,7 @@ export class MockApi implements Api {
 
   async totpSetup(password: string): Promise<TotpSetup> {
     const u = this.user(this.uid())!;
-    if (u.pw !== password) throw new ApiError(401, 'invalid_credentials', 'Das Passwort ist falsch.');
+    if (u.pw !== password) throw new ApiError(401, 'invalid_credentials', 'The password is incorrect.');
     const secret = base32(randBytes(20));
     this.pendingSecret = { uid: u.id, secret };
     const otpauthUrl = `otpauth://totp/knowdock:${encodeURIComponent(u.email)}?secret=${secret}&issuer=knowdock&algorithm=SHA1&digits=6&period=30`;
@@ -462,12 +462,12 @@ export class MockApi implements Api {
   async totpEnable(code: string): Promise<{ backupCodes: string[] }> {
     const u = this.user(this.uid())!;
     const pend = this.pendingSecret;
-    if (!pend || pend.uid !== u.id) throw new ApiError(400, 'no_setup', 'Bitte zuerst die Einrichtung starten.');
+    if (!pend || pend.uid !== u.id) throw new ApiError(400, 'no_setup', 'Please start the setup first.');
     const c = strip(code);
     const step = Math.floor(Date.now() / 30000);
     let ok = false;
     for (const d of [-1, 0, 1]) if ((await totpCode(pend.secret, step + d)) === c) ok = true;
-    if (!ok) throw new ApiError(401, 'invalid_code', 'Der Code ist falsch oder abgelaufen.');
+    if (!ok) throw new ApiError(401, 'invalid_code', 'The code is incorrect or expired.');
     const backupCodes: string[] = [];
     const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
     for (let i = 0; i < 10; i++) {
@@ -487,8 +487,8 @@ export class MockApi implements Api {
 
   async totpDisable(body: { password: string; code: string }): Promise<void> {
     const u = this.user(this.uid())!;
-    if (u.pw !== body.password) throw new ApiError(401, 'invalid_credentials', 'Das Passwort ist falsch.');
-    if (!u.totpEnabled || !(await this.verifyTotp(u, body.code))) throw new ApiError(401, 'invalid_code', 'Der Code ist falsch oder abgelaufen.');
+    if (u.pw !== body.password) throw new ApiError(401, 'invalid_credentials', 'The password is incorrect.');
+    if (!u.totpEnabled || !(await this.verifyTotp(u, body.code))) throw new ApiError(401, 'invalid_code', 'The code is incorrect or expired.');
     u.totpEnabled = false;
     u.totpSecret = null;
     u.backup = [];
@@ -499,7 +499,7 @@ export class MockApi implements Api {
   async resetPassword(body: { token: string; password: string }): Promise<void> {
     const r = this.st.resets.find((x) => x.token === body.token);
     const u = this.user(r?.userId);
-    if (!r || r.expires < Date.now() || !u) throw new ApiError(404, 'not_found', 'Der Link ist ungültig oder abgelaufen.');
+    if (!r || r.expires < Date.now() || !u) throw new ApiError(404, 'not_found', 'The link is invalid or expired.');
     this.checkPw(body.password);
     u.pw = body.password;
     u.totpEnabled = false;
@@ -511,7 +511,7 @@ export class MockApi implements Api {
     await this.wait(null);
   }
 
-  // ---------------------------------------------------------------- API-Tokens
+  // ---------------------------------------------------------------- API tokens
 
   async tokens(): Promise<ApiToken[]> {
     const uid = this.uid();
@@ -564,10 +564,10 @@ export class MockApi implements Api {
   async adminReset(id: string): Promise<{ url: string }> {
     this.admin();
     const u = this.user(id);
-    if (!u) throw new ApiError(404, 'not_found', 'Benutzer nicht gefunden');
+    if (!u) throw new ApiError(404, 'not_found', 'User not found');
     const r: MReset = { token: rand(24), userId: u.id, expires: Date.now() + 24 * 3600_000 };
     this.st.resets.push(r);
-    // deaktiviert 2FA und beendet Sitzungen
+    // disables 2FA and ends sessions
     u.totpEnabled = false;
     u.totpSecret = null;
     u.backup = [];
@@ -578,9 +578,9 @@ export class MockApi implements Api {
 
   async adminDeleteUser(id: string): Promise<void> {
     const me = this.admin();
-    if (id === me.id) throw new ApiError(400, 'self_delete', 'Das eigene Konto kann nicht gelöscht werden');
+    if (id === me.id) throw new ApiError(400, 'self_delete', 'Your own account cannot be deleted');
     const u = this.user(id);
-    if (!u) throw new ApiError(404, 'not_found', 'Benutzer nicht gefunden');
+    if (!u) throw new ApiError(404, 'not_found', 'User not found');
     const gone = new Set(this.st.pages.filter((p) => p.ownerId === id).map((p) => p.id));
     this.st.pages = this.st.pages.filter((p) => p.ownerId !== id);
     this.st.shares = this.st.shares.filter((s) => s.userId !== id && !gone.has(s.pageId));
@@ -593,7 +593,7 @@ export class MockApi implements Api {
     await this.wait(null);
   }
 
-  // ---------------------------------------------------------------- Baum & Seiten
+  // ---------------------------------------------------------------- Tree & pages
 
   async tree(): Promise<TreeData> {
     const uid = this.uid();
@@ -603,7 +603,7 @@ export class MockApi implements Api {
     for (const m of pages) {
       if (m.role === 'owner' || m.parentId !== null) continue;
       const owner = this.user(m.ownerId);
-      sharedRoots.push({ id: m.id, role: m.role as ShareRole, ownerName: owner?.name ?? 'Unbekannt' });
+      sharedRoots.push({ id: m.id, role: m.role as ShareRole, ownerName: owner?.name ?? 'Unknown' });
     }
     return this.wait({ pages, sharedRoots });
   }
@@ -653,15 +653,15 @@ export class MockApi implements Api {
     const p = this.get(id);
     const role = this.need(p, uid, true);
     for (let a = body.parentId; a; a = this.page(a)?.parentId ?? null) {
-      if (a === id) throw new ApiError(400, 'cycle', 'Seite kann nicht in eigene Unterseite verschoben werden');
+      if (a === id) throw new ApiError(400, 'cycle', 'Page cannot be moved into its own subpage');
     }
     const np = body.parentId ? this.get(body.parentId) : null;
     if (np) this.need(np, uid, true);
     if (role !== 'owner') {
-      // fremde Seiten bleiben innerhalb ihres geteilten Teilbaums
-      if (!np || this.rootOf(p) !== this.rootOf(np)) throw new ApiError(403, 'forbidden', 'Verschieben nur innerhalb des geteilten Teilbaums');
+      // other users' pages stay within their shared subtree
+      if (!np || this.rootOf(p) !== this.rootOf(np)) throw new ApiError(403, 'forbidden', 'Moving is only allowed within the shared subtree');
     } else if (np && np.ownerId !== uid) {
-      throw new ApiError(403, 'forbidden', 'Keine Berechtigung');
+      throw new ApiError(403, 'forbidden', 'No permission');
     }
     const oldParent = p.parentId;
     p.parentId = body.parentId;
@@ -686,8 +686,8 @@ export class MockApi implements Api {
     const uid = this.uid();
     const p = this.get(id);
     const role = this.need(p, uid, true);
-    // die Freigabe-Wurzel eines fremden Teilbaums darf nicht gelöscht werden
-    if (role !== 'owner' && this.meta(p, uid).parentId === null) throw new ApiError(403, 'forbidden', 'Die geteilte Seite kann nicht gelöscht werden');
+    // the share root of another user's subtree must not be deleted
+    if (role !== 'owner' && this.meta(p, uid).parentId === null) throw new ApiError(403, 'forbidden', 'The shared page cannot be deleted');
     const stamp = Date.now();
     const ids: string[] = [];
     const rec = (x: MPage) => {
@@ -703,7 +703,7 @@ export class MockApi implements Api {
 
   async trash(): Promise<PageMeta[]> {
     const uid = this.uid();
-    // nur eigene Seiten, nur Wurzeln der Lösch-Batches
+    // own pages only, only roots of the deletion batches
     const del = this.st.pages.filter((p) => p.deleted && p.ownerId === uid);
     const roots = del.filter((p) => {
       const par = p.parentId ? this.st.pages.find((x) => x.id === p.parentId) : undefined;
@@ -715,7 +715,7 @@ export class MockApi implements Api {
   async restore(id: string): Promise<PageMeta> {
     const uid = this.uid();
     const p = this.st.pages.find((x) => x.id === id);
-    if (!p || !p.deleted || p.ownerId !== uid) throw new ApiError(404, 'not_found', 'Nicht im Papierkorb');
+    if (!p || !p.deleted || p.ownerId !== uid) throw new ApiError(404, 'not_found', 'Not in trash');
     const stamp = p.deleted;
     const ids: string[] = [];
     const rec = (x: MPage) => {
@@ -733,7 +733,7 @@ export class MockApi implements Api {
   async purge(id: string): Promise<void> {
     const uid = this.uid();
     const p = this.st.pages.find((x) => x.id === id);
-    if (!p || !p.deleted || p.ownerId !== uid) throw new ApiError(404, 'not_found', 'Nicht im Papierkorb');
+    if (!p || !p.deleted || p.ownerId !== uid) throw new ApiError(404, 'not_found', 'Not in trash');
     const rec = (x: string) => {
       for (const c of [...this.st.pages]) if (c.parentId === x && c.deleted) rec(c.id);
       this.st.pages = this.st.pages.filter((y) => y.id !== x);
@@ -744,21 +744,21 @@ export class MockApi implements Api {
     await this.wait(null);
   }
 
-  // ---------------------------------------------------------------- Teilen
+  // ---------------------------------------------------------------- Sharing
 
   private shareList(pageId: string): Share[] {
     return this.st.shares
       .filter((s) => s.pageId === pageId)
       .map((s) => {
         const u = this.user(s.userId);
-        return { userId: s.userId, email: u?.email ?? '', name: u?.name ?? 'Unbekannt', role: s.role };
+        return { userId: s.userId, email: u?.email ?? '', name: u?.name ?? 'Unknown', role: s.role };
       });
   }
 
   private ownerOnly(pageId: string): MPage {
     const uid = this.uid();
     const p = this.get(pageId);
-    if (this.need(p, uid, false) !== 'owner') throw new ApiError(403, 'forbidden', 'Nur der Besitzer kann die Seite teilen');
+    if (this.need(p, uid, false) !== 'owner') throw new ApiError(403, 'forbidden', 'Only the owner can share the page');
     return p;
   }
 
@@ -771,8 +771,8 @@ export class MockApi implements Api {
     const p = this.ownerOnly(pageId);
     const uid = this.uid();
     const u = this.st.users.find((x) => x.email === norm(body.email));
-    if (!u) throw new ApiError(404, 'user_not_found', 'Kein Konto mit dieser E-Mail-Adresse');
-    if (u.id === uid) throw new ApiError(400, 'self_share', 'Die Seite kann nicht mit dir selbst geteilt werden');
+    if (!u) throw new ApiError(404, 'user_not_found', 'No account with this email address');
+    if (u.id === uid) throw new ApiError(400, 'self_share', 'The page cannot be shared with yourself');
     const s = this.st.shares.find((x) => x.pageId === pageId && x.userId === u.id);
     if (s) s.role = body.role;
     else this.st.shares.push({ pageId, userId: u.id, role: body.role });
@@ -791,7 +791,7 @@ export class MockApi implements Api {
     await this.wait(null);
   }
 
-  // ---------------------------------------------------------------- Suche, Graph, Assets, Export
+  // ---------------------------------------------------------------- Search, graph, assets, export
 
   async search(q: string, limit = 20): Promise<SearchResult[]> {
     const uid = this.uid();
@@ -872,8 +872,8 @@ export class MockApi implements Api {
     return () => this.listeners.delete(onEvent);
   }
 
-  /** simuliert eine fremde Änderung (für Konflikt-Tests): `window.kdMock.remoteEdit(id)` */
-  remoteEdit(id: string, append = '\n\nÄnderung von einem anderen Gerät.'): void {
+  /** simulates a remote change (for conflict tests): `window.kdMock.remoteEdit(id)` */
+  remoteEdit(id: string, append = '\n\nChange from another device.'): void {
     const p = this.get(id);
     p.content += append;
     p.rev++;
@@ -882,7 +882,7 @@ export class MockApi implements Api {
     this.emit({ type: 'page', page: this.meta(p, this.uid()), origin: 'other' });
   }
 
-  /** meldet den aktuellen Benutzer ab und gibt die Anmeldung frei (für Tests) */
+  /** logs out the current user and frees the login (for tests) */
   signOut(): void {
     this.st.session = null;
     this.persist();
@@ -892,92 +892,92 @@ export class MockApi implements Api {
 
   private seedPages(uid: string): void {
     const name = this.user(uid)?.name ?? null;
-    const welcome = this.add(null, 'Willkommen', WELCOME, '👋', null, uid, name);
-    this.add(welcome.id, 'Markdown-Spickzettel', CHEATSHEET, null, null, uid, name);
-    this.add(welcome.id, 'Tastenkürzel', SHORTCUTS, '⌨️', null, uid, name);
-    const proj = this.add(null, 'Projekte', '## Übersicht\n\n- [[Roadmap]]\n- [[Meeting Notes]]\n', '📁', null, uid, name);
-    this.add(proj.id, 'Roadmap', '# Roadmap\n\n- [x] Editor\n- [x] Tabellen\n- [ ] Plugins\n\nSiehe auch [[Willkommen]].', null, null, uid, name);
-    this.add(proj.id, 'Meeting Notes', '## 2026-12-01\n\n- Graph-Ansicht besprochen → [[Roadmap]]\n- Export als ZIP\n', null, null, uid, name);
-    const lines: string[] = ['# Performance-Test', '', '5000 Zeilen gemischter Inhalt zum Testen von Scrollen und Tippen.', ''];
+    const welcome = this.add(null, 'Welcome', WELCOME, '👋', null, uid, name);
+    this.add(welcome.id, 'Markdown cheat sheet', CHEATSHEET, null, null, uid, name);
+    this.add(welcome.id, 'Keyboard shortcuts', SHORTCUTS, '⌨️', null, uid, name);
+    const proj = this.add(null, 'Projects', '## Overview\n\n- [[Roadmap]]\n- [[Meeting Notes]]\n', '📁', null, uid, name);
+    this.add(proj.id, 'Roadmap', '# Roadmap\n\n- [x] Editor\n- [x] Tables\n- [ ] Plugins\n\nSee also [[Welcome]].', null, null, uid, name);
+    this.add(proj.id, 'Meeting Notes', '## 2026-12-01\n\n- Discussed graph view → [[Roadmap]]\n- Export as ZIP\n', null, null, uid, name);
+    const lines: string[] = ['# Performance test', '', '5000 lines of mixed content for testing scrolling and typing.', ''];
     for (let i = 0; lines.length < 5000; i++) {
       const k = i % 10;
-      if (k === 0) lines.push(`## Abschnitt ${i / 10 + 1}`);
-      else if (k < 4) lines.push(`Zeile ${i}: Lorem ipsum dolor sit amet, **consectetur** adipiscing elit, sed do *eiusmod* tempor incididunt ut labore et dolore magna aliqua. Verweis auf [[Willkommen]] und \`code ${i}\`.`);
-      else if (k < 7) lines.push(`- Listenpunkt ${i} mit ~~altem~~ neuem Text`);
-      else if (k === 7) lines.push(`- [${i % 20 === 7 ? 'x' : ' '}] Aufgabe ${i}`);
+      if (k === 0) lines.push(`## Section ${i / 10 + 1}`);
+      else if (k < 4) lines.push(`Line ${i}: Lorem ipsum dolor sit amet, **consectetur** adipiscing elit, sed do *eiusmod* tempor incididunt ut labore et dolore magna aliqua. Link to [[Welcome]] and \`code ${i}\`.`);
+      else if (k < 7) lines.push(`- List item ${i} with ~~old~~ new text`);
+      else if (k === 7) lines.push(`- [${i % 20 === 7 ? 'x' : ' '}] To-do ${i}`);
       else lines.push('');
     }
-    this.add(null, 'Performance-Test', lines.join('\n'), '⚡', null, uid, name);
+    this.add(null, 'Performance test', lines.join('\n'), '⚡', null, uid, name);
   }
 
   private seedDemo(as?: string): void {
-    const anna = this.addUser('anna@example.com', 'Anna', 'anna-passwort-1', true);
-    const bob = this.addUser('bob@example.com', 'Bob', 'bob-passwort-1', false);
+    const anna = this.addUser('anna@example.com', 'Anna', 'anna-password-1', true);
+    const bob = this.addUser('bob@example.com', 'Bob', 'bob-password-1', false);
     this.seedPages(anna.id);
-    const proj = this.st.pages.find((p) => p.title === 'Projekte' && p.ownerId === anna.id);
+    const proj = this.st.pages.find((p) => p.title === 'Projects' && p.ownerId === anna.id);
     if (proj) this.st.shares.push({ pageId: proj.id, userId: bob.id, role: 'edit' });
-    this.add(null, 'Bobs Notizen', '# Bobs Notizen\n\nEigene Seite von Bob. Siehe [[Roadmap]].', '🧪', null, bob.id, bob.name);
+    this.add(null, 'Notes by Bob', '# Notes by Bob\n\nPage owned by Bob. See [[Roadmap]].', '🧪', null, bob.id, bob.name);
     this.st.session = as === 'anna' ? anna.id : bob.id;
     this.persist();
   }
 }
 
-const WELCOME = `knowdock ist eine schnelle, selbst-gehostete Notiz-App. Die ganze Oberfläche wird in **einem Canvas** gezeichnet.
+const WELCOME = `knowdock is a fast, self-hosted notes app. The whole interface is drawn in **one canvas**.
 
-## Erste Schritte
+## Getting started
 
-- Tippe \`/\` für Blöcke (Überschrift, Liste, Tabelle, Bild …)
-- \`Strg+K\` öffnet die Befehlspalette, \`Strg+F\` sucht in der Seite
-- \`[[\` verlinkt eine andere Seite, z.B. [[Markdown-Spickzettel]]
-- [ ] Probiere eine Checkbox aus (Klick oder \`Strg+Enter\`)
-- [x] Erledigt
+- Type \`/\` for blocks (heading, list, table, image …)
+- \`Ctrl+K\` opens the command palette, \`Ctrl+F\` finds in the page
+- \`[[\` links another page, e.g. [[Markdown cheat sheet]]
+- [ ] Try a checkbox (click or \`Ctrl+Enter\`)
+- [x] Done
 
-> [!note] Live-Preview
-> Markdown-Syntax wird nur in der Zeile mit dem Cursor angezeigt.
+> [!note] Live preview
+> Markdown syntax is only shown on the line with the cursor.
 
-| Funktion | Kürzel | Status |
-| -------- | ------- | ------ |
-| Fett     | Strg+B | ✓      |
-| Kursiv   | Strg+I | ✓      |
-| Code     | Strg+E | ✓      |
+| Feature | Shortcut | Status |
+| ------- | -------- | ------ |
+| Bold    | Ctrl+B   | ✓      |
+| Italic  | Ctrl+I   | ✓      |
+| Code    | Ctrl+E   | ✓      |
 
 \`\`\`ts
-const hello = (name: string) => \`Hallo \${name}\`;
+const hello = (name: string) => \`Hello \${name}\`;
 \`\`\`
 
 ---
 
-Mehr unter [[Tastenkürzel]].`;
+More in [[Keyboard shortcuts]].`;
 
-const CHEATSHEET = `# Überschrift 1
-## Überschrift 2
-### Überschrift 3
-#### Überschrift 4
+const CHEATSHEET = `# Heading 1
+## Heading 2
+### Heading 3
+#### Heading 4
 
-**fett**, *kursiv*, ~~durchgestrichen~~, \`inline code\`, [Link](https://example.com), [[Willkommen|Wikilink mit Alias]]
+**bold**, *italic*, ~~strikethrough~~, \`inline code\`, [Link](https://example.com), [[Welcome|Wikilink with alias]]
 
-1. Nummeriert
-2. Liste
-	- verschachtelt
-		- tiefer
+1. Numbered
+2. List
+	- nested
+		- deeper
 
-> Ein Zitat
-> über zwei Zeilen
+> A quote
+> over two lines
 
-> [!warning] Achtung
-> Callouts gibt es in vier Typen: note, tip, warning, danger.
+> [!warning] Caution
+> Callouts come in four types: note, tip, warning, danger.
 `;
 
-const SHORTCUTS = `| Kürzel | Aktion |
+const SHORTCUTS = `| Shortcut | Action |
 | --- | --- |
-| Strg+K / Strg+P | Befehlspalette |
-| Strg+F | Suchen |
-| Strg+B / I / E | Fett / Kursiv / Code |
-| Strg+K (mit Auswahl) | Link |
-| Strg+Enter | Checkbox umschalten |
-| Tab / Shift+Tab | Einrücken / Ausrücken |
-| Strg+Z / Strg+Shift+Z | Rückgängig / Wiederholen |
-| Strg+S | Sofort speichern |
-| Strg+Shift+F | Inhaltsbreite umschalten |
-| Strg+\\\\ | Sidebar ein/aus |
-| F2 | Debug-Overlay |`;
+| Ctrl+K / Ctrl+P | Command palette |
+| Ctrl+F | Search |
+| Ctrl+B / I / E | Bold / Italic / Code |
+| Ctrl+K (with selection) | Link |
+| Ctrl+Enter | Toggle checkbox |
+| Tab / Shift+Tab | Indent / Outdent |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / Redo |
+| Ctrl+S | Save now |
+| Ctrl+Shift+F | Toggle content width |
+| Ctrl+\\\\ | Toggle sidebar |
+| F2 | Debug overlay |`;

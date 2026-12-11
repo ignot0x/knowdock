@@ -1,8 +1,8 @@
 /**
- * Benchmark-/Demoseite für den Renderer (`/bench.html`).
- *  - Stress: 50k Glyphen + 10k Rechtecke, Scroll-Animation, FPS-Anzeige.
- *  - Vergleich: dieselbe Szene links WebGL2, rechts Canvas2D (Text-Gamma, Kerning, Emojis, Hairlines).
- * Steuerung per URL: ?mode=stress|compare, ?canvas2d (Backend im Stress-Modus erzwingen).
+ * Benchmark/demo page for the renderer (`/bench.html`).
+ *  - Stress: 50k glyphs + 10k rects, scroll animation, FPS display.
+ *  - Compare: the same scene with WebGL2 on the left, Canvas2D on the right (text gamma, kerning, emoji, hairlines).
+ * Controlled via URL: ?mode=stress|compare, ?canvas2d (force the backend in stress mode).
  */
 import type { FontSpec, GraphData, Renderer } from '../contracts';
 import { GraphView } from '../ui/graph';
@@ -24,7 +24,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#bar button[data-m
   };
 }
 const backendBtn = document.getElementById('backend') as HTMLButtonElement;
-backendBtn.textContent = forced ? 'Backend: Canvas2D (erzwungen)' : 'Backend: auto';
+backendBtn.textContent = forced ? 'Backend: Canvas2D (forced)' : 'Backend: auto';
 backendBtn.onclick = () => {
   const p = new URLSearchParams(location.search);
   if (forced) p.delete('canvas2d');
@@ -44,7 +44,7 @@ function fit(r: Renderer): void {
 }
 
 const WORDS =
-  'knowdock Markdown Notizen Graph Wikilink Kerning AVATAR Typografie schnell eckig Hairline WebGL Atlas Glyphe Umbruch Caret Seite Suche Lorem ipsum dolor sit amet Äpfel Größe Straße façade naïve ÆØÅ ĳ Œuvre ŁÓDŹ'.split(
+  'knowdock Markdown Notes Graph Wikilink Kerning AVATAR Typography fast angular Hairline WebGL Atlas Glyph Wrap Caret Page Search Lorem ipsum dolor sit amet Äpfel Größe Straße façade naïve ÆØÅ ĳ Œuvre ŁÓDŹ'.split(
     ' ',
   );
 
@@ -90,7 +90,7 @@ async function stress(): Promise<void> {
     const h = r.canvas.clientHeight;
     r.beginFrame(0x0e0f11ff);
 
-    // 10k Rechtecke (100 × 100 Raster, animiert)
+    // 10k rects (100 × 100 grid, animated)
     const cw = w / 100;
     const ch = h / 100;
     for (let j = 0; j < 100; j++) {
@@ -101,7 +101,7 @@ async function stress(): Promise<void> {
       }
     }
 
-    // 50k Glyphen: alle Zeilen sichtbar (Spalten dürfen sich überlappen), umlaufend gescrollt
+    // 50k glyphs: all lines visible (columns may overlap), scrolled with wrap-around
     const LH = 11;
     const visRows = Math.max(1, Math.floor(h / LH));
     const cols = Math.ceil(lines.length / visRows);
@@ -140,7 +140,7 @@ async function stress(): Promise<void> {
       fps = (frames * 1000) / (now - fpsT);
       const cpuMs = cpu / frames;
       info = `cpu ${cpuMs.toFixed(2)}ms  dc ${s.drawCalls}  quads ${s.quads}`;
-      statsEl.textContent = `${r.kind} | ${fps.toFixed(1)} fps | CPU/Frame ${cpuMs.toFixed(2)} ms | draws ${s.drawCalls} | quads ${s.quads} | atlas ${s.atlasPages} Seite(n), ${(s.atlasFill * 100).toFixed(1)}%`;
+      statsEl.textContent = `${r.kind} | ${fps.toFixed(1)} fps | CPU/Frame ${cpuMs.toFixed(2)} ms | draws ${s.drawCalls} | quads ${s.quads} | atlas ${s.atlasPages} page(s), ${(s.atlasFill * 100).toFixed(1)}%`;
       (window as unknown as { __bench: unknown }).__bench = { fps, cpuMs, ...s };
       frames = 0;
       cpu = 0;
@@ -151,7 +151,7 @@ async function stress(): Promise<void> {
   requestAnimationFrame(loop);
 }
 
-// ------------------------------------------------------------------ Vergleich
+// ------------------------------------------------------------------ Compare
 
 function scene(r: Renderer): void {
   const w = r.canvas.clientWidth;
@@ -167,14 +167,14 @@ function scene(r: Renderer): void {
   for (const weight of [400, 500, 700] as const) rows.push([{ family: 'mono', size: 13, weight }, 'const x = a => b !== c; // == != -> <= >= 0O1lI']);
   rows.push([{ family: 'sans', size: 16, weight: 400 }, emoji]);
 
-  // dunkler Bereich
+  // dark area
   for (const [f, s] of rows) {
     const m = r.fontMetrics(f);
     y += Math.ceil(m.lineHeight) + 2;
     const tw = r.text(s, 12, y, f, 0xe8eaedff);
     r.fillRect(12 + tw, y - m.ascent, 1, m.ascent + m.descent, 0xc6ff3d80);
   }
-  // heller Bereich
+  // light area
   y += 16;
   const top = y;
   r.fillRect(0, top, w, h - top, 0xfafaf8ff);
@@ -185,7 +185,7 @@ function scene(r: Renderer): void {
     if (y > h - 80) break;
     r.text(s, 12, y, f, 0x16181bff);
   }
-  // Hairlines, Rahmen, Kreise, schräge Linien
+  // hairlines, borders, circles, diagonal lines
   y = h - 70;
   for (let i = 0; i < 12; i++) r.line(12 + i * 6, y, 12 + i * 6, y + 50, 0x16181bff, 1);
   r.strokeRect(96, y, 50, 50, 0x16181bff, 1);
@@ -198,7 +198,7 @@ function scene(r: Renderer): void {
   r.text('pushAlpha(0.5) Text', 500, y + 20, { family: 'sans', size: 14, weight: 500 }, 0x16181bff);
   r.popAlpha();
   r.pushClip(500, y + 28, 60, 20);
-  r.text('Clip-Test abgeschnitten', 500, y + 44, { family: 'sans', size: 14, weight: 500 }, 0xff4d3dff);
+  r.text('Clip test clipped', 500, y + 44, { family: 'sans', size: 14, weight: 500 }, 0xff4d3dff);
   r.popClip();
   r.endFrame();
 }
@@ -238,7 +238,7 @@ async function compare(): Promise<void> {
   left.onInvalidate = draw;
   right.onInvalidate = draw;
   addEventListener('resize', draw);
-  statsEl.textContent = 'links WebGL2-Atlas, rechts natives Canvas2D – identische Szene';
+  statsEl.textContent = 'left WebGL2 atlas, right native Canvas2D – identical scene';
   draw();
 }
 
@@ -255,7 +255,7 @@ function makeGraph(n: number): GraphData {
     nodes.push({ id: String(i), title: titles[i], parentId: parent });
     if (parent !== null) edges.push({ src: parent, dst: String(i), kind: 'child' });
   }
-  // Wikilinks: bevorzugt zu „populären" Seiten
+  // wikilinks: preferably to "popular" pages
   for (let k = 0; k < n * 0.8; k++) {
     const a = Math.floor(rnd() * n);
     const b = Math.floor(Math.pow(rnd(), 3) * n);
@@ -286,7 +286,7 @@ async function graph(): Promise<void> {
     r.beginFrame(theme.bg);
     view.draw();
     const s = r.endFrame();
-    statsEl.textContent = `${r.kind} | Frames gesamt ${frames} | CPU ${s.frameMs.toFixed(2)} ms | quads ${s.quads}${opened ? ' | geöffnet: ' + opened : ''} | [t] Theme`;
+    statsEl.textContent = `${r.kind} | total frames ${frames} | CPU ${s.frameMs.toFixed(2)} ms | quads ${s.quads}${opened ? ' | opened: ' + opened : ''} | [t] Theme`;
   };
   r.onInvalidate = requestFrame;
   view.setData(makeGraph(2000));

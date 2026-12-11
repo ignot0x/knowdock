@@ -1,9 +1,9 @@
 /**
- * Frame-Scheduler: zeichnet nur, wenn etwas „dirty“ ist (rAF), solange Animationen laufen jeden Frame.
+ * Frame scheduler: draws only when something is "dirty" (rAF); every frame while animations run.
  */
 
 export interface Animator {
-  /** true = läuft weiter */
+  /** true = keeps running */
   step(now: number): boolean;
 }
 
@@ -20,7 +20,7 @@ export class Scheduler {
     requestAnimationFrame(this.tick);
   };
 
-  /** Registriert einen Animator bis step() false liefert (Duplikate werden ignoriert). */
+  /** Registers an animator until step() returns false (duplicates are ignored). */
   animate(a: Animator): void {
     for (let i = 0; i < this.animCount; i++) if (this.anims[i] === a) return;
     this.anims[this.animCount++] = a;
@@ -50,7 +50,7 @@ export const sched = new Scheduler();
 export const invalidate = sched.invalidate;
 
 // ---------------------------------------------------------------------------
-// Bewegung reduzieren: Systemeinstellung
+// Reduce motion: system setting
 // ---------------------------------------------------------------------------
 
 let systemReduced = false;
@@ -58,9 +58,9 @@ try {
   const mq = matchMedia('(prefers-reduced-motion: reduce)');
   systemReduced = mq.matches;
   mq.addEventListener('change', (e) => { systemReduced = e.matches; });
-} catch { /* ohne matchMedia (z.B. Tests) */ }
+} catch { /* without matchMedia (e.g. tests) */ }
 
-/** Systemeinstellung „Bewegung reduzieren“ – schaltet das weiche Mausrad-Scrollen ab */
+/** System setting "reduce motion" – turns off smooth mouse-wheel scrolling */
 export function reducedMotion(): boolean {
   return systemReduced;
 }

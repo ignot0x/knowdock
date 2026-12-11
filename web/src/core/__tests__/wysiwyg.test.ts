@@ -10,87 +10,87 @@ import { htmlToMarkdown } from '../md/html';
 
 const map = (s: string, from = 0, to = s.length) => buildVisMap(s, from, to, parseInline(s, from, to));
 
-describe('Mapping sichtbar ↔ Quelltext', () => {
-  it('versteckte Syntax kollabiert auf sichtbare Grenzen', () => {
+describe('mapping visible ↔ source', () => {
+  it('hidden syntax collapses to visible boundaries', () => {
     const m = map('a **b** c');
     expect(m.disp).toBe('a b c');
-    // Anzeige-Index → kanonische Quelltext-Spalte
+    // display index → canonical source column
     expect(Array.from(m.d2s)).toEqual([0, 1, 4, 7, 8, 9]);
-    // Quelltext-Spalte → Anzeige-Index
+    // source column → display index
     expect(Array.from(m.s2d)).toEqual([0, 1, 2, 2, 2, 3, 3, 3, 4, 5]);
   });
 
-  it('snapCol springt aus versteckter Syntax an die sichtbare Grenze', () => {
+  it('snapCol jumps from hidden syntax to the visible boundary', () => {
     const m = map('a **b** c');
-    expect(snapCol(m, 2)).toBe(4); // im öffnenden **
+    expect(snapCol(m, 2)).toBe(4); // in the opening **
     expect(snapCol(m, 3)).toBe(4);
-    expect(snapCol(m, 5)).toBe(7); // im schließenden **
+    expect(snapCol(m, 5)).toBe(7); // in the closing **
     expect(snapCol(m, 6)).toBe(7);
     expect(snapCol(m, 4)).toBe(4);
     expect(isCanonical(m, 4)).toBe(true);
     expect(isCanonical(m, 5)).toBe(false);
   });
 
-  it('stepCol bewegt sich nur über sichtbare Zeichen', () => {
+  it('stepCol moves only over visible characters', () => {
     const m = map('a **b** c');
-    expect(stepCol(m, 1, 1)).toBe(4); // über „**“ hinweg
-    expect(stepCol(m, 4, 1)).toBe(7); // über „**“ hinweg
+    expect(stepCol(m, 1, 1)).toBe(4); // across "**"
+    expect(stepCol(m, 4, 1)).toBe(7); // across "**"
     expect(stepCol(m, 7, -1)).toBe(4);
     expect(stepCol(m, 0, -1)).toBeNull();
     expect(stepCol(m, 9, 1)).toBeNull();
   });
 
-  it('Block-Präfix ist versteckt, Caret startet dahinter', () => {
-    const line = '## Titel';
+  it('block prefix is hidden, caret starts behind it', () => {
+    const line = '## Title';
     const m = buildVisMap(line, 0, line.length, [
       { start: 0, end: 3, flags: MARK, href: null },
       ...parseInline(line, 3, line.length),
     ]);
-    expect(m.disp).toBe('Titel');
+    expect(m.disp).toBe('Title');
     expect(snapCol(m, 0)).toBe(3);
     expect(stepCol(m, 3, -1)).toBeNull();
   });
 
-  it('Wortgrenzen und Wort-Schritte im sichtbaren Text', () => {
-    const m = map('hallo **welt** x');
-    expect(wordAtCol(m, 9)).toEqual([8, 14]); // „welt“ – das Ende liegt hinter dem schließenden `**`
-    expect(wordStepCol(m, 5, 1)).toBe(14); // ans Ende von „welt“ (hinter dem schließenden `**`)
-    expect(wordStepCol(m, 12, 1)).toBe(16); // hinter „x“ (ans Zeilenende)
+  it('word boundaries and word steps in the visible text', () => {
+    const m = map('hello **word** x');
+    expect(wordAtCol(m, 9)).toEqual([8, 14]); // "word" – the end lies behind the closing `**`
+    expect(wordStepCol(m, 5, 1)).toBe(14); // to the end of "word" (behind the closing `**`)
+    expect(wordStepCol(m, 12, 1)).toBe(16); // behind "x" (to the end of the line)
     expect(wordStepCol(m, 8, -1)).toBe(0);
   });
 
-  it('Tabs werden als vier Leerzeichen angezeigt', () => {
+  it('tabs are displayed as four spaces', () => {
     const m = map('a\tb');
     expect(m.disp).toBe('a    b');
     expect(dispIndex(m, 2)).toBe(5);
     expect(colAt(m, 5)).toBe(2);
   });
 
-  it('leere Zeile: einzige kanonische Position ist das Zeilenende', () => {
+  it('empty line: the only canonical position is the end of the line', () => {
     const m = map('');
     expect(m.disp).toBe('');
     expect(snapCol(m, 0)).toBe(0);
   });
 });
 
-describe('Neue Inline-Formate', () => {
+describe('new inline formats', () => {
   const flagsOf = (s: string, text: string) => {
     const sp = parseInline(s);
     const i = s.indexOf(text);
     return sp.find((x) => x.start <= i && x.end > i)!.flags;
   };
 
-  it('Unterstrichen <u> und Highlight ==', () => {
+  it('underline <u> and highlight ==', () => {
     expect(flagsOf('a <u>b</u> c', 'b')).toBe(UNDER);
     expect(flagsOf('a ==b== c', 'b')).toBe(HIGHLIGHT);
     expect(flagsOf('<u>**b**</u>', 'b')).toBe(UNDER | BOLD);
     expect(flagsOf('==**b**==', 'b')).toBe(HIGHLIGHT | BOLD);
-    // die Tags selbst tragen MARK und sind damit unsichtbar
+    // the tags themselves carry MARK and are therefore invisible
     const sp = parseInline('a <u>b</u>');
     expect(sp.filter((s) => s.flags & MARK).map((s) => 'a <u>b</u>'.slice(s.start, s.end))).toEqual(['<u>', '</u>']);
   });
 
-  it('Delimitierer tragen MARK, Spans decken lückenlos ab', () => {
+  it('delimiters carry MARK, spans cover without gaps', () => {
     for (const s of ['<u>x</u>', '==x==', 'a ==b== <u>c</u>']) {
       const sp = parseInline(s);
       let p = 0;
@@ -100,28 +100,28 @@ describe('Neue Inline-Formate', () => {
     expect(flagsOf('==x==', '==') & MARK).toBe(MARK);
   });
 
-  it('kein falsches Markup: Leerzeichen, einzelne Zeichen, kein schließendes Tag', () => {
+  it('no false markup: spaces, single characters, no closing tag', () => {
     expect(flagsOf('a == b == c', 'b')).toBe(0);
     expect(flagsOf('a = b = c', 'b')).toBe(0);
-    expect(flagsOf('x <u> offen', 'offen')).toBe(0);
+    expect(flagsOf('x <u> open', 'open')).toBe(0);
     expect(flagsOf('a === b', 'b')).toBe(0);
   });
 
-  it('stripInline entfernt die neue Syntax', () => {
+  it('stripInline removes the new syntax', () => {
     expect(stripInline('**a** <u>b</u> ==c==')).toBe('a b c');
   });
 
-  it('Roundtrip durch HTML', () => {
+  it('roundtrip through HTML', () => {
     expect(inlineToHtml('<u>a</u> ==b==')).toBe('<u>a</u> <mark>b</mark>');
     expect(htmlToMarkdown('<p><u>a</u> <mark>b</mark></p>')).toBe('<u>a</u> ==b==');
     expect(htmlToMarkdown(inlineToHtml('x <u>a **b**</u> ==c=='))).toBe('x <u>a **b**</u> ==c==');
-    // literales „<u>“ im Text bleibt Text
+    // a literal "<u>" in the text stays text
     expect(htmlToMarkdown('<p>1 &lt;u&gt; 2</p>')).toBe('1 \\<u> 2');
   });
 });
 
-describe('Toggle-Logik', () => {
-  it('umschließen und wieder entfernen', () => {
+describe('toggle logic', () => {
+  it('wrap and remove again', () => {
     const on = toggleFormat('ab cd', 3, 5, FMT.bold);
     expect(on.line).toBe('ab **cd**');
     expect(on.on).toBe(true);
@@ -130,35 +130,35 @@ describe('Toggle-Logik', () => {
     expect(off.on).toBe(false);
   });
 
-  it('teilweise formatierte Auswahl → ganze Auswahl formatieren', () => {
-    // sichtbare Auswahl „b c“ (Spalten 4..9): „b“ ist fett, „ c“ nicht → alles fett
+  it('partially formatted selection → format the whole selection', () => {
+    // visible selection "b c" (columns 4..9): "b" is bold, " c" is not → all bold
     const r = toggleFormat('a **b** c', 4, 9, FMT.bold);
     expect(r.on).toBe(true);
     expect(r.line).toBe('a **b c**');
     expect(formatState(r.line, r.a, r.b) & BOLD).toBe(BOLD);
   });
 
-  it('komplett formatierte Auswahl → Format entfernen', () => {
+  it('fully formatted selection → remove format', () => {
     const r = toggleFormat('a **b c** d', 4, 7, FMT.bold);
     expect(r.on).toBe(false);
     expect(r.line).toBe('a b c d');
   });
 
-  it('Teil eines Spans auswählen → Span wird aufgeteilt', () => {
-    const r = toggleFormat('**bold**', 2, 4, FMT.bold); // „bo“ auswählen
+  it('select part of a span → span is split', () => {
+    const r = toggleFormat('**bold**', 2, 4, FMT.bold); // select "bo"
     expect(r.on).toBe(false);
     expect(r.line).toBe('bo**ld**');
     expect(formatState(r.line, 0, 2) & BOLD).toBe(0);
     expect(formatState(r.line, 4, 6) & BOLD).toBe(BOLD);
   });
 
-  it('Delimiter landen nie an einem Leerzeichen', () => {
-    const r = toggleFormat('**a b**', 4, 5, FMT.bold); // nur „b“ auswählen
+  it('delimiters never end up at a space', () => {
+    const r = toggleFormat('**a b**', 4, 5, FMT.bold); // select only "b"
     expect(r.line).toBe('**a** b');
     expect(parseInline(r.line).filter((s) => !(s.flags & MARK)).map((s) => r.line.slice(s.start, s.end)).join('')).toBe('a b');
   });
 
-  it('unterstrichen / Highlight / Code', () => {
+  it('underline / highlight / code', () => {
     expect(toggleFormat('ab', 0, 2, FMT.underline).line).toBe('<u>ab</u>');
     expect(toggleFormat('ab', 0, 2, FMT.highlight).line).toBe('==ab==');
     expect(toggleFormat('ab', 0, 2, FMT.code).line).toBe('`ab`');
@@ -166,26 +166,26 @@ describe('Toggle-Logik', () => {
     expect(toggleFormat('==ab==', 2, 4, FMT.highlight).line).toBe('ab');
   });
 
-  it('clearFormat und wrapFormat einzeln', () => {
+  it('clearFormat and wrapFormat individually', () => {
     expect(clearFormat('a **b** c', 1, 6, BOLD).line).toBe('a b c');
     expect(wrapFormat('  ab  ', 0, 6, FMT.bold).line).toBe('  **ab**  ');
     expect(wrapFormat('   ', 0, 3, FMT.bold).line).toBe('   ');
   });
 
-  it('formatState: nur was auf allen sichtbaren Zeichen liegt', () => {
+  it('formatState: only what lies on all visible characters', () => {
     expect(formatState('a **b** c', 0, 9) & BOLD).toBe(0);
     expect(formatState('a **b** c', 4, 5) & BOLD).toBe(BOLD);
     expect(formatState('**a** *b*', 0, 9) & (BOLD | ITALIC)).toBe(0);
     expect(formatState('`x`', 1, 2) & CODE).toBe(CODE);
   });
 
-  it('Delimiter-Paare', () => {
+  it('delimiter pairs', () => {
     const pairs = delimPairs('a **b** [c](d) [[e]] `f`');
     expect(pairs.map((p) => p.flags)).toEqual([BOLD, LINK, WIKI, CODE]);
     expect(pairs[1]).toMatchObject({ os: 8, oe: 9, cs: 10, ce: 14, href: 'd' });
   });
 
-  it('leerer Linktext (Parser legt `[](url)` als einen Span an)', () => {
+  it('empty link text (the parser creates `[](url)` as a single span)', () => {
     const line = 'a [](u) b';
     const pairs = delimPairs(line);
     expect(pairs.length).toBe(1);
@@ -198,74 +198,74 @@ describe('Toggle-Logik', () => {
   });
 });
 
-describe('Löschen und Kopieren', () => {
-  it('expandDelete nimmt Delimiter vollständig gelöschter Spans mit', () => {
-    expect(expandDelete('a **b** c', 4, 5)).toEqual([2, 7]); // „b“ → ganzer Span
-    expect(expandDelete('a **bold** c', 4, 6)).toEqual([4, 6]); // Teil → Delimiter bleiben
-    expect(expandDelete('x [y](z)', 3, 4)).toEqual([2, 8]); // Linktext komplett
-    expect(expandDelete('a **b** c', 7, 8)).toEqual([7, 8]); // kein Span
+describe('deleting and copying', () => {
+  it('expandDelete takes along the delimiters of fully deleted spans', () => {
+    expect(expandDelete('a **b** c', 4, 5)).toEqual([2, 7]); // "b" → whole span
+    expect(expandDelete('a **bold** c', 4, 6)).toEqual([4, 6]); // part → delimiters stay
+    expect(expandDelete('x [y](z)', 3, 4)).toEqual([2, 8]); // link text complete
+    expect(expandDelete('a **b** c', 7, 8)).toEqual([7, 8]); // no span
   });
 
-  it('sliceMarkdown kopiert vollständige Spans mit Markup, angeschnittene als Text', () => {
-    expect(sliceMarkdown('a **b** c', 4, 5)).toBe('**b**'); // ganzer Span
-    expect(sliceMarkdown('a **bold** c', 4, 6)).toBe('bo'); // angeschnitten → reiner Text
+  it('sliceMarkdown copies complete spans with markup, partially covered ones as text', () => {
+    expect(sliceMarkdown('a **b** c', 4, 5)).toBe('**b**'); // whole span
+    expect(sliceMarkdown('a **bold** c', 4, 6)).toBe('bo'); // partially covered → plain text
     expect(sliceMarkdown('a **b** c', 0, 9)).toBe('a **b** c');
     expect(sliceMarkdown('x [y](z) w', 2, 8)).toBe('[y](z)');
     expect(sliceMarkdown('a \\*b', 0, 5)).toBe('a \\*b');
-    expect(sliceMarkdown('a \\*b', 0, 3)).toBe('a '); // Escape ohne sein Zeichen entfällt
+    expect(sliceMarkdown('a \\*b', 0, 3)).toBe('a '); // escape without its character is dropped
   });
 });
 
-describe('Links', () => {
-  const line = 'siehe [Doku](https://x.de) und [[Seite|Alias]]';
+describe('links', () => {
+  const line = 'see [docs](https://x.y) and [[Page|Alias]]';
 
-  it('findet Link und Wikilink an einer Spalte', () => {
+  it('finds link and wikilink at a column', () => {
     const l = findLinkAt(line, 8)!;
-    expect(l).toMatchObject({ start: 6, end: 26, textStart: 7, textEnd: 11, href: 'https://x.de', wiki: false });
-    expect(line.slice(l.urlStart, l.urlEnd)).toBe('https://x.de');
+    expect(l).toMatchObject({ start: 4, end: 23, textStart: 5, textEnd: 9, href: 'https://x.y', wiki: false });
+    expect(line.slice(l.urlStart, l.urlEnd)).toBe('https://x.y');
     const w = findLinkAt(line, 32)!;
     expect(w.wiki).toBe(true);
-    expect(w.href).toBe('Seite');
-    expect(line.slice(w.urlStart, w.urlEnd)).toBe('Seite');
+    expect(w.href).toBe('Page');
+    expect(line.slice(w.urlStart, w.urlEnd)).toBe('Page');
     expect(line.slice(w.textStart, w.textEnd)).toBe('Alias');
   });
 
-  it('URL setzen und Link entfernen', () => {
+  it('set URL and remove link', () => {
     const line = 'a [b](c) d';
     const ref = findLinkAt(line, 3)!;
     expect(setLinkUrl(line, ref, 'https://x.de')).toBe('a [b](https://x.de) d');
     expect(setLinkUrl(line, ref, '')).toBe('a b d');
     expect(removeLink(line, ref)).toBe('a b d');
-    const wiki = findLinkAt('[[Ziel|Alias]]', 9)!;
-    expect(setLinkUrl('[[Ziel|Alias]]', wiki, 'Neu')).toBe('[[Neu|Alias]]');
+    const wiki = findLinkAt('[[Target|Alias]]', 9)!;
+    expect(setLinkUrl('[[Target|Alias]]', wiki, 'New')).toBe('[[New|Alias]]');
   });
 });
 
-describe('Autoformat (Eingaberegeln)', () => {
+describe('autoformat (input rules)', () => {
   const auto = (line: string, col: number, typed: string, last = false) => blockAutoformat(line, col, typed, last);
 
-  it('Checkbox: [] und [ ]', () => {
+  it('checkbox: [] and [ ]', () => {
     expect(auto('[] ', 3, ' ')).toEqual({ lines: ['- [ ] '], caretLine: 0, caretCol: 6, kind: 'task' });
     expect(auto('[ ] x', 4, ' ')).toEqual({ lines: ['- [ ] x'], caretLine: 0, caretCol: 6, kind: 'task' });
   });
 
-  it('Codeblock: ``` wird zu einem geschlossenen Block', () => {
+  it('code block: ``` becomes a closed block', () => {
     expect(auto('```', 3, '`')).toEqual({ lines: ['```', '', '```'], caretLine: 1, caretCol: 0, kind: 'code' });
-    expect(auto('```x', 3, '`')).toBeNull(); // nur bei leerer Zeile
+    expect(auto('```x', 3, '`')).toBeNull(); // only for an empty line
   });
 
-  it('Trenner am Dokumentende bekommt eine Zeile darunter', () => {
+  it('divider at the end of the document gets a line below', () => {
     expect(auto('---', 3, '-', true)).toEqual({ lines: ['---', ''], caretLine: 1, caretCol: 0, kind: 'hr' });
     expect(auto('---', 3, '-', false)).toBeNull();
   });
 
-  it('Block-Marker ohne Textumbau (Parser übernimmt)', () => {
+  it('block markers without text rewrite (the parser handles them)', () => {
     for (const [line, typed] of [['# ', ' '], ['## ', ' '], ['### ', ' '], ['- ', ' '], ['* ', ' '], ['1. ', ' '], ['> ', ' ']] as const) {
       expect(auto(line, line.length, typed)).toBeNull();
     }
   });
 
-  it('getippte Marker ergeben den passenden Blocktyp', () => {
+  it('typed markers result in the matching block type', () => {
     const kinds = (s: string) => parseBlocks([s])[0].type;
     expect(kinds('# x')).toBe('heading');
     expect(kinds('## x')).toBe('heading');
@@ -277,40 +277,40 @@ describe('Autoformat (Eingaberegeln)', () => {
     expect(kinds('- [ ] x')).toBe('task');
   });
 
-  it('Inline-Regeln: schließender Delimiter macht den Text formatiert', () => {
+  it('inline rules: closing delimiter makes the text formatted', () => {
     const flagsOf = (s: string, text: string) => {
       const i = s.indexOf(text);
       return parseInline(s).find((x) => x.start <= i && x.end > i)!.flags;
     };
-    expect(flagsOf('**fett**', 'fett')).toBe(BOLD);
-    expect(flagsOf('*kursiv*', 'kursiv')).toBe(ITALIC);
+    expect(flagsOf('**bold**', 'bold')).toBe(BOLD);
+    expect(flagsOf('*italic*', 'italic')).toBe(ITALIC);
     expect(flagsOf('`code`', 'code')).toBe(CODE);
-    expect(flagsOf('~~weg~~', 'weg')).toBe(STRIKE);
-    expect(flagsOf('==markiert==', 'markiert')).toBe(HIGHLIGHT);
+    expect(flagsOf('~~gone~~', 'gone')).toBe(STRIKE);
+    expect(flagsOf('==marked==', 'marked')).toBe(HIGHLIGHT);
   });
 });
 
-describe('Backspace-Regeln', () => {
-  it('Überschrift, Listenpunkt, Zitat werden zu Absatz', () => {
-    expect(backspaceAtStart('# Titel', 2, false)).toEqual({ line: 'Titel', col: 0 });
-    expect(backspaceAtStart('## Titel', 3, false)).toEqual({ line: 'Titel', col: 0 });
-    expect(backspaceAtStart('- Punkt', 2, true)).toEqual({ line: 'Punkt', col: 0 });
-    expect(backspaceAtStart('1. Punkt', 3, true)).toEqual({ line: 'Punkt', col: 0 });
-    expect(backspaceAtStart('- [ ] Aufgabe', 6, true)).toEqual({ line: 'Aufgabe', col: 0 });
-    expect(backspaceAtStart('> Zitat', 2, false)).toEqual({ line: 'Zitat', col: 0 });
+describe('backspace rules', () => {
+  it('heading, list item, quote become a paragraph', () => {
+    expect(backspaceAtStart('# Title', 2, false)).toEqual({ line: 'Title', col: 0 });
+    expect(backspaceAtStart('## Title', 3, false)).toEqual({ line: 'Title', col: 0 });
+    expect(backspaceAtStart('- Item', 2, true)).toEqual({ line: 'Item', col: 0 });
+    expect(backspaceAtStart('1. Item', 3, true)).toEqual({ line: 'Item', col: 0 });
+    expect(backspaceAtStart('- [ ] Task', 6, true)).toEqual({ line: 'Task', col: 0 });
+    expect(backspaceAtStart('> Quote', 2, false)).toEqual({ line: 'Quote', col: 0 });
   });
 
-  it('eingerückter Listenpunkt rückt zuerst aus', () => {
-    expect(backspaceAtStart('\t- Punkt', 3, true)).toEqual({ line: '- Punkt', col: 2 });
-    expect(backspaceAtStart('    - Punkt', 6, true)).toEqual({ line: '- Punkt', col: 2 });
+  it('indented list item outdents first', () => {
+    expect(backspaceAtStart('\t- Item', 3, true)).toEqual({ line: '- Item', col: 2 });
+    expect(backspaceAtStart('    - Item', 6, true)).toEqual({ line: '- Item', col: 2 });
   });
 
-  it('ohne Präfix: normales Löschen', () => {
+  it('without prefix: normal deletion', () => {
     expect(backspaceAtStart('Text', 0, false)).toBeNull();
     expect(backspaceAtStart('', 0, false)).toBeNull();
   });
 
-  it('linePrefixLen erkennt die Präfixe', () => {
+  it('linePrefixLen recognizes the prefixes', () => {
     expect(linePrefixLen('## x')).toBe(3);
     expect(linePrefixLen('- [x] y')).toBe(6);
     expect(linePrefixLen('> q')).toBe(2);

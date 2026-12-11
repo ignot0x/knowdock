@@ -1,4 +1,4 @@
-//! ZIP-Export: Ordnerstruktur nach Seitenbaum, Assets unter `_assets/`.
+//! ZIP export: folder structure following the page tree, assets under `_assets/`.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
@@ -22,7 +22,7 @@ struct ExPage {
     content: String,
 }
 
-/// Bereinigt einen Titel zu einem portablen Dateinamen (ohne Endung).
+/// Sanitizes a title into a portable file name (without extension).
 pub fn sanitize(title: &str) -> String {
     let mut s: String =
         title
@@ -40,7 +40,7 @@ pub fn sanitize(title: &str) -> String {
         s = s.chars().take(100).collect::<String>().trim_end().to_string();
     }
     if s.is_empty() {
-        return "Ohne Titel".into();
+        return "Untitled".into();
     }
     let stem = s.split('.').next().unwrap_or("").to_ascii_uppercase();
     const RESERVED: &[&str] = &[
@@ -53,7 +53,7 @@ pub fn sanitize(title: &str) -> String {
     s
 }
 
-/// Ersetzt `/api/assets/<id>` durch relative Pfade in `_assets/`.
+/// Replaces `/api/assets/<id>` with relative paths into `_assets/`.
 fn rewrite_assets(content: &str, depth: usize, exts: &HashMap<String, String>) -> String {
     const PREFIX: &str = "/api/assets/";
     if !content.contains(PREFIX) {
@@ -82,7 +82,7 @@ fn rewrite_assets(content: &str, depth: usize, exts: &HashMap<String, String>) -
     out
 }
 
-/// Sammelt alle in einem Inhalt referenzierten Asset-IDs.
+/// Collects all asset IDs referenced in a content.
 fn collect_asset_ids(content: &str, out: &mut HashSet<String>) {
     const PREFIX: &str = "/api/assets/";
     let mut rest = content;
@@ -132,8 +132,8 @@ fn write_level(ctx: &mut Ctx, parent: Option<String>, prefix: &str, depth: usize
     Ok(())
 }
 
-/// Export: nur eigene Seiten; Assets nur, wenn sie dem Benutzer gehören oder in einer
-/// exportierten Seite referenziert sind.
+/// Export: own pages only; assets only if they belong to the user or are referenced
+/// in an exported page.
 pub async fn export(State(st): State<AppState>, auth: AuthUser) -> ApiResult<Response> {
     let assets_dir: PathBuf = (*st.assets_dir).clone();
     let uid = auth.id.clone();
@@ -173,11 +173,11 @@ pub async fn export(State(st): State<AppState>, auth: AuthUser) -> ApiResult<Res
             let alive: HashSet<&str> = pages.iter().map(|p| p.id.as_str()).collect();
             let mut children: HashMap<Option<String>, Vec<&ExPage>> = HashMap::new();
             for (p, parent) in pages.iter().zip(parents) {
-                // Seiten mit (unerwartet) fehlendem Parent landen auf oberster Ebene.
+                // Pages with an (unexpectedly) missing parent end up at the top level.
                 let parent = parent.filter(|x| alive.contains(x.as_str()));
                 children.entry(parent).or_default().push(p);
             }
-            let zip_err = |e: zip::result::ZipError| ApiError::internal(format!("ZIP-Fehler: {e}"));
+            let zip_err = |e: zip::result::ZipError| ApiError::internal(format!("ZIP error: {e}"));
             let mut ctx = Ctx { zip: ZipWriter::new(Cursor::new(Vec::new())), children, exts: &exts };
             write_level(&mut ctx, None, "", 0).map_err(zip_err)?;
             let mut zip = ctx.zip;
@@ -192,7 +192,7 @@ pub async fn export(State(st): State<AppState>, auth: AuthUser) -> ApiResult<Res
                             zip.start_file(format!("_assets/{id}.{ext}"), stored).map_err(zip_err)?;
                             zip.write_all(&data)?;
                         }
-                        Err(e) => tracing::warn!(%id, error = %e, "asset fehlt beim export"),
+                        Err(e) => tracing::warn!(%id, error = %e, "asset missing during export"),
                     }
                 }
             }
@@ -214,8 +214,8 @@ mod tests {
     #[test]
     fn sanitize_names() {
         assert_eq!(sanitize("a/b:c?"), "a_b_c_");
-        assert_eq!(sanitize("  "), "Ohne Titel");
-        assert_eq!(sanitize("..."), "Ohne Titel");
+        assert_eq!(sanitize("  "), "Untitled");
+        assert_eq!(sanitize("..."), "Untitled");
         assert_eq!(sanitize("con"), "con_");
         assert_eq!(sanitize("Über.Notiz"), "Über.Notiz");
     }

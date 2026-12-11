@@ -1,8 +1,8 @@
-//! Fractional Indexing (Base62 `0-9A-Za-z`), Port des bekannten Algorithmus
-//! (Integer-Teil mit Längen-Kopfzeichen + Fraktion), lexikografisch per Bytevergleich sortierbar.
+//! Fractional indexing (Base62 `0-9A-Za-z`), port of the well-known algorithm
+//! (integer part with length head character + fraction), sortable lexicographically by byte comparison.
 //!
-//! Kopfzeichen `a`..`z` = positive Integer der Länge 2..27, `A`..`Z` = negative.
-//! Die Fraktion endet nie auf `0`, damit immer ein Schlüssel davor existiert.
+//! Head characters `a`..`z` = positive integers of length 2..27, `A`..`Z` = negative.
+//! The fraction never ends in `0`, so that a key before it always exists.
 
 use std::fmt;
 
@@ -25,7 +25,7 @@ fn digit_index(c: u8) -> Result<usize, KeyError> {
         b'0'..=b'9' => Ok((c - b'0') as usize),
         b'A'..=b'Z' => Ok((c - b'A') as usize + 10),
         b'a'..=b'z' => Ok((c - b'a') as usize + 36),
-        _ => Err(KeyError("ungültige Ziffer")),
+        _ => Err(KeyError("invalid digit")),
     }
 }
 
@@ -33,37 +33,37 @@ fn integer_length(head: u8) -> Result<usize, KeyError> {
     match head {
         b'a'..=b'z' => Ok((head - b'a') as usize + 2),
         b'A'..=b'Z' => Ok((b'Z' - head) as usize + 2),
-        _ => Err(KeyError("ungültiger Kopf")),
+        _ => Err(KeyError("invalid head")),
     }
 }
 
 fn integer_part(key: &str) -> Result<&str, KeyError> {
-    let len = integer_length(*key.as_bytes().first().ok_or(KeyError("leerer Schlüssel"))?)?;
+    let len = integer_length(*key.as_bytes().first().ok_or(KeyError("empty key"))?)?;
     if len > key.len() {
-        return Err(KeyError("Integer-Teil zu kurz"));
+        return Err(KeyError("integer part too short"));
     }
     Ok(&key[..len])
 }
 
-/// Prüft einen Schlüssel auf Gültigkeit.
+/// Checks a key for validity.
 pub fn validate(key: &str) -> Result<(), KeyError> {
     if key == SMALLEST_INT {
-        return Err(KeyError("kleinster Integer reserviert"));
+        return Err(KeyError("smallest integer reserved"));
     }
     if !key.is_ascii() {
-        return Err(KeyError("ungültige Ziffer"));
+        return Err(KeyError("invalid digit"));
     }
     let int = integer_part(key)?;
     for &c in key.as_bytes() {
         digit_index(c)?;
     }
     if key[int.len()..].ends_with('0') {
-        return Err(KeyError("Fraktion endet auf 0"));
+        return Err(KeyError("fraction ends in 0"));
     }
     Ok(())
 }
 
-/// Mittelwert zweier Fraktionen (`b = None` = +unendlich). Voraussetzung `a < b`.
+/// Midpoint of two fractions (`b = None` = +infinity). Requires `a < b`.
 fn midpoint(a: &str, b: Option<&str>) -> Result<String, KeyError> {
     if let Some(b) = b
         && a >= b
@@ -71,7 +71,7 @@ fn midpoint(a: &str, b: Option<&str>) -> Result<String, KeyError> {
         return Err(KeyError("a >= b"));
     }
     if a.ends_with('0') || b.is_some_and(|b| b.ends_with('0')) {
-        return Err(KeyError("Fraktion endet auf 0"));
+        return Err(KeyError("fraction ends in 0"));
     }
     let (ab, mut out) = (a.as_bytes(), String::new());
     if let Some(b) = b {
@@ -184,7 +184,7 @@ fn decrement_integer(x: &str) -> Option<String> {
     String::from_utf8(s).ok()
 }
 
-/// Erzeugt einen Schlüssel strikt zwischen `a` und `b` (`None` = offenes Ende).
+/// Generates a key strictly between `a` and `b` (`None` = open end).
 pub fn key_between(a: Option<&str>, b: Option<&str>) -> Result<String, KeyError> {
     if let Some(a) = a {
         validate(a)?;
@@ -208,7 +208,7 @@ pub fn key_between(a: Option<&str>, b: Option<&str>) -> Result<String, KeyError>
             if ib.len() < b.len() {
                 return Ok(ib.to_string());
             }
-            decrement_integer(ib).ok_or(KeyError("kann nicht dekrementieren"))
+            decrement_integer(ib).ok_or(KeyError("cannot decrement"))
         }
         (Some(a), None) => {
             let ia = integer_part(a)?;
@@ -226,7 +226,7 @@ pub fn key_between(a: Option<&str>, b: Option<&str>) -> Result<String, KeyError>
             if ia == ib {
                 return Ok(format!("{ia}{}", midpoint(fa, Some(fb))?));
             }
-            let i = increment_integer(ia).ok_or(KeyError("kann nicht inkrementieren"))?;
+            let i = increment_integer(ia).ok_or(KeyError("cannot increment"))?;
             if i.as_str() < b {
                 return Ok(i);
             }
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn random_inserts_stay_sorted() {
-        // deterministischer Pseudo-Zufall (LCG)
+        // deterministic pseudo-randomness (LCG)
         let mut seed: u64 = 42;
         let mut next = || {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);

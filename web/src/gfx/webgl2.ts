@@ -6,22 +6,22 @@ import { ImageRec, ImageStore } from './images';
 import { TextEngine } from './text';
 
 /*
- * WebGL2-Renderer: eine Instanced-Quad-Pipeline für alles.
+ * WebGL2 renderer: one instanced-quad pipeline for everything.
  *
- * Instanz (9 × 32 bit = 36 Byte):
- *   0..3  f32  rect   (x, y, w, h) Device-px  | Linie: (x1, y1, x2, y2) | Kreis: (cx, cy, r, -)
- *   4     u16² uv0    Texel-Koordinaten (tx0, ty0)
+ * Instance (9 × 32 bit = 36 bytes):
+ *   0..3  f32  rect   (x, y, w, h) device px  | line: (x1, y1, x2, y2) | circle: (cx, cy, r, -)
+ *   4     u16² uv0    texel coordinates (tx0, ty0)
  *   5     u16² uv1    (tx1, ty1)
- *   6     u8⁴  color  RGBA (straight, Alpha inkl. pushAlpha) → im VS premultipliziert
- *   7     u8⁴  kind   0 Rechteck, 1 Glyphe (Alpha-Maske, eingefärbt), 2 RGBA-Textur (Bild/Emoji),
- *                     3 Kreis (SDF), 4 Linie (gedrehtes Quad, AA)
- *   8     f32  extra  Linienbreite
+ *   6     u8⁴  color  RGBA (straight, alpha incl. pushAlpha) → premultiplied in the VS
+ *   7     u8⁴  kind   0 rect, 1 glyph (alpha mask, tinted), 2 RGBA texture (image/emoji),
+ *                     3 circle (SDF), 4 line (rotated quad, AA)
+ *   8     f32  extra  line width
  *
- * Alle Instanzen eines Frames liegen in einem wachsenden ArrayBuffer (Float32/Uint32-Views);
- * Batch-Bruch nur bei Textur- oder Clip-Wechsel (untexturierte Quads passen in jeden Batch).
- * endFrame lädt den benutzten Bereich mit einem bufferSubData hoch (Ring aus 3 VBOs) und
- * zeichnet jeden Batch mit drawArraysInstanced (Attribut-Offsets pro Batch, da WebGL2 kein
- * baseInstance hat). Clip per Scissor. Blending premultiplied (ONE, ONE_MINUS_SRC_ALPHA).
+ * All instances of a frame live in one growing ArrayBuffer (Float32/Uint32 views);
+ * batch break only on texture or clip change (untextured quads fit into any batch).
+ * endFrame uploads the used range with one bufferSubData (ring of 3 VBOs) and
+ * draws each batch with drawArraysInstanced (attribute offsets per batch, since WebGL2 has no
+ * baseInstance). Clip via scissor. Premultiplied blending (ONE, ONE_MINUS_SRC_ALPHA).
  */
 
 const STRIDE = 9;
@@ -178,14 +178,14 @@ export class WebGL2Renderer implements Renderer {
   onInvalidate: (() => void) | null = null;
 
   static tryCreate(canvas: HTMLCanvasElement): WebGL2Renderer | null {
-    // Erst auf einem Wegwerf-Canvas prüfen: Hat der echte Canvas einmal einen WebGL-Kontext,
-    // kann er nicht mehr auf Canvas2D zurückfallen.
+    // Probe on a throwaway canvas first: once the real canvas has a WebGL context,
+    // it can no longer fall back to Canvas2D.
     const probe = document.createElement('canvas').getContext('webgl2');
     if (!probe) return null;
     try {
       initGL(probe);
     } catch (e) {
-      console.warn('[gfx] WebGL2-Probe fehlgeschlagen', e);
+      console.warn('[gfx] WebGL2 probe failed', e);
       return null;
     } finally {
       probe.getExtension('WEBGL_lose_context')?.loseContext();
@@ -212,7 +212,7 @@ export class WebGL2Renderer implements Renderer {
   private cw = 1;
   private ch = 1;
 
-  // Instanzdaten
+  // instance data
   private buf = new ArrayBuffer(16384 * STRIDE_BYTES);
   private f32 = new Float32Array(this.buf);
   private u32 = new Uint32Array(this.buf);
@@ -220,7 +220,7 @@ export class WebGL2Renderer implements Renderer {
   private count = 0;
   private ring = 0;
 
-  // Batches
+  // batches
   private bCap = 256;
   private bStart = new Int32Array(this.bCap);
   private bClip = new Int32Array(this.bCap * 4);
@@ -240,7 +240,7 @@ export class WebGL2Renderer implements Renderer {
   private alphaDepth = 0;
   private alpha = 1;
 
-  // Stats
+  // stats
   private t0 = 0;
   private drawCalls = 0;
   private quads = 0;
@@ -345,7 +345,7 @@ export class WebGL2Renderer implements Renderer {
 
   endFrame(): FrameStats {
     this.flush();
-    const s = this.stats; // wiederverwendet (keine Allokation pro Frame)
+    const s = this.stats; // reused (no allocation per frame)
     s.frameMs = performance.now() - this.t0;
     s.drawCalls = this.drawCalls;
     s.quads = this.quads;
@@ -354,7 +354,7 @@ export class WebGL2Renderer implements Renderer {
     return s;
   }
 
-  /** Zeichnet alle ausstehenden Instanzen und beginnt einen neuen Batch mit aktuellem Clip. */
+  /** Draws all pending instances and starts a new batch with the current clip. */
   private flush(): void {
     const n = this.count;
     if (n > 0 && !this.lost) {
@@ -443,7 +443,7 @@ export class WebGL2Renderer implements Renderer {
     this.bCap = cap;
   }
 
-  /** Clip des aktuellen Batches geändert → neuer Batch, falls schon Instanzen drin. */
+  /** Clip of the current batch changed → new batch if it already holds instances. */
   private clipChanged(): void {
     const b = this.nb - 1;
     if (this.bStart[b] === this.count) {
@@ -530,9 +530,9 @@ export class WebGL2Renderer implements Renderer {
     this.alpha = this.alphaDepth < MAX_DEPTH ? this.alphaStack[this.alphaDepth] : 1;
   }
 
-  // ---------------------------------------------------------------- Primitive
+  // ---------------------------------------------------------------- Primitives
 
-  /** Device-px-Rechteck (bereits gesnappt) einfügen, mit Clip-Culling. */
+  /** Insert a device-px rect (already snapped), with clip culling. */
   private quad(x0: number, y0: number, x1: number, y1: number, col: number): void {
     if (x1 <= this.cx0 || y1 <= this.cy0 || x0 >= this.cx1 || y0 >= this.cy1) return;
     const o = this.push();
@@ -585,7 +585,7 @@ export class WebGL2Renderer implements Renderer {
     const d = this.dpr;
     const col = packColor(color, this.alpha);
     if (y1 === y2 || x1 === x2) {
-      // achsparallel → pixelgenaues Rechteck (scharfe Hairline)
+      // axis-aligned → pixel-exact rect (sharp hairline)
       const t = Math.max(1, Math.round(width * d));
       if (y1 === y2) {
         const a = Math.round(Math.min(x1, x2) * d);
@@ -685,7 +685,7 @@ export class WebGL2Renderer implements Renderer {
       if (g === null) {
         g = atlas.get(st, L.graphemes[i], bucket, frac);
         if (L.glyphGen !== atlas.gen) {
-          // Eviction während des Strings → Cache ungültig
+          // eviction during the string → cache invalid
           cache.fill(null);
           L.glyphGen = atlas.gen;
         }
@@ -697,7 +697,7 @@ export class WebGL2Renderer implements Renderer {
       const page = pages[g.page];
       page.lastUsed = frame;
       this.useTex(page.tex, PAGE_SIZE, PAGE_SIZE);
-      const o = this.push(); // kann wachsen → Views danach lesen
+      const o = this.push(); // may grow → read views afterwards
       const ff = this.f32;
       const u = this.u32;
       ff[o] = gx;
@@ -734,7 +734,7 @@ export class WebGL2Renderer implements Renderer {
     return this.te.wrapRuns(str, runs, maxWidth);
   }
 
-  // ---------------------------------------------------------------- Bilder
+  // ---------------------------------------------------------------- Images
 
   loadImage(url: string): ImageHandle {
     return this.images.load(url);

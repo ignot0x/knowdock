@@ -1,13 +1,13 @@
 import type { ImageHandle } from '../contracts';
 
-/** Gemeinsame Bildverwaltung: fetch + createImageBitmap, Ref-Counting pro URL. */
+/** Shared image management: fetch + createImageBitmap, ref counting per URL. */
 export class ImageRec implements ImageHandle {
   ready = false;
   failed = false;
   width = 0;
   height = 0;
   bitmap: ImageBitmap | null = null;
-  /** Renderer-spezifisch (WebGLTexture) */
+  /** Renderer-specific (WebGLTexture) */
   tex: unknown = null;
   refs = 1;
   constructor(

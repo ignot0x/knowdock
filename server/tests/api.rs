@@ -1,4 +1,4 @@
-//! Integrationstests: Seiten, Baum, Suche, Graph, Assets, Export, Events – mit Konten.
+//! Integration tests: pages, tree, search, graph, assets, export, events – with accounts.
 
 mod common;
 
@@ -32,8 +32,8 @@ async fn health_and_unauthenticated() {
 #[tokio::test]
 async fn crud_and_conflict() {
     let a = app().await;
-    let p = a.create(json!({ "title": "Erste", "content": "# Hallo", "icon": "📄" })).await;
-    assert_eq!(p["title"], "Erste");
+    let p = a.create(json!({ "title": "First", "content": "# Hello", "icon": "📄" })).await;
+    assert_eq!(p["title"], "First");
     assert_eq!(p["rev"], 1);
     assert_eq!(p["parentId"], Value::Null);
     assert_eq!(p["hasChildren"], false);
@@ -45,29 +45,29 @@ async fn crud_and_conflict() {
     let pid = id(&p);
 
     let r = a.call("GET", &format!("/api/pages/{pid}"), None).await;
-    assert_eq!(r.json()["content"], "# Hallo");
+    assert_eq!(r.json()["content"], "# Hello");
 
-    let r = a.call("PUT", &format!("/api/pages/{pid}"), Some(json!({ "rev": 1, "content": "neu" }))).await;
+    let r = a.call("PUT", &format!("/api/pages/{pid}"), Some(json!({ "rev": 1, "content": "new" }))).await;
     assert_eq!(r.status, StatusCode::OK);
     let up = r.json();
     assert_eq!(up["rev"], 2);
-    assert_eq!(up["content"], "neu");
-    assert_eq!(up["title"], "Erste");
+    assert_eq!(up["content"], "new");
+    assert_eq!(up["title"], "First");
     assert_eq!(up["icon"], "📄");
 
-    // veralteter rev → 409 mit aktueller Seite
+    // stale rev → 409 with the current page
     let r = a.call("PUT", &format!("/api/pages/{pid}"), Some(json!({ "rev": 1, "title": "x" }))).await;
     assert_eq!(r.status, StatusCode::CONFLICT);
     let body = r.json();
     assert_eq!(body["error"], "conflict");
     assert_eq!(body["page"]["rev"], 2);
-    assert_eq!(body["page"]["content"], "neu");
+    assert_eq!(body["page"]["content"], "new");
 
-    // icon: null entfernt
+    // icon: null removes it
     let r = a.call("PUT", &format!("/api/pages/{pid}"), Some(json!({ "rev": 2, "icon": null }))).await;
     assert_eq!(r.json()["icon"], Value::Null);
 
-    // Kinder + afterId
+    // children + afterId
     let c1 = a.create(json!({ "parentId": pid, "title": "K1" })).await;
     let _c3 = a.create(json!({ "parentId": pid, "title": "K3" })).await;
     a.create(json!({ "parentId": pid, "title": "K2", "afterId": id(&c1) })).await;
@@ -76,11 +76,11 @@ async fn crud_and_conflict() {
     let tree = a.tree().await;
     assert!(tree.iter().any(|p| p["id"] == pid.as_str() && p["hasChildren"] == true));
 
-    // Fehlerfälle
-    assert_eq!(a.call("GET", "/api/pages/unbekannt", None).await.status, StatusCode::NOT_FOUND);
-    let r = a.call("POST", "/api/pages", Some(json!({ "parentId": "gibtsnicht" }))).await;
+    // error cases
+    assert_eq!(a.call("GET", "/api/pages/unknown", None).await.status, StatusCode::NOT_FOUND);
+    let r = a.call("POST", "/api/pages", Some(json!({ "parentId": "nonexistent" }))).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
-    let r = a.call("PUT", &format!("/api/pages/{pid}"), Some(json!({ "title": "ohne rev" }))).await;
+    let r = a.call("PUT", &format!("/api/pages/{pid}"), Some(json!({ "title": "without rev" }))).await;
     assert!(r.status.is_client_error());
     assert_eq!(r.json()["error"], "bad_request");
 }
@@ -94,40 +94,40 @@ async fn move_and_cycles() {
     let a1 = id(&a.create(json!({ "parentId": pa, "title": "A1" })).await);
     let a11 = id(&a.create(json!({ "parentId": a1, "title": "A11" })).await);
 
-    // Zyklen
+    // cycles
     for target in [&pa, &a1, &a11] {
         let r = a.call("POST", &format!("/api/pages/{pa}/move"), Some(json!({ "parentId": target }))).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "move A -> {target}");
     }
 
-    // C vor A
+    // C before A
     let r = a.call("POST", &format!("/api/pages/{pc}/move"), Some(json!({ "parentId": null, "beforeId": pa }))).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["id"], pc.as_str());
     assert!(r.json().get("content").is_none());
     assert_eq!(a.children(None).await, ["C", "A", "B"]);
 
-    // C hinter A
+    // C after A
     a.call("POST", &format!("/api/pages/{pc}/move"), Some(json!({ "parentId": null, "afterId": pa }))).await;
     assert_eq!(a.children(None).await, ["A", "C", "B"]);
 
-    // zwischen afterId und beforeId
+    // between afterId and beforeId
     a.call("POST", &format!("/api/pages/{pb}/move"), Some(json!({ "parentId": null, "afterId": pa, "beforeId": pc })))
         .await;
     assert_eq!(a.children(None).await, ["A", "B", "C"]);
 
-    // B in A hinein (ans Ende), dann vor A1
+    // B into A (at the end), then before A1
     let r = a.call("POST", &format!("/api/pages/{pb}/move"), Some(json!({ "parentId": pa }))).await;
     assert_eq!(r.json()["parentId"], pa.as_str());
     assert_eq!(a.children(Some(&pa)).await, ["A1", "B"]);
     a.call("POST", &format!("/api/pages/{pb}/move"), Some(json!({ "parentId": pa, "beforeId": a1 }))).await;
     assert_eq!(a.children(Some(&pa)).await, ["B", "A1"]);
 
-    // Nachbar unter falschem Parent → 400
+    // neighbor under the wrong parent → 400
     let r = a.call("POST", &format!("/api/pages/{pc}/move"), Some(json!({ "parentId": null, "afterId": a1 }))).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 
-    // A11 nach Root: A1 hat danach keine Kinder mehr
+    // A11 to root: A1 then has no children anymore
     a.call("POST", &format!("/api/pages/{a11}/move"), Some(json!({ "parentId": null }))).await;
     let tree = a.tree().await;
     assert!(tree.iter().any(|p| p["id"] == a1.as_str() && p["hasChildren"] == false));
@@ -142,7 +142,7 @@ async fn delete_restore_purge() {
     let a2 = id(&a.create(json!({ "parentId": pa, "title": "A2" })).await);
     let a21 = id(&a.create(json!({ "parentId": a2, "title": "A21" })).await);
 
-    // A2 einzeln löschen, dann A
+    // delete A2 on its own, then A
     assert_eq!(a.call("DELETE", &format!("/api/pages/{a2}"), None).await.status, StatusCode::NO_CONTENT);
     assert_eq!(a.children(Some(&pa)).await, ["A1"]);
     assert_eq!(a.call("DELETE", &format!("/api/pages/{pa}"), None).await.status, StatusCode::NO_CONTENT);
@@ -157,20 +157,20 @@ async fn delete_restore_purge() {
     assert_eq!(titles, ["A", "A2"]);
     assert!(trash["pages"][0]["role"] == "owner");
 
-    // A2 wiederherstellen: Parent A ist gelöscht → Root, A21 kommt mit
+    // restore A2: parent A is deleted → root, A21 comes along
     let r = a.call("POST", &format!("/api/pages/{a2}/restore"), None).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["parentId"], Value::Null);
     assert_eq!(a.children(None).await, ["A2"]);
     assert_eq!(a.children(Some(&a2)).await, ["A21"]);
 
-    // A wiederherstellen: A1 kommt mit, A2 bleibt in Root
+    // restore A: A1 comes along, A2 stays in root
     let r = a.call("POST", &format!("/api/pages/{pa}/restore"), None).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(a.children(Some(&pa)).await, ["A1"]);
     assert_eq!(a.call("POST", &format!("/api/pages/{pa}/restore"), None).await.status, StatusCode::NOT_FOUND);
 
-    // Purge nur aus dem Papierkorb
+    // purge only from the trash
     assert_eq!(a.call("DELETE", &format!("/api/pages/{a2}/purge"), None).await.status, StatusCode::BAD_REQUEST);
     a.call("DELETE", &format!("/api/pages/{a2}"), None).await;
     assert_eq!(a.call("DELETE", &format!("/api/pages/{a2}/purge"), None).await.status, StatusCode::NO_CONTENT);
@@ -182,25 +182,25 @@ async fn delete_restore_purge() {
 #[tokio::test]
 async fn search_prefix_and_escaping() {
     let a = app().await;
-    a.create(json!({ "title": "Hunde", "content": "Das Hundefutter ist alle. Noch mehr Text hier." })).await;
-    a.create(json!({ "title": "Katzen", "content": "Nichts über Hunde." })).await;
-    let deleted = id(&a.create(json!({ "title": "Gelöscht", "content": "Hundehütte" })).await);
+    a.create(json!({ "title": "Dogs", "content": "The doghouse is empty. More text here." })).await;
+    a.create(json!({ "title": "Cats", "content": "Nothing about dogs. The café is closed." })).await;
+    let deleted = id(&a.create(json!({ "title": "Deleted", "content": "Dog kennel" })).await);
     a.call("DELETE", &format!("/api/pages/{deleted}"), None).await;
 
-    let r = a.call("GET", "/api/search?q=hundef", None).await;
+    let r = a.call("GET", "/api/search?q=dogh", None).await;
     let res = r.json()["results"].as_array().unwrap().clone();
     assert_eq!(res.len(), 1);
-    assert_eq!(res[0]["title"], "Hunde");
+    assert_eq!(res[0]["title"], "Dogs");
     let snip = res[0]["snippet"].as_str().unwrap();
-    assert!(snip.contains("\u{1}Hundefutter\u{2}"), "{snip:?}");
+    assert!(snip.contains("\u{1}doghouse\u{2}"), "{snip:?}");
 
-    let r = a.call("GET", "/api/search?q=hund&limit=1", None).await;
+    let r = a.call("GET", "/api/search?q=dog&limit=1", None).await;
     let res = r.json()["results"].as_array().unwrap().clone();
     assert_eq!(res.len(), 1);
-    assert_eq!(res[0]["title"], "Hunde"); // Titeltreffer gewichtet
+    assert_eq!(res[0]["title"], "Dogs"); // title matches weighted
 
-    // Diakritika
-    let r = a.call("GET", "/api/search?q=uber", None).await;
+    // diacritics
+    let r = a.call("GET", "/api/search?q=cafe", None).await;
     assert_eq!(r.json()["results"].as_array().unwrap().len(), 1);
 
     for q in ["%22", "%22(*)%22", "AND", "NEAR(", "-x", "a%22b", "%20", "*", "x:y", "{}^"] {
@@ -214,43 +214,43 @@ async fn search_prefix_and_escaping() {
 #[tokio::test]
 async fn backlinks_and_graph() {
     let a = app().await;
-    // Link auf noch nicht existierende Seite
-    let src = a.create(json!({ "title": "Quelle", "content": "Siehe [[ziel|das Ziel]] und `[[Code]]`." })).await;
+    // link to a page that does not exist yet
+    let src = a.create(json!({ "title": "Source", "content": "See [[target|the target]] and `[[Code]]`." })).await;
     let src_id = id(&src);
-    let ziel = id(&a.create(json!({ "title": "Ziel" })).await);
+    let target = id(&a.create(json!({ "title": "Target" })).await);
     let code = id(&a.create(json!({ "title": "Code" })).await);
 
-    let r = a.call("GET", &format!("/api/pages/{ziel}/backlinks"), None).await;
+    let r = a.call("GET", &format!("/api/pages/{target}/backlinks"), None).await;
     let pages = r.json()["pages"].as_array().unwrap().clone();
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0]["id"], src_id.as_str());
-    assert!(pages[0]["snippet"].as_str().unwrap().contains("\u{1}[[ziel|das Ziel]]\u{2}"));
+    assert!(pages[0]["snippet"].as_str().unwrap().contains("\u{1}[[target|the target]]\u{2}"));
     let r = a.call("GET", &format!("/api/pages/{code}/backlinks"), None).await;
     assert!(r.json()["pages"].as_array().unwrap().is_empty());
 
     let g = a.call("GET", "/api/graph", None).await.json();
     assert_eq!(g["nodes"].as_array().unwrap().len(), 3);
-    assert!(g["edges"].as_array().unwrap().contains(&json!({ "src": src_id, "dst": ziel, "kind": "link" })));
+    assert!(g["edges"].as_array().unwrap().contains(&json!({ "src": src_id, "dst": target, "kind": "link" })));
 
-    // Umbenennen löst den Link
-    let r = a.call("PUT", &format!("/api/pages/{ziel}"), Some(json!({ "rev": 1, "title": "Anders" }))).await;
+    // renaming breaks the link
+    let r = a.call("PUT", &format!("/api/pages/{target}"), Some(json!({ "rev": 1, "title": "Other" }))).await;
     assert_eq!(r.status, StatusCode::OK);
-    let r = a.call("GET", &format!("/api/pages/{ziel}/backlinks"), None).await;
+    let r = a.call("GET", &format!("/api/pages/{target}/backlinks"), None).await;
     assert!(r.json()["pages"].as_array().unwrap().is_empty());
 
-    // Neue Seite mit passendem Titel übernimmt; Kindkante im Graph
-    let ziel2 = id(&a.create(json!({ "title": "ZIEL", "parentId": ziel })).await);
-    let r = a.call("GET", &format!("/api/pages/{ziel2}/backlinks"), None).await;
+    // a new page with a matching title takes over; child edge in the graph
+    let target2 = id(&a.create(json!({ "title": "TARGET", "parentId": target })).await);
+    let r = a.call("GET", &format!("/api/pages/{target2}/backlinks"), None).await;
     assert_eq!(r.json()["pages"].as_array().unwrap().len(), 1);
     let g = a.call("GET", "/api/graph", None).await.json();
-    assert!(g["edges"].as_array().unwrap().contains(&json!({ "src": ziel, "dst": ziel2, "kind": "child" })));
+    assert!(g["edges"].as_array().unwrap().contains(&json!({ "src": target, "dst": target2, "kind": "child" })));
 
-    // Quelle löschen → keine Backlinks mehr
+    // delete the source → no more backlinks
     a.call("DELETE", &format!("/api/pages/{src_id}"), None).await;
-    let r = a.call("GET", &format!("/api/pages/{ziel2}/backlinks"), None).await;
+    let r = a.call("GET", &format!("/api/pages/{target2}/backlinks"), None).await;
     assert!(r.json()["pages"].as_array().unwrap().is_empty());
-    // Backlinks auf fremde/unbekannte Seite → 404
-    assert_eq!(a.call("GET", "/api/pages/gibtsnicht/backlinks", None).await.status, StatusCode::NOT_FOUND);
+    // backlinks of a foreign/unknown page → 404
+    assert_eq!(a.call("GET", "/api/pages/nonexistent/backlinks", None).await.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -287,14 +287,14 @@ async fn asset_upload_and_get() {
 async fn export_zip_structure() {
     let a = app().await;
     let aid = upload(&a, "image/jpeg", b"jpegdata").await.json()["id"].as_str().unwrap().to_string();
-    let p = id(&a.create(json!({ "title": "Projekt", "content": "root" })).await);
-    a.create(json!({ "title": "Projekt", "content": "dup" })).await;
+    let p = id(&a.create(json!({ "title": "Project", "content": "root" })).await);
+    a.create(json!({ "title": "Project", "content": "dup" })).await;
     a.create(json!({ "title": "a/b", "content": "" })).await;
     a.create(json!({ "title": "", "content": "" })).await;
     let k =
-        id(&a.create(json!({ "parentId": p, "title": "Kind", "content": format!("![x](/api/assets/{aid})") })).await);
-    a.create(json!({ "parentId": k, "title": "Enkel" })).await;
-    let gone = id(&a.create(json!({ "title": "Weg" })).await);
+        id(&a.create(json!({ "parentId": p, "title": "Child", "content": format!("![x](/api/assets/{aid})") })).await);
+    a.create(json!({ "parentId": k, "title": "Grandchild" })).await;
+    let gone = id(&a.create(json!({ "title": "Gone" })).await);
     a.call("DELETE", &format!("/api/pages/{gone}"), None).await;
 
     let r = a.call("GET", "/api/export", None).await;
@@ -304,13 +304,13 @@ async fn export_zip_structure() {
     let mut names: Vec<String> = zip.file_names().map(|n| n.unwrap().to_string()).collect();
     names.sort();
     let expected = [
-        "Ohne Titel.md",
-        "Projekt (2).md",
-        "Projekt.md",
-        "Projekt/",
-        "Projekt/Kind.md",
-        "Projekt/Kind/",
-        "Projekt/Kind/Enkel.md",
+        "Untitled.md",
+        "Project (2).md",
+        "Project.md",
+        "Project/",
+        "Project/Child.md",
+        "Project/Child/",
+        "Project/Child/Grandchild.md",
         "_assets/",
         &format!("_assets/{aid}.jpg"),
         "a_b.md",
@@ -320,10 +320,10 @@ async fn export_zip_structure() {
     assert_eq!(names, expected);
 
     let mut s = String::new();
-    zip.by_name("Projekt/Kind.md").unwrap().read_to_string(&mut s).unwrap();
+    zip.by_name("Project/Child.md").unwrap().read_to_string(&mut s).unwrap();
     assert_eq!(s, format!("![x](../_assets/{aid}.jpg)"));
     let mut s = String::new();
-    zip.by_name("Projekt.md").unwrap().read_to_string(&mut s).unwrap();
+    zip.by_name("Project.md").unwrap().read_to_string(&mut s).unwrap();
     assert_eq!(s, "root");
 }
 
@@ -367,32 +367,32 @@ async fn seed_on_first_setup_only() {
 
     let tree = a.tree().await;
     assert_eq!(tree.len(), 2);
-    assert_eq!(a.children(None).await, ["Willkommen bei knowdock"]);
+    assert_eq!(a.children(None).await, ["Welcome to knowdock"]);
     let welcome = tree.iter().find(|p| p["parentId"].is_null()).unwrap();
     let wid = id(welcome);
-    assert_eq!(a.children(Some(&wid)).await, ["Tastenkürzel"]);
+    assert_eq!(a.children(Some(&wid)).await, ["Keyboard shortcuts"]);
     let content =
         a.call("GET", &format!("/api/pages/{wid}"), None).await.json()["content"].as_str().unwrap().to_string();
-    for needle in ["# ", "- [ ]", "| ", "```", "> [!note]", "[[Tastenkürzel]]"] {
-        assert!(content.contains(needle), "fehlt: {needle}");
+    for needle in ["# ", "- [ ]", "| ", "```", "> [!note]", "[[Keyboard shortcuts]]"] {
+        assert!(content.contains(needle), "missing: {needle}");
     }
     let sc = tree.iter().find(|p| p["parentId"] == wid.as_str()).unwrap();
     let sc_content =
         a.call("GET", &format!("/api/pages/{}", id(sc)), None).await.json()["content"].as_str().unwrap().to_string();
-    for needle in ["Strg+K", "`/`", "Strg+B", "Strg+I", "Strg+U", "Strg+E", "Strg+F", "`[[`", "Text markieren", "F2"] {
-        assert!(sc_content.contains(needle), "fehlt: {needle}");
+    for needle in ["Ctrl+K", "`/`", "Ctrl+B", "Ctrl+I", "Ctrl+U", "Ctrl+E", "Ctrl+F", "`[[`", "Select text", "F2"] {
+        assert!(sc_content.contains(needle), "missing: {needle}");
     }
-    assert!(sc_content.contains("Formatierungsleiste"));
+    assert!(sc_content.contains("Formatting toolbar"));
     let bl = a.call("GET", &format!("/api/pages/{}/backlinks", id(sc)), None).await.json();
     assert_eq!(bl["pages"][0]["id"], wid.as_str());
 
-    // alles löschen → Neustart legt nichts neu an
+    // delete everything → a restart creates nothing new
     a.call("DELETE", &format!("/api/pages/{wid}"), None).await;
     a.call("DELETE", &format!("/api/pages/{wid}/purge"), None).await;
     let mut b = open(dir, false);
     b.cookie = a.cookie.clone();
     assert!(b.tree().await.is_empty());
-    // zweites Setup ist nicht mehr möglich
+    // a second setup is no longer possible
     assert_eq!(b.setup("x@y.de", "X", ADMIN_PW).await.status, StatusCode::CONFLICT);
 }
 
@@ -400,30 +400,30 @@ async fn seed_on_first_setup_only() {
 async fn v1_data_is_adopted_by_first_admin() {
     let dir = Arc::new(tempfile::tempdir().unwrap());
     let a = open(dir, false);
-    // v1-Daten: Seiten und Assets ohne Besitzer
+    // v1 data: pages and assets without an owner
     a.state
         .db
         .blocking_write(|c| {
             c.execute_batch(
                 "INSERT INTO pages (id, parent_id, title, title_norm, content, sort_key, rev, created, updated) \
-                 VALUES ('p1', NULL, 'Alt', 'alt', 'alter Inhalt', 'a0', 1, 1, 1); \
+                 VALUES ('p1', NULL, 'Old', 'old', 'old content', 'a0', 1, 1, 1); \
                  INSERT INTO assets (id, mime, size, created) VALUES ('01900000-0000-7000-8000-0000000000a1', 'image/png', 3, 1);",
             )?;
             Ok(())
         })
         .unwrap();
     std::fs::write(a.dir.path().join("assets").join("01900000-0000-7000-8000-0000000000a1"), b"png").unwrap();
-    // ohne Konto ist nichts sichtbar
+    // without an account nothing is visible
     assert_eq!(a.call("GET", "/api/tree", None).await.status, StatusCode::UNAUTHORIZED);
     let mut a = a;
     let r = a.setup("admin@test.de", "Admin", ADMIN_PW).await;
     assert_eq!(r.status, StatusCode::CREATED);
     let tree = a.tree().await;
-    assert_eq!(tree.len(), 1, "keine zusätzlichen Startseiten, wenn schon Daten da sind");
-    assert_eq!(tree[0]["title"], "Alt");
+    assert_eq!(tree.len(), 1, "no additional starter pages when data already exists");
+    assert_eq!(tree[0]["title"], "Old");
     assert_eq!(tree[0]["role"], "owner");
     assert_eq!(tree[0]["ownerId"], r.json()["id"]);
-    // Asset gehört jetzt dem Admin (lesbar auch ohne Seitenreferenz)
+    // the asset now belongs to the admin (readable even without a page reference)
     let res = a.call("GET", "/api/assets/01900000-0000-7000-8000-0000000000a1", None).await;
     assert_eq!(res.status, StatusCode::OK);
     assert_eq!(res.bytes, b"png");
@@ -435,10 +435,10 @@ async fn asset_cleanup() {
     let used = up(&a, b"used").await;
     let unused = up(&a, b"unused").await;
     let in_trash = up(&a, b"trash").await;
-    a.create(json!({ "title": "Nutzt", "content": format!("![](/api/assets/{used})") })).await;
-    let t = id(&a.create(json!({ "title": "Müll", "content": format!("![](/api/assets/{in_trash})") })).await);
+    a.create(json!({ "title": "Uses", "content": format!("![](/api/assets/{used})") })).await;
+    let t = id(&a.create(json!({ "title": "Junk", "content": format!("![](/api/assets/{in_trash})") })).await);
     a.call("DELETE", &format!("/api/pages/{t}"), None).await;
-    // verwaiste Datei ohne DB-Eintrag
+    // orphaned file without a DB entry
     let stray = a.dir.path().join("assets").join("stray.part");
     std::fs::write(&stray, b"x").unwrap();
 
@@ -447,12 +447,12 @@ async fn asset_cleanup() {
         async move { a.call("GET", &format!("/api/assets/{id}"), None).await.status }
     };
 
-    // jünger als 24 h: nichts wird gelöscht
+    // younger than 24 h: nothing is deleted
     assert_eq!(knowdock::assets::cleanup(&a.state, knowdock::assets::ORPHAN_MIN_AGE_MS).await.unwrap(), 0);
     assert_eq!(status(unused.clone()).await, StatusCode::OK);
     assert!(stray.exists());
 
-    // ohne Mindestalter: nur das unreferenzierte Asset + verwaiste Datei
+    // without a minimum age: only the unreferenced asset + orphaned file
     assert_eq!(knowdock::assets::cleanup(&a.state, 0).await.unwrap(), 1);
     assert_eq!(status(unused.clone()).await, StatusCode::NOT_FOUND);
     assert!(!a.dir.path().join("assets").join(&unused).exists());
@@ -460,7 +460,7 @@ async fn asset_cleanup() {
     assert_eq!(status(used.clone()).await, StatusCode::OK);
     assert_eq!(status(in_trash.clone()).await, StatusCode::OK);
 
-    // Purge räumt alte, nicht mehr referenzierte Assets auf
+    // purge cleans up old, no longer referenced assets
     a.state
         .db
         .write(|c| {
@@ -493,12 +493,12 @@ async fn shares_require_owner_and_existing_user() {
     assert_eq!(r.json()["shares"][0]["email"], "b@test.de");
     assert_eq!(r.json()["shares"][0]["role"], "read");
 
-    // Rolle ändern
+    // change role
     let r = a.call("PUT", &format!("/api/pages/{p}/shares"), Some(json!({ "email": "b@test.de", "role": "edit" }))).await;
     assert_eq!(r.json()["shares"].as_array().unwrap().len(), 1);
     assert_eq!(r.json()["shares"][0]["role"], "edit");
 
-    // unbekannte E-Mail, sich selbst, ungültige Rolle
+    // unknown email, yourself, invalid role
     let r = a.call("PUT", &format!("/api/pages/{p}/shares"), Some(json!({ "email": "x@y.de", "role": "read" }))).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert_eq!(r.json()["error"], "user_not_found");
@@ -507,13 +507,13 @@ async fn shares_require_owner_and_existing_user() {
     let r = a.call("PUT", &format!("/api/pages/{p}/shares"), Some(json!({ "email": "b@test.de", "role": "owner" }))).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 
-    // Nicht-Owner darf Freigaben weder sehen noch ändern
+    // a non-owner may neither see nor change shares
     let r = b.call("GET", &format!("/api/pages/{p}/shares"), None).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     let r = b.call("PUT", &format!("/api/pages/{p}/shares"), Some(json!({ "email": "b@test.de", "role": "read" }))).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 
-    // Entfernen
+    // remove
     let bu = b.call("GET", "/api/me", None).await.json()["user"]["id"].as_str().unwrap().to_string();
     let r = a.call("DELETE", &format!("/api/pages/{p}/shares/{bu}"), None).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
@@ -531,7 +531,7 @@ async fn me_reports_user_and_setup_state() {
     assert_eq!(me["setup"], false);
     assert_eq!(me["user"]["email"], "admin@test.de");
     assert_eq!(me["user"]["name"], "Admin");
-    // ohne Cookie: kein Benutzer, aber nie 401
+    // without a cookie: no user, but never 401
     let anon = a.anon();
     let r = anon.call("GET", "/api/me", None).await;
     assert_eq!(r.status, StatusCode::OK);

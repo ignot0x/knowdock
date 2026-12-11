@@ -1,13 +1,13 @@
 /**
- * Zeilenbasierter, inkrementeller Block-Parser.
+ * Line-based, incremental block parser.
  *
- * Ein Block deckt einen zusammenhängenden Zeilenbereich ab. Einzeilige Blöcke: Absatz, Überschrift,
- * Listeneintrag (Bullet/Nummer/Checkbox), Bild, Trennlinie, Leerzeile. Mehrzeilig: Code (Fence),
- * Zitat, Callout, Tabelle.
+ * A block covers a contiguous range of lines. Single-line blocks: paragraph, heading,
+ * list item (bullet/numbered/checkbox), image, divider, blank line. Multi-line: code (fence),
+ * quote, callout, table.
  *
- * Inkrementell: `reparse()` parst ab dem Block vor der Änderung neu, bis eine neue Blockgrenze wieder
- * mit einer alten (verschobenen) Grenze hinter der Änderung zusammenfällt. Unveränderte Block-Objekte
- * bleiben erhalten (damit bleiben ihre Layout-Caches gültig).
+ * Incremental: `reparse()` re-parses from the block before the change until a new block boundary
+ * coincides with an old (shifted) boundary behind the change. Unchanged block objects are
+ * kept (so that their layout caches stay valid).
  */
 
 export type BlockType =
@@ -16,25 +16,25 @@ export type BlockType =
 
 export interface Block {
   type: BlockType;
-  /** erste Zeile (Index in doc.lines) */
+  /** first line (index in doc.lines) */
   start: number;
-  /** Anzahl Zeilen */
+  /** number of lines */
   count: number;
-  /** heading: 1-6; Listen: Verschachtelungstiefe (0 = oberste Ebene) */
+  /** heading: 1-6; lists: nesting depth (0 = top level) */
   level: number;
-  /** Listen: Einrückungsbreite in Spalten (Tab = 4) */
+  /** lists: indentation width in columns (tab = 4) */
   indent: number;
-  /** Länge des Präfixes der ersten Zeile (Listen-Marker, `## `, `> `) */
+  /** length of the prefix of the first line (list marker, `## `, `> `) */
   prefix: number;
-  /** Checkbox angehakt */
+  /** checkbox checked */
   checked: boolean;
-  /** Code: Sprache; Callout: Typ (klein); Bild: URL; Ordered: Marker-Text */
+  /** code: language; callout: type (lowercase); image: URL; ordered: marker text */
   info: string;
-  /** Code-Fence geschlossen? */
+  /** code fence closed? */
   closed: boolean;
-  /** Layout-Cache (gehört der UI) */
+  /** layout cache (belongs to the UI) */
   lay: unknown;
-  /** Höhe in px (Layout oder Schätzung), < 0 = unbekannt */
+  /** height in px (layout or estimate), < 0 = unknown */
   height: number;
 }
 
@@ -55,7 +55,7 @@ export function isListType(t: BlockType): boolean {
   return t === 'bullet' || t === 'ordered' || t === 'task';
 }
 
-/** Beginnt die Zeile mit einem Block-Marker (Überschrift, Liste, Zitat, Fence, Tabelle, HR)? */
+/** Does the line start with a block marker (heading, list, quote, fence, table, HR)? */
 export function startsBlock(line: string): boolean {
   return RE_BLOCK_START.test(line);
 }
@@ -64,7 +64,7 @@ function mk(type: BlockType, start: number, count: number): Block {
   return { type, start, count, level: 0, indent: 0, prefix: 0, checked: false, info: '', closed: false, lay: null, height: -1 };
 }
 
-/** Einrückungsbreite (Tab = bis zum nächsten Vielfachen von 4) */
+/** Indentation width (tab = up to the next multiple of 4) */
 export function indentWidth(ws: string): number {
   let w = 0;
   for (let i = 0; i < ws.length; i++) w = ws.charCodeAt(i) === 9 ? (w + 4) - (w % 4) : w + 1;
@@ -75,7 +75,7 @@ export function isTableDelim(line: string): boolean {
   return line.indexOf('|') >= 0 && line.indexOf('-') >= 0 && RE_DELIM.test(line);
 }
 
-/** Parst genau einen Block ab Zeile i, hängt ihn an out und gibt die nächste Zeile zurück. */
+/** Parses exactly one block from line i, appends it to out and returns the next line. */
 function parseOne(lines: string[], i: number, st: number[], out: Block[]): number {
   const s = lines[i];
   let m: RegExpExecArray | null;
@@ -86,7 +86,7 @@ function parseOne(lines: string[], i: number, st: number[], out: Block[]): numbe
     return i + 1;
   }
 
-  // Liste zuerst prüfen (aber Trennlinie "- - -" / "***" hat Vorrang)
+  // check list first (but divider "- - -" / "***" takes precedence)
   if (!RE_HR.test(s) && (m = RE_LIST.exec(s))) {
     const ws = m[1];
     const marker = m[2];
@@ -184,7 +184,7 @@ export function parseBlocks(lines: string[]): Block[] {
   return out;
 }
 
-/** Index des Blocks, der Zeile `line` enthält (bzw. letzter Block mit start <= line). */
+/** Index of the block that contains line `line` (or the last block with start <= line). */
 export function findBlock(blocks: Block[], line: number): number {
   let lo = 0;
   let hi = blocks.length - 1;
@@ -197,19 +197,19 @@ export function findBlock(blocks: Block[], line: number): number {
 }
 
 export interface ReparseResult {
-  /** Index des ersten ersetzten Blocks */
+  /** index of the first replaced block */
   from: number;
-  /** Anzahl entfernter alter Blöcke */
+  /** number of removed old blocks */
   removed: number;
-  /** Anzahl eingefügter neuer Blöcke */
+  /** number of inserted new blocks */
   added: number;
 }
 
 /**
- * Aktualisiert `blocks` in-place nach einer Änderung.
- * @param editStart erste geänderte Zeile
- * @param oldEditEnd letzte betroffene Zeile im alten Dokument (inklusive)
- * @param newEditEnd letzte betroffene Zeile im neuen Dokument (inklusive)
+ * Updates `blocks` in place after a change.
+ * @param editStart first changed line
+ * @param oldEditEnd last affected line in the old document (inclusive)
+ * @param newEditEnd last affected line in the new document (inclusive)
  */
 export function reparse(blocks: Block[], lines: string[], editStart: number, oldEditEnd: number, newEditEnd: number): ReparseResult {
   if (blocks.length === 0) {
@@ -233,8 +233,8 @@ export function reparse(blocks: Block[], lines: string[], editStart: number, old
       const oldLine = i - delta;
       while (j < blocks.length && blocks[j].start < oldLine) j++;
       if (j < blocks.length && blocks[j].start === oldLine) {
-        // Listen-Ebenen hängen vom Stack ab: nur synchronisieren, wenn alter und neuer Stack gleich (leer) sind
-        // oder der Block gar kein Listeneintrag ist (der Stack wird dann ohnehin zurückgesetzt).
+        // list levels depend on the stack: only synchronize if old and new stack are the same (empty)
+        // or the block is not a list item at all (the stack is reset anyway in that case).
         const ob = blocks[j];
         if (!isListType(ob.type) || (st.length === 0 && (j === 0 || !isListType(blocks[j - 1].type)))) {
           synced = true;
@@ -246,7 +246,7 @@ export function reparse(blocks: Block[], lines: string[], editStart: number, old
   }
   if (!synced) j = blocks.length;
 
-  // Unveränderte Blöcke vor der Änderung wiederverwenden (Layout-Cache bleibt erhalten)
+  // reuse unchanged blocks before the change (layout cache is kept)
   let p = bi;
   for (let k = 0; k < fresh.length; k++) {
     const nb = fresh[k];
@@ -271,7 +271,7 @@ export function reparse(blocks: Block[], lines: string[], editStart: number, old
   return { from: bi, removed, added: fresh.length };
 }
 
-/** Präfix einer Zitat-Zeile (`> `) */
+/** Prefix of a quote line (`> `) */
 export function quotePrefixLen(line: string): number {
   const m = RE_QUOTE_PREFIX.exec(line);
   return m ? m[0].length : 0;
@@ -282,7 +282,7 @@ export function calloutPrefixLen(line: string): number {
   return m ? m[0].length : 0;
 }
 
-/** Bild-Zeile: [alt, url] */
+/** Image line: [alt, url] */
 export function parseImageLine(line: string): [string, string] | null {
   const m = RE_IMAGE.exec(line);
   return m ? [m[1], m[2]] : null;

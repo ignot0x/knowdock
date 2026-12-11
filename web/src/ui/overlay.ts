@@ -1,6 +1,6 @@
 /**
- * Overlay-Registrierung für Menüs, Dialoge, Palette und Einstellungen: Overlays werden direkt
- * gezeichnet (kein Einblend-Effekt).
+ * Overlay registry for menus, dialogs, palette and settings: overlays are drawn directly
+ * (no fade-in effect).
  */
 import type { Renderer } from '../contracts';
 import { invalidate } from '../core/scheduler';
@@ -11,19 +11,19 @@ export class OverlayFx {
 
   constructor(private r: Renderer, private ui: UI) {}
 
-  /** Overlay öffnen: ab jetzt zeichnet draw(). */
+  /** Open an overlay: draw() renders it from now on. */
   open(key: object, draw: (r: Renderer, ui: UI) => void): void {
     this.map.set(key, draw);
     invalidate();
   }
 
-  /** Overlay schließen. */
+  /** Close an overlay. */
   close(key: object): void {
     this.map.delete(key);
     invalidate();
   }
 
-  /** Aktives Overlay zeichnen. */
+  /** Draw the active overlay. */
   draw(key: object): void {
     this.map.get(key)?.(this.r, this.ui);
   }

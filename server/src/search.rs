@@ -1,4 +1,4 @@
-//! Volltextsuche (FTS5), Backlinks und Graph – jeweils nur über zugängliche Seiten.
+//! Full-text search (FTS5), backlinks and graph – each only over accessible pages.
 
 use std::collections::{HashMap, HashSet};
 
@@ -24,7 +24,7 @@ pub struct Hit {
     pub snippet: String,
 }
 
-/// Baut eine sichere FTS5-Query: jedes Wort wird als Phrase mit Präfix-Stern gequotet.
+/// Builds a safe FTS5 query: each word is quoted as a phrase with a prefix star.
 pub fn fts_query(q: &str) -> Option<String> {
     let parts: Vec<String> = q
         .split_whitespace()
@@ -35,7 +35,7 @@ pub fn fts_query(q: &str) -> Option<String> {
     if parts.is_empty() { None } else { Some(parts.join(" ")) }
 }
 
-/// Volltextsuche über Titel + Inhalt aller Seiten, auf die `user_id` zugreifen darf.
+/// Full-text search over title + content of all pages that `user_id` may access.
 pub fn search_in(c: &Connection, user_id: &str, q: &str, limit: i64) -> ApiResult<Vec<Hit>> {
     let Some(fq) = fts_query(q) else {
         return Ok(Vec::new());
@@ -56,8 +56,8 @@ pub fn search_in(c: &Connection, user_id: &str, q: &str, limit: i64) -> ApiResul
     Ok(match run() {
         Ok(v) => v,
         Err(e) => {
-            // Sollte dank Escaping nicht passieren – lieber leer als 500.
-            tracing::warn!(error = %e, "fts-query fehlgeschlagen");
+            // Should not happen thanks to escaping – better empty than 500.
+            tracing::warn!(error = %e, "fts query failed");
             Vec::new()
         }
     })
@@ -107,7 +107,7 @@ fn collapse_ws(s: &str, out: &mut String) {
     }
 }
 
-/// Kontext um den ersten Wikilink auf `target_norm`, Link markiert mit \u0001…\u0002.
+/// Context around the first wikilink to `target_norm`, link marked with \u0001…\u0002.
 pub fn link_snippet(content: &str, target_norm: &str) -> String {
     const CTX: usize = 60;
     let Some(link) = wikilink::parse(content).into_iter().find(|l| wikilink::norm(l.target) == target_norm) else {
@@ -133,7 +133,7 @@ pub fn link_snippet(content: &str, target_norm: &str) -> String {
     out
 }
 
-/// Seiten, die auf `id` verlinken – nur solche, auf die `user_id` zugreifen darf.
+/// Pages linking to `id` – only those that `user_id` may access.
 pub fn backlinks_in(c: &Connection, user_id: &str, id: &str) -> ApiResult<Vec<Hit>> {
     acl::role_or_404(c, user_id, id)?;
     let sql = format!(
@@ -159,7 +159,7 @@ pub async fn backlinks(
     Ok(Json(json!({ "pages": pages })))
 }
 
-/// Graph über alle zugänglichen Seiten (Kanten nur zwischen zugänglichen Seiten).
+/// Graph over all accessible pages (edges only between accessible pages).
 pub fn graph_in(c: &Connection, user_id: &str) -> ApiResult<Value> {
     let node_sql = format!(
         "{SHARED_CTE}SELECT p.id, p.title, p.parent_id FROM pages p WHERE p.deleted_at IS NULL AND {ACCESSIBLE}"
@@ -180,7 +180,7 @@ pub fn graph_in(c: &Connection, user_id: &str) -> ApiResult<Value> {
             nodes.push(json!({ "id": id, "title": r.get::<_, String>(1)?, "parentId": parent }));
         }
     }
-    // Kindkanten nur zwischen Seiten, die beide sichtbar sind.
+    // Child edges only between pages that are both visible.
     edges.retain(|e| {
         let src = e["src"].as_str().unwrap_or_default();
         let dst = e["dst"].as_str().unwrap_or_default();
@@ -224,8 +224,8 @@ mod tests {
 
     #[test]
     fn snippet_marks_link() {
-        let s = link_snippet("Hallo  \n Welt [[Ziel|x]] und mehr", "ziel");
-        assert_eq!(s, "Hallo Welt \u{1}[[Ziel|x]]\u{2} und mehr");
+        let s = link_snippet("Hello  \n world [[Target|x]] and more", "target");
+        assert_eq!(s, "Hello world \u{1}[[Target|x]]\u{2} and more");
         let long = format!("{}[[ä]]{}", "ö".repeat(100), "ü".repeat(100));
         let s = link_snippet(&long, "ä");
         assert!(s.starts_with('…') && s.ends_with('…') && s.contains("\u{1}[[ä]]\u{2}"));

@@ -1,5 +1,5 @@
-//! SQLite-Zugriff: eine Writer-Connection hinter Mutex, kleiner Read-Pool.
-//! Alle Zugriffe laufen über `spawn_blocking`, der async-Runtime wird nie blockiert.
+//! SQLite access: one writer connection behind a mutex, small read pool.
+//! All access goes through `spawn_blocking`; the async runtime is never blocked.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -54,7 +54,7 @@ impl Db {
         })
     }
 
-    /// Synchroner Schreibzugriff (nur für Start-Initialisierung, nicht im async-Kontext verwenden).
+    /// Synchronous write access (only for startup initialization, do not use in an async context).
     pub fn blocking_write<T>(&self, f: impl FnOnce(&Transaction) -> ApiResult<T>) -> ApiResult<T> {
         let mut conn = lock(&self.inner.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -63,7 +63,7 @@ impl Db {
         Ok(r)
     }
 
-    /// Lesezugriff in einer (konsistenten) Lese-Transaktion.
+    /// Read access in a (consistent) read transaction.
     pub async fn read<T, F>(&self, f: F) -> ApiResult<T>
     where
         T: Send + 'static,
@@ -89,10 +89,10 @@ impl Db {
             result
         })
         .await
-        .map_err(|e| ApiError::internal(format!("Task-Fehler: {e}")))?
+        .map_err(|e| ApiError::internal(format!("Task error: {e}")))?
     }
 
-    /// Schreibzugriff in einer IMMEDIATE-Transaktion (Commit bei `Ok`).
+    /// Write access in an IMMEDIATE transaction (commit on `Ok`).
     pub async fn write<T, F>(&self, f: F) -> ApiResult<T>
     where
         T: Send + 'static,
@@ -107,11 +107,11 @@ impl Db {
             Ok(r)
         })
         .await
-        .map_err(|e| ApiError::internal(format!("Task-Fehler: {e}")))?
+        .map_err(|e| ApiError::internal(format!("Task error: {e}")))?
     }
 }
 
-/// Schema-Migrationen (Index = `user_version`). Werden in der Reihenfolge angewendet.
+/// Schema migrations (index = `user_version`). Applied in order.
 pub const MIGRATIONS: &[&str] = &[
     // v1
     r#"
@@ -172,7 +172,7 @@ pub const MIGRATIONS: &[&str] = &[
         INSERT INTO pages_fts(rowid, title, content) VALUES (new.rid, new.title, new.content);
     END;
     "#,
-    // v2: Sessions an Passwort-Fingerprint binden, Metadaten (Installations-Salt, Seed-Flag)
+    // v2: bind sessions to the password fingerprint, metadata (installation salt, seed flag)
     r#"
     ALTER TABLE sessions ADD COLUMN fp TEXT NOT NULL DEFAULT '';
     CREATE TABLE meta (
@@ -180,8 +180,8 @@ pub const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     ) WITHOUT ROWID;
     "#,
-    // v3 (API v2): Mehrbenutzer – Benutzer, Sessions, Einladungen, Reset-Links, 2FA-Tickets,
-    // Backup-Codes, Freigaben, API-Tokens; Seiten/Assets bekommen einen Besitzer.
+    // v3 (API v2): multi-user – users, sessions, invites, reset links, 2FA tickets,
+    // backup codes, shares, API tokens; pages/assets get an owner.
     r#"
     DROP TABLE sessions;
     DELETE FROM meta WHERE key = 'salt';
@@ -269,7 +269,7 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", (i + 1) as i64)?;
         tx.commit()?;
-        tracing::info!(version = i + 1, "migration angewendet");
+        tracing::info!(version = i + 1, "migration applied");
     }
     Ok(())
 }

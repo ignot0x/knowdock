@@ -1,8 +1,8 @@
-//! Live-Updates per Server-Sent Events (tokio broadcast).
+//! Live updates via server-sent events (tokio broadcast).
 //!
-//! Gesendet wird ein Roh-Event an alle Verbindungen; jede Verbindung filtert und rendert
-//! ihn für ihren Benutzer (nur zugängliche Seiten, Rolle und sichtbarer Parent sind
-//! benutzerabhängig).
+//! A raw event is sent to all connections; each connection filters and renders
+//! it for its user (only accessible pages; role and visible parent are
+//! user-dependent).
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -20,19 +20,19 @@ use crate::acl;
 use crate::auth::{AuthUser, Credentials, credentials_still_valid};
 use crate::model;
 
-/// Roh-Event (vor der Filterung pro Verbindung).
+/// Raw event (before per-connection filtering).
 #[derive(Clone, Debug)]
 pub enum Ev {
-    /// Seite erstellt/geändert/verschoben.
+    /// Page created/modified/moved.
     Page { id: String, origin: Option<String> },
-    /// `only`: nur an diese Benutzer zustellen (ohne DB-Prüfung) – für endgültig gelöschte Seiten.
+    /// `only`: deliver only to these users (without DB check) – for permanently deleted pages.
     Deleted { ids: Vec<String>, origin: Option<String>, only: Option<Vec<String>> },
     Restored { ids: Vec<String>, origin: Option<String> },
-    /// Freigaben der genannten Benutzer haben sich geändert → Baum neu laden.
+    /// Shares of the listed users have changed → reload the tree.
     Access { users: Vec<String>, origin: Option<String> },
 }
 
-/// Änderung, die nach dem Commit als Event gesendet wird.
+/// Change that is sent as an event after the commit.
 #[derive(Debug, Clone)]
 pub enum Change {
     Page(String),
@@ -51,7 +51,7 @@ impl Default for Events {
     }
 }
 
-/// `X-Client-Id` des Requests (für `origin` im Event).
+/// `X-Client-Id` of the request (for `origin` in the event).
 pub fn origin(headers: &HeaderMap) -> Option<String> {
     headers
         .get("x-client-id")
@@ -66,7 +66,7 @@ impl Events {
     }
 
     fn send(&self, ev: Ev) {
-        // Fehler = keine Empfänger, egal.
+        // Error = no receivers, doesn't matter.
         let _ = self.tx.send(Arc::new(ev));
     }
 
@@ -78,7 +78,7 @@ impl Events {
         self.send(Ev::Deleted { ids: ids.to_vec(), origin: origin.map(str::to_owned), only: None });
     }
 
-    /// `deleted` gezielt an bestimmte Benutzer (Seiten existieren nicht mehr in der DB).
+    /// `deleted` targeted at specific users (the pages no longer exist in the DB).
     pub fn deleted_for(&self, ids: &[String], users: &[String], origin: Option<&str>) {
         self.send(Ev::Deleted { ids: ids.to_vec(), origin: origin.map(str::to_owned), only: Some(users.to_vec()) });
     }
@@ -109,7 +109,7 @@ fn payload(mut v: Value, origin: &Option<String>) -> String {
     v.to_string()
 }
 
-/// Rendert ein Roh-Event für einen Benutzer; `None`, wenn es für ihn nicht relevant ist.
+/// Renders a raw event for a user; `None` if it is not relevant to them.
 async fn render(st: &AppState, user_id: &str, ev: &Ev) -> Option<String> {
     match ev {
         Ev::Page { id, origin } => {
@@ -120,7 +120,7 @@ async fn render(st: &AppState, user_id: &str, ev: &Ev) -> Option<String> {
         Ev::Deleted { ids, origin, only } => {
             let (uid, ids) = (user_id.to_owned(), ids.clone());
             let visible: Vec<String> = match only {
-                // gezieltes Event: keine DB-Prüfung möglich (Seiten sind schon gelöscht)
+                // targeted event: no DB check possible (pages are already deleted)
                 Some(users) if users.iter().any(|u| u == user_id) => ids,
                 Some(_) => return None,
                 None => st.db.read(move |c| Ok(acl::filter_accessible(c, &uid, &ids)?)).await.ok()?,
@@ -149,8 +149,8 @@ async fn render(st: &AppState, user_id: &str, ev: &Ev) -> Option<String> {
     }
 }
 
-/// Zugangsdaten einer SSE-Verbindung werden regelmäßig neu geprüft: nach Logout,
-/// Passwortwechsel, Reset oder Token-Widerruf endet der Stream.
+/// The credentials of an SSE connection are rechecked regularly: after logout,
+/// password change, reset or token revocation the stream ends.
 const REAUTH_INTERVAL: Duration = Duration::from_secs(60);
 
 pub async fn sse(
@@ -176,7 +176,7 @@ pub async fn sse(
                             return Some((Ok(Event::default().data(data)), (rx, st, uid, creds, checked)));
                         }
                     }
-                    // Bei Überlauf Stream beenden: Client verbindet neu und lädt den Baum frisch.
+                    // On overflow end the stream: the client reconnects and reloads the tree fresh.
                     Some(Err(broadcast::error::RecvError::Lagged(_)))
                     | Some(Err(broadcast::error::RecvError::Closed)) => return None,
                     None => {

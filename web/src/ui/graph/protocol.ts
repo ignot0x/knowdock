@@ -1,7 +1,7 @@
-/** Nachrichten zwischen GraphView (Main) und Layout-Worker. */
+/** Messages between GraphView (main) and the layout worker. */
 export type ToWorker =
   | { type: 'init'; n: number; src: Int32Array; dst: Int32Array; kind: Uint8Array; pos: Float32Array | null; alpha: number }
-  /** Positions-Buffer zur Wiederverwendung zurückgeben (Transferable) */
+  /** Return the positions buffer for reuse (transferable) */
   | { type: 'buf'; buf: Float32Array }
   | { type: 'stop' };
 

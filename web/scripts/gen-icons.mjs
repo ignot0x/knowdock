@@ -1,5 +1,5 @@
-// Erzeugt web/public/icons/{icon.svg,icon-192.png,icon-512.png,maskable-512.png} ohne npm-Pakete.
-// Aufruf: node gen-icons.mjs <ziel-ordner>
+// Generates web/public/icons/{icon.svg,icon-192.png,icon-512.png,maskable-512.png} without npm packages.
+// Usage: node gen-icons.mjs <target-folder>
 import { deflateSync } from 'node:zlib';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,13 +7,13 @@ import { join } from 'node:path';
 const out = process.argv[2];
 const BG = [0x0e, 0x0f, 0x11];
 const ACC = [0xc6, 0xff, 0x3d];
-// Block-Monogramm „k" auf 5×7-Raster (1 = Akzent)
+// Block monogram "k" on a 5×7 grid (1 = accent)
 const K = ['10000', '10000', '10011', '10110', '11100', '10110', '10011'];
 
-/** Rechtecke in Icon-Koordinaten (0..1) – gemeinsame Quelle für SVG und PNG */
+/** Rectangles in icon coordinates (0..1) – shared source for SVG and PNG */
 function rects(safe) {
   const cols = 5, rows = 7;
-  const cell = safe / rows; // Höhe füllt die sichere Zone
+  const cell = safe / rows; // height fills the safe zone
   const w = cols * cell, h = rows * cell;
   const x0 = (1 - w) / 2, y0 = (1 - h) / 2;
   const r = [];
@@ -61,7 +61,7 @@ function png(size, safe) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // Bit-Tiefe
+  ihdr[8] = 8; // bit depth
   ihdr[9] = 2; // RGB
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -74,6 +74,6 @@ function png(size, safe) {
 writeFileSync(join(out, 'icon.svg'), svg(0.62));
 writeFileSync(join(out, 'icon-192.png'), png(192, 0.62));
 writeFileSync(join(out, 'icon-512.png'), png(512, 0.62));
-// maskable: Motiv innerhalb der 80-%-Safe-Zone, kleiner
+// maskable: motif inside the 80% safe zone, smaller
 writeFileSync(join(out, 'maskable-512.png'), png(512, 0.5));
 console.log('ok');

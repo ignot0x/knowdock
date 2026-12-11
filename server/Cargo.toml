@@ -37,7 +37,7 @@ opt-level = 3
 strip = true
 panic = "abort"
 
-# Argon2/SQLite auch in Debug/Test optimiert bauen (sonst sehr langsam)
+# Build Argon2/SQLite optimized in debug/test too (very slow otherwise)
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]

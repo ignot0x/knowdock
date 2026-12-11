@@ -1,8 +1,8 @@
 /**
- * Immediate-Mode-UI-Schicht: Hit-Regionen (pro Frame neu registriert, aus Pool), Hover, aktive
- * Pointer-Capture, Mehrfachklicks, Long-Press, Touch-Scroll-Übergabe, Cursor-Style auf dem Canvas.
+ * Immediate-mode UI layer: hit regions (re-registered every frame, pooled), hover, active
+ * pointer capture, multi-clicks, long press, touch scroll handoff, cursor style on the canvas.
  *
- * Hit-Tests nutzen die Regionen des letzten gezeichneten Frames (klassisches IMGUI).
+ * Hit tests use the regions of the last drawn frame (classic IMGUI).
  */
 import type { Renderer } from '../contracts';
 import { invalidate } from '../core/scheduler';
@@ -13,30 +13,30 @@ export interface UIEvent {
   type: EvType;
   x: number;
   y: number;
-  /** relativ zur Region */
+  /** relative to the region */
   rx: number;
   ry: number;
   button: number;
   shift: boolean;
-  /** Strg oder Cmd */
+  /** Ctrl or Cmd */
   mod: boolean;
   alt: boolean;
-  /** 1, 2, 3 bei Mehrfachklick */
+  /** 1, 2, 3 on multi-click */
   clicks: number;
   touch: boolean;
   dx: number;
   dy: number;
-  /** Bewegung seit 'down' */
+  /** Movement since 'down' */
   totalDx: number;
   totalDy: number;
-  /** WheelEvent.deltaMode: 0 = Pixel (Touchpad), 1 = Zeilen (Mausrad), 2 = Seiten */
+  /** WheelEvent.deltaMode: 0 = pixels (touchpad), 1 = lines (mouse wheel), 2 = pages */
   deltaMode: number;
 }
 
-/** Langlebiges Objekt, das Ereignisse für Regionen empfängt. Rückgabe true = verarbeitet. */
+/** Long-lived object that receives events for regions. Returns true = handled. */
 export interface Handler {
   ev(e: UIEvent, arg: unknown): boolean | void;
-  /** optional: Cursor abhängig von der Position */
+  /** optional: cursor depending on the position */
   cursorAt?(x: number, y: number, arg: unknown): string | null;
 }
 
@@ -48,7 +48,7 @@ interface Region {
   handler: Handler;
   arg: unknown;
   cursor: string;
-  /** Scroll-Container: übernimmt Touch-Gesten mit Bewegung */
+  /** Scroll container: takes over touch gestures with movement */
   scroll: boolean;
 }
 
@@ -58,7 +58,7 @@ const TOUCH_SLOP = 8;
 export class UI {
   private regions: Region[] = [];
   private n = 0;
-  /** Regionen des letzten Frames (für Hit-Tests) */
+  /** Regions of the last frame (for hit tests) */
   private prev: Region[] = [];
   private prevN = 0;
   private clipX: number[] = [];
@@ -96,7 +96,7 @@ export class UI {
     type: 'down', x: 0, y: 0, rx: 0, ry: 0, button: 0, shift: false, mod: false, alt: false, clicks: 1,
     touch: false, dx: 0, dy: 0, totalDx: 0, totalDy: 0, deltaMode: 0,
   };
-  /** wird vor jedem Pointer-Down aufgerufen (z.B. um Menüs zu schließen) */
+  /** called before every pointer down (e.g. to close menus) */
   onAnyDown: ((x: number, y: number) => void) | null = null;
 
   constructor(private r: Renderer, private canvas: HTMLCanvasElement) {
@@ -118,7 +118,7 @@ export class UI {
   }
 
   end(): void {
-    // Regionen tauschen
+    // swap regions
     const t = this.prev;
     this.prev = this.regions;
     this.prevN = this.n;
@@ -149,7 +149,7 @@ export class UI {
     this.r.popClip();
   }
 
-  /** Registriert eine Hit-Region (oben = zuletzt registriert). */
+  /** Registers a hit region (top = registered last). */
   hit(x: number, y: number, w: number, h: number, handler: Handler, arg: unknown = null, cursor = 'default', scroll = false): void {
     if (this.clipDepth > 0) {
       const d = this.clipDepth - 1;
@@ -175,12 +175,12 @@ export class UI {
     return this.activeH === h && this.activeArg === arg;
   }
 
-  /** Pointer innerhalb eines Rechtecks (unabhängig von Regionen) */
+  /** Pointer inside a rectangle (independent of regions) */
   pointerIn(x: number, y: number, w: number, h: number): boolean {
     return this.pointerInside && this.px >= x && this.py >= y && this.px < x + w && this.py < y + h;
   }
 
-  /** Handler der obersten Region unter einem Punkt (letzter Frame) */
+  /** Handler of the topmost region under a point (last frame) */
   handlerAt(x: number, y: number): Handler | null {
     const r = this.top(x, y);
     return r ? r.handler : null;
@@ -222,7 +222,7 @@ export class UI {
       }
     }
     if (this.activeH) {
-      // während Drag: Cursor der aktiven Region
+      // while dragging: cursor of the active region
       const ar = this.findPrev(this.activeH, this.activeArg);
       if (ar) cursor = ar.handler.cursorAt?.(this.px, this.py, ar.arg) ?? ar.cursor;
     }
@@ -286,7 +286,7 @@ export class UI {
   }
 
   private onDown = (e: PointerEvent): void => {
-    if (this.activeH && this.pointerId !== e.pointerId) return; // Multi-Touch ignorieren
+    if (this.activeH && this.pointerId !== e.pointerId) return; // ignore multi-touch
     this.pos(e);
     this.setMods(e);
     this.touch = e.pointerType !== 'mouse';
@@ -295,7 +295,7 @@ export class UI {
     if (e.button !== 0 && e.button !== 2) return;
     this.onAnyDown?.(this.px, this.py);
     const r = this.top(this.px, this.py);
-    if (e.button === 2) return; // Kontextmenü über 'contextmenu'
+    if (e.button === 2) return; // context menu via 'contextmenu'
     e.preventDefault();
     this.pointerId = e.pointerId;
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* */ }
@@ -304,7 +304,7 @@ export class UI {
     this.downTime = performance.now();
     this.moved = false;
     this.longFired = false;
-    // Mehrfachklick
+    // multi-click
     const now = this.downTime;
     if (now - this.lastClickTime < 450 && Math.abs(this.px - this.lastClickX) < 6 && Math.abs(this.py - this.lastClickY) < 6) {
       this.clickCount = this.clickCount >= 3 ? 1 : this.clickCount + 1;
@@ -349,7 +349,7 @@ export class UI {
       if (!this.moved && (Math.abs(this.px - this.downX) > (this.touch ? TOUCH_SLOP : 3) || Math.abs(this.py - this.downY) > (this.touch ? TOUCH_SLOP : 3))) {
         this.moved = true;
         clearTimeout(this.longTimer);
-        // Touch-Geste an Scroll-Container übergeben, wenn die Region nicht selbst zieht
+        // hand the touch gesture to the scroll container if the region does not drag itself
         if (this.touch && !this.longFired && this.activeScroll && this.activeScroll.handler !== this.activeH) {
           const handled = this.send(this.activeH, this.activeArg, 'move', this.px, this.py, this.activeRect);
           if (!handled) {
@@ -433,7 +433,7 @@ export class UI {
       ev.dx = dx;
       ev.dy = dy;
       ev.deltaMode = e.deltaMode;
-      ev.mod = e.ctrlKey || e.metaKey; // Pinch-Zoom auf Trackpads = ctrl+wheel
+      ev.mod = e.ctrlKey || e.metaKey; // pinch zoom on trackpads = ctrl+wheel
       if (r.handler.ev(ev, r.arg) === true) {
         invalidate();
         break;
@@ -445,7 +445,7 @@ export class UI {
     e.preventDefault();
     this.pos(e);
     this.setMods(e);
-    if (this.longFired) return; // Touch: Long-Press bereits behandelt
+    if (this.longFired) return; // touch: long press already handled
     const r = this.top(this.px, this.py);
     if (r) this.send(r.handler, r.arg, 'context', this.px, this.py, r);
   };

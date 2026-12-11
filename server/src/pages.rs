@@ -1,7 +1,7 @@
-//! Seiten: Baum, CRUD, Verschieben, Papierkorb – alles über `acl::effective_role` abgesichert.
+//! Pages: tree, CRUD, moving, trash – all secured via `acl::effective_role`.
 //!
-//! Die `*_in`-Funktionen kapseln die eigentliche Logik (inkl. Zugriffsprüfung) und werden
-//! sowohl von den REST-Handlern als auch von den MCP-Tools benutzt.
+//! The `*_in` functions encapsulate the actual logic (incl. access checks) and are
+//! used by both the REST handlers and the MCP tools.
 
 use std::collections::{HashMap, HashSet};
 
@@ -38,21 +38,21 @@ where
 
 fn check_title(t: &str) -> ApiResult<()> {
     if t.len() > MAX_TITLE {
-        return Err(ApiError::bad_request("invalid_title", "Titel zu lang"));
+        return Err(ApiError::bad_request("invalid_title", "Title too long"));
     }
     Ok(())
 }
 
 fn check_icon(i: &Option<String>) -> ApiResult<()> {
     if i.as_ref().is_some_and(|i| i.len() > MAX_ICON) {
-        return Err(ApiError::bad_request("invalid_icon", "Icon zu lang"));
+        return Err(ApiError::bad_request("invalid_icon", "Icon too long"));
     }
     Ok(())
 }
 
 fn key_err(e: crate::fractional::KeyError) -> ApiError {
-    tracing::error!(error = %e, "sortKey-Berechnung fehlgeschlagen");
-    ApiError::internal("sortKey konnte nicht berechnet werden")
+    tracing::error!(error = %e, "sortKey calculation failed");
+    ApiError::internal("sortKey could not be calculated")
 }
 
 fn is_alive(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
@@ -60,9 +60,9 @@ fn is_alive(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
         .query_row([id], |r| r.get(0))
 }
 
-/// sortKey eines lebenden Geschwisters unter `parent` (sonst 400). Geschwister müssen
-/// demselben Baum (`owner`) angehören – sonst könnte eine fremde Wurzel-ID die eigene
-/// Sortierung beeinflussen.
+/// sortKey of a live sibling under `parent` (otherwise 400). Siblings must belong to
+/// the same tree (`owner`) – otherwise a foreign root ID could affect one's own
+/// ordering.
 fn sibling_key(
     conn: &Connection,
     parent: Option<&str>,
@@ -75,7 +75,7 @@ fn sibling_key(
     )?
     .query_row(params![sibling, parent, owner], |r| r.get(0))
     .optional()?
-    .ok_or_else(|| ApiError::bad_request("invalid_sibling", format!("{field} ist kein Geschwister unter parentId")))
+    .ok_or_else(|| ApiError::bad_request("invalid_sibling", format!("{field} is not a sibling under parentId")))
 }
 
 fn next_key_after(
@@ -120,8 +120,8 @@ fn last_key(conn: &Connection, parent: Option<&str>, exclude: &str, owner: &str)
         .optional()?)
 }
 
-/// Berechnet den sortKey für eine Position unter `parent` (innerhalb des Baums von `owner`).
-/// `after` = Seite, hinter der eingefügt wird; `before` = Seite, vor der eingefügt wird.
+/// Calculates the sortKey for a position under `parent` (within the tree of `owner`).
+/// `after` = page to insert after; `before` = page to insert before.
 fn position_key(
     conn: &Connection,
     parent: Option<&str>,
@@ -135,7 +135,7 @@ fn position_key(
             let a = sibling_key(conn, parent, after, "afterId", owner)?;
             let b = sibling_key(conn, parent, before, "beforeId", owner)?;
             if a >= b {
-                return Err(ApiError::bad_request("invalid_sibling", "afterId muss vor beforeId liegen"));
+                return Err(ApiError::bad_request("invalid_sibling", "afterId must come before beforeId"));
             }
             (Some(a), Some(b))
         }
@@ -158,7 +158,7 @@ fn page_json(p: &Page) -> Value {
     serde_json::to_value(p).unwrap_or(Value::Null)
 }
 
-/// Seite (oder ein Vorfahr) ist mit jemandem geteilt?
+/// Is the page (or an ancestor) shared with someone?
 fn shared_chain(conn: &Connection, page_id: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached(
         "WITH RECURSIVE anc(id, parent_id) AS (SELECT id, parent_id FROM pages WHERE id = ?1 \
@@ -169,11 +169,11 @@ fn shared_chain(conn: &Connection, page_id: &str) -> rusqlite::Result<bool> {
 }
 
 // ---------------------------------------------------------------------------
-// Baum & Papierkorb
+// Tree & trash
 // ---------------------------------------------------------------------------
 
-/// Eigene Seiten + alle für den Benutzer freigegebenen Teilbäume.
-/// Die Wurzel eines fremden Teilbaums hat `parentId: null` und steht in `sharedRoots`.
+/// Own pages + all subtrees shared with the user.
+/// The root of a foreign subtree has `parentId: null` and is listed in `sharedRoots`.
 pub fn tree_in(conn: &Connection, user_id: &str) -> ApiResult<(Vec<PageMeta>, Vec<Value>)> {
     let sql = format!(
         "{SHARED_CTE}SELECT {}, o.name FROM pages p \
@@ -217,7 +217,7 @@ pub async fn tree(State(st): State<AppState>, auth: AuthUser) -> ApiResult<Json<
     Ok(Json(json!({ "pages": pages, "sharedRoots": shared_roots })))
 }
 
-/// Papierkorb: nur eigene Seiten.
+/// Trash: own pages only.
 pub fn trash_in(conn: &Connection, user_id: &str) -> ApiResult<Vec<PageMeta>> {
     let sql = format!(
         "SELECT {}{} WHERE p.deleted_at IS NOT NULL AND p.deleted_root = p.id AND p.owner_id = ?1 \
@@ -244,7 +244,7 @@ pub async fn trash(State(st): State<AppState>, auth: AuthUser) -> ApiResult<Json
 }
 
 // ---------------------------------------------------------------------------
-// Lesen & Schreiben
+// Read & write
 // ---------------------------------------------------------------------------
 
 pub async fn get(State(st): State<AppState>, auth: AuthUser, Path(id): Path<String>) -> ApiResult<Json<Page>> {
@@ -268,7 +268,7 @@ pub struct CreateReq {
     pub icon: Option<String>,
 }
 
-/// Legt eine Seite an (Position hinter `after` bzw. am Ende), indiziert Links. Liefert die neue ID.
+/// Creates a page (positioned after `after` or at the end), indexes links. Returns the new ID.
 #[allow(clippy::too_many_arguments)]
 pub fn insert_page(
     c: &Connection,
@@ -299,12 +299,12 @@ pub fn create_in(c: &Connection, auth: &AuthUser, req: CreateReq) -> ApiResult<(
     check_title(&title)?;
     check_icon(&req.icon)?;
     let content = req.content.unwrap_or_default();
-    // Besitzer: eigene Wurzel oder – innerhalb eines geteilten Teilbaums – der Besitzer des Elternteils.
+    // Owner: own root or – within a shared subtree – the owner of the parent.
     let owner = match &req.parent_id {
         Some(p) => {
             acl::require_write(c, &auth.id, p)?;
             if !is_alive(c, p)? {
-                return Err(ApiError::bad_request("invalid_parent", "parentId existiert nicht"));
+                return Err(ApiError::bad_request("invalid_parent", "parentId does not exist"));
             }
             page_owner(c, p)?.unwrap_or_else(|| auth.id.clone())
         }
@@ -360,7 +360,7 @@ pub fn update_in(c: &Connection, auth: &AuthUser, id: &str, req: UpdateReq) -> A
     acl::require_write(c, &auth.id, id)?;
     let cur = load_page_for(c, &auth.id, id, true)?.ok_or_else(ApiError::not_found)?;
     if cur.meta.rev != req.rev {
-        return Err(ApiError::new(StatusCode::CONFLICT, "conflict", "Seite wurde zwischenzeitlich geändert")
+        return Err(ApiError::new(StatusCode::CONFLICT, "conflict", "Page was modified in the meantime")
             .with("page", page_json(&cur)));
     }
     let old_norm = norm(&cur.meta.title);
@@ -415,11 +415,11 @@ pub fn move_in(c: &Connection, auth: &AuthUser, id: &str, req: MoveReq) -> ApiRe
     if let Some(p) = &parent {
         acl::require_write(c, &auth.id, p)?;
         if !is_alive(c, p)? {
-            return Err(ApiError::bad_request("invalid_parent", "parentId existiert nicht"));
+            return Err(ApiError::bad_request("invalid_parent", "parentId does not exist"));
         }
-        // Bäume nicht mischen: Ziel und Seite müssen demselben Besitzer gehören.
+        // Do not mix trees: target and page must belong to the same owner.
         if page_owner(c, p)? != Some(owner.clone()) {
-            return Err(ApiError::bad_request("invalid_parent", "Ziel liegt in einem anderen Baum"));
+            return Err(ApiError::bad_request("invalid_parent", "Target is in a different tree"));
         }
         let cycle: bool = c
             .prepare_cached(
@@ -428,24 +428,24 @@ pub fn move_in(c: &Connection, auth: &AuthUser, id: &str, req: MoveReq) -> ApiRe
             )?
             .query_row(params![p, id], |r| r.get(0))?;
         if cycle {
-            return Err(ApiError::bad_request("cycle", "Seite kann nicht in sich selbst verschoben werden"));
+            return Err(ApiError::bad_request("cycle", "Page cannot be moved into itself"));
         }
-        // Nicht-Owner: nicht aus dem geteilten Teilbaum heraus/hinein.
+        // Non-owner: not out of or into the shared subtree.
         if role != Role::Owner {
             let from = acl::top_share_root(c, &auth.id, id)?;
             let to = acl::top_share_root(c, &auth.id, p)?;
             if from.is_none() || from != to {
                 return Err(ApiError::forbidden(
                     "forbidden",
-                    "Verschieben ist nur innerhalb des geteilten Teilbaums erlaubt",
+                    "Moving is only allowed within the shared subtree",
                 ));
             }
         }
     } else if role != Role::Owner {
-        return Err(ApiError::forbidden("forbidden", "Verschieben ist nur innerhalb des geteilten Teilbaums erlaubt"));
+        return Err(ApiError::forbidden("forbidden", "Moving is only allowed within the shared subtree"));
     }
     if req.after_id.as_deref() == Some(id) || req.before_id.as_deref() == Some(id) {
-        return Err(ApiError::bad_request("invalid_sibling", "Seite kann nicht ihr eigener Nachbar sein"));
+        return Err(ApiError::bad_request("invalid_sibling", "Page cannot be its own neighbor"));
     }
     let key = position_key(c, parent.as_deref(), req.after_id.as_deref(), req.before_id.as_deref(), id, &owner)?;
     c.prepare_cached("UPDATE pages SET parent_id = ?2, sort_key = ?3 WHERE id = ?1")?
@@ -477,11 +477,11 @@ pub fn delete_in(c: &Connection, auth: &AuthUser, id: &str) -> ApiResult<Vec<Cha
     let state = page_state(c, id)?.filter(|s| !s.deleted).ok_or_else(ApiError::not_found)?;
     if role != Role::Owner {
         if !role.can_write() {
-            return Err(ApiError::forbidden("forbidden", "Keine Berechtigung zum Löschen"));
+            return Err(ApiError::forbidden("forbidden", "No permission to delete"));
         }
-        // Nicht-Owner dürfen keine Freigabe-Wurzel (und nichts, woran Freigaben hängen) löschen.
+        // Non-owners may not delete a share root (nor anything that shares depend on).
         if acl::subtree_has_shares(c, id)? {
-            return Err(ApiError::forbidden("forbidden", "Die Freigabe-Wurzel kann nicht gelöscht werden"));
+            return Err(ApiError::forbidden("forbidden", "The share root cannot be deleted"));
         }
     }
     let ids = subtree_ids(c, id, true)?;
@@ -518,13 +518,13 @@ pub async fn delete(
 }
 
 pub fn restore_in(c: &Connection, auth: &AuthUser, id: &str) -> ApiResult<(PageMeta, Vec<Change>)> {
-    // Der Papierkorb ist privat: nur eigene Seiten, sonst 404 (verrät die Existenz nicht).
+    // The trash is private: own pages only, otherwise 404 (does not reveal existence).
     let state = page_state(c, id)?.filter(|s| s.deleted).ok_or_else(ApiError::not_found)?;
     if page_owner(c, id)?.as_deref() != Some(auth.id.as_str()) {
         return Err(ApiError::not_found());
     }
     let batch = state.deleted_root.clone().unwrap_or_else(|| id.to_string());
-    // Seite + Nachfahren, die im selben Vorgang gelöscht wurden
+    // Page + descendants that were deleted in the same operation
     let ids: Vec<String> = {
         let mut stmt = c.prepare_cached(
             "WITH RECURSIVE d(id) AS (SELECT ?1 UNION SELECT p.id FROM pages p JOIN d ON p.parent_id = d.id \
@@ -533,7 +533,7 @@ pub fn restore_in(c: &Connection, auth: &AuthUser, id: &str) -> ApiResult<(PageM
         let rows = stmt.query_map(params![id, batch], |r| r.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    // Ziel-Parent: bleibt, wenn lebendig, sonst Root
+    // Target parent: stays if alive, otherwise root
     let parent = match &state.parent_id {
         Some(p) if is_alive(c, p)? => Some(p.clone()),
         _ => None,
@@ -581,15 +581,15 @@ pub async fn restore(
     Ok(Json(meta))
 }
 
-/// Endgültig löschen (nur eigene Seiten aus dem Papierkorb). Liefert die gelöschten IDs und
-/// die Benutzer, die dadurch eine Freigabe verlieren (für `deleted`-/`access`-Events).
+/// Delete permanently (own pages from the trash only). Returns the deleted IDs and
+/// the users who thereby lose a share (for `deleted`/`access` events).
 pub fn purge_in(c: &Connection, auth: &AuthUser, id: &str) -> ApiResult<(Vec<String>, Vec<String>)> {
     let state = page_state(c, id)?.ok_or_else(ApiError::not_found)?;
     if page_owner(c, id)?.as_deref() != Some(auth.id.as_str()) {
         return Err(ApiError::not_found());
     }
     if !state.deleted {
-        return Err(ApiError::bad_request("not_in_trash", "Nur Seiten im Papierkorb können endgültig gelöscht werden"));
+        return Err(ApiError::bad_request("not_in_trash", "Only pages in the trash can be permanently deleted"));
     }
     let grantees = acl::grantees_of_subtree(c, id)?;
     let ids = subtree_ids(c, id, false)?;
@@ -623,13 +623,13 @@ pub async fn purge(
     let owner_id = auth.id.clone();
     let (ids, grantees) = st.db.write(move |c| purge_in(c, &auth, &id)).await?;
     let o = origin(&headers);
-    // Die Seiten existieren nicht mehr → gezielt an den Besitzer (Papierkorb-Ansicht aktualisieren).
+    // The pages no longer exist → targeted at the owner (refresh the trash view).
     st.events.deleted_for(&ids, std::slice::from_ref(&owner_id), o.as_deref());
     if !grantees.is_empty() {
         st.events.access(&grantees, o.as_deref());
     }
     if let Err(e) = crate::assets::cleanup(&st, crate::assets::ORPHAN_MIN_AGE_MS).await {
-        tracing::warn!(error = %e.message, "asset-aufräumen nach purge fehlgeschlagen");
+        tracing::warn!(error = %e.message, "asset cleanup after purge failed");
     }
     Ok(StatusCode::NO_CONTENT)
 }

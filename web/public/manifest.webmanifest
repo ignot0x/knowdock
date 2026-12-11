@@ -1,13 +1,13 @@
 {
   "name": "knowdock",
   "short_name": "knowdock",
-  "description": "Selbst gehostete Markdown-Notizen",
+  "description": "Self-hosted Markdown notes",
   "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "lang": "de",
+  "lang": "en",
   "theme_color": "#0e0f11",
   "background_color": "#0e0f11",
   "icons": [

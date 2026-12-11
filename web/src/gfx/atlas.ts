@@ -14,22 +14,22 @@ interface Page {
 const EMPTY: Glyph = { page: 0, tx: 0, ty: 0, w: 0, h: 0, ox: 0, oy: 0, color: false, empty: true };
 
 /**
- * Glyph-Atlas (RGBA, premultiplied) aus bis zu MAX_PAGES Seiten à 2048².
+ * Glyph atlas (RGBA, premultiplied) of up to MAX_PAGES pages of 2048² each.
  *
- * - Rasterisierung pro Graphem-Cluster per (Offscreen)Canvas2D in Device-Auflösung.
- * - Subpixel-Positionierung horizontal in 1/4-px-Stufen (4 Varianten pro Glyphe).
- * - Text-Gamma: Skia wendet beim Rasterisieren einen Kontrast-/Gamma-Ausgleich
- *   abhängig von der Helligkeit der Füllfarbe an. Wir rasterisieren deshalb in zwei
- *   „Buckets" (dunkle Schrift → schwarz, helle Schrift → weiß) und nutzen nur die
- *   Abdeckung (Alpha) – so entspricht die Strichstärke der nativen Canvas-Schrift.
- * - Farbglyphen (Emoji) werden erkannt (Chroma in der Bitmap) und als RGBA gespeichert;
- *   der Shader färbt sie nicht ein.
- * - Eviction: Seiten-LRU. Ist alles voll, wird die am längsten unbenutzte Seite
- *   geleert (vorher `onEvict` → Renderer zeichnet ausstehende Batches), `gen` steigt.
+ * - Rasterization per grapheme cluster via (Offscreen)Canvas2D at device resolution.
+ * - Horizontal subpixel positioning in 1/4 px steps (4 variants per glyph).
+ * - Text gamma: when rasterizing, Skia applies a contrast/gamma correction
+ *   depending on the luminance of the fill color. We therefore rasterize in two
+ *   "buckets" (dark text → black, light text → white) and use only the
+ *   coverage (alpha) – so the stroke weight matches native canvas text.
+ * - Color glyphs (emoji) are detected (chroma in the bitmap) and stored as RGBA;
+ *   the shader does not tint them.
+ * - Eviction: page LRU. When everything is full, the least recently used page is
+ *   cleared (first `onEvict` → renderer draws pending batches), `gen` increments.
  */
 export class GlyphAtlas {
   pages: Page[] = [];
-  /** steigt bei jeder Eviction/Clear → Layout-Glyph-Caches werden ungültig */
+  /** increments on every eviction/clear → layout glyph caches become invalid */
   gen = 0;
   frame = 0;
   private maps = new Map<number, Map<string, Glyph>>();
@@ -44,7 +44,7 @@ export class GlyphAtlas {
     private onEvict: () => void,
   ) {}
 
-  /** Alles verwerfen (DPR-Wechsel, Font nachgeladen). Texturen bleiben bestehen. */
+  /** Discard everything (DPR change, font loaded late). Textures are kept. */
   clear(dpr: number): void {
     this.dpr = dpr;
     this.maps.clear();
@@ -53,7 +53,7 @@ export class GlyphAtlas {
     this.gen++;
   }
 
-  /** Nach Kontextverlust: Texturen sind weg. */
+  /** After context loss: textures are gone. */
   resetContext(gl: WebGL2RenderingContext): void {
     this.gl = gl;
     this.pages.length = 0;
@@ -120,7 +120,7 @@ export class GlyphAtlas {
     const img = ctx.getImageData(0, 0, w, h);
     const px = img.data;
 
-    // Farbglyphe erkennen
+    // detect color glyph
     let color = false;
     for (let i = 0; i < px.length; i += 4) {
       const a = px[i + 3];
@@ -169,7 +169,7 @@ export class GlyphAtlas {
       this.pages[i].packer.alloc(w, h);
       return i;
     }
-    // LRU-Seite leeren
+    // clear LRU page
     let victim = 0;
     for (let i = 1; i < this.pages.length; i++) if (this.pages[i].lastUsed < this.pages[victim].lastUsed) victim = i;
     this.onEvict();

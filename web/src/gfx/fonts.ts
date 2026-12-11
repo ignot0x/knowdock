@@ -17,7 +17,7 @@ import monoX400 from '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-ext-
 import monoX500 from '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-ext-500-normal.woff2?url';
 import monoX700 from '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-ext-700-normal.woff2?url';
 
-/** Eigene Familiennamen, damit lokal installierte Inter/JetBrains-Versionen nicht greifen. */
+/** Custom family names so locally installed Inter/JetBrains versions are not used. */
 export const SANS_FAMILY = 'kd-sans';
 export const MONO_FAMILY = 'kd-mono';
 
@@ -67,15 +67,15 @@ function makeFace([family, url, weight, italic, range]: Face): FontFace {
 let loading: Promise<void> | null = null;
 const lateListeners = new Set<() => void>();
 
-/** Benachrichtigt, wenn nachgeladene Schnitte (latin-ext) fertig sind. */
+/** Notifies when lazily loaded faces (latin-ext) are ready. */
 export function onLateFontLoad(cb: () => void): () => void {
   lateListeners.add(cb);
   return () => lateListeners.delete(cb);
 }
 
 /**
- * Lädt latin-Schnitte blockierend, latin-ext im Hintergrund. Idempotent.
- * Fehler beim Laden werden geschluckt (Fallback-Schrift greift).
+ * Loads latin faces blocking, latin-ext in the background. Idempotent.
+ * Load errors are swallowed (fallback font applies).
  */
 export function loadFonts(): Promise<void> {
   if (loading) return loading;
@@ -88,14 +88,14 @@ export function loadFonts(): Promise<void> {
   return loading;
 }
 
-/** CSS-Font-String für ctx.font bei gegebener Pixelgröße. */
+/** CSS font string for ctx.font at the given pixel size. */
 export function cssFont(font: FontSpec, px: number): string {
   return `${font.italic ? 'italic ' : ''}${font.weight} ${px}px ${font.family === 'mono' ? MONO_STACK : SANS_STACK}`;
 }
 
 const WEIGHT_IDX: Record<number, number> = { 400: 0, 500: 1, 600: 2, 700: 3 };
 
-/** Numerische Font-ID (allokationsfrei) – Größe in 1/64 px quantisiert. */
+/** Numeric font ID (allocation-free) – size quantized to 1/64 px. */
 export function fontId(font: FontSpec): number {
   const sizeQ = Math.round(font.size * 64);
   return ((sizeQ * 2 + (font.italic ? 1 : 0)) * 4 + (WEIGHT_IDX[font.weight] ?? 0)) * 2 + (font.family === 'mono' ? 1 : 0);

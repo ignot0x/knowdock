@@ -1,6 +1,6 @@
 /**
- * Formatierungsleiste bei Selektion: eckige schwebende Leiste über der Auswahl (unter ihr, wenn oben
- * kein Platz ist), harter Versatz-Schatten wie im Theme. Zustand zeigt die aktiven Formate.
+ * Formatting toolbar on selection: square floating bar above the selection (below it when there is
+ * no room above), hard offset shadow as in the theme. Its state shows the active formats.
  */
 import type { Color, Renderer } from '../../contracts';
 import { BOLD, CODE, HIGHLIGHT, ITALIC, LINK, STRIKE, UNDER } from '../../core/md/inline';
@@ -11,32 +11,32 @@ import type { Handler, UI, UIEvent } from '../ui';
 export type FmtId = 'bold' | 'italic' | 'underline' | 'strike' | 'code' | 'highlight' | 'link';
 
 export interface ToolbarApi {
-  /** Bitmaske der aktiven Inline-Formate (Flags aus core/md/inline) */
+  /** Bit mask of the active inline formats (flags from core/md/inline) */
   formats(): number;
-  /** aktueller Blocktyp: text | h1 | h2 | h3 | bullet | ordered | task | quote | code */
+  /** current block type: text | h1 | h2 | h3 | bullet | ordered | task | quote | code */
   blockKind(): string;
-  /** Format an/aus */
+  /** toggle a format */
   toggle(id: FmtId): void;
-  /** Blocktyp-Dropdown an (x, y) öffnen */
+  /** open the block type dropdown at (x, y) */
   openBlockMenu(x: number, y: number): void;
 }
 
 export const BLOCK_KINDS: [string, string][] = [
-  ['text', 'Text'], ['h1', 'Überschrift 1'], ['h2', 'Überschrift 2'], ['h3', 'Überschrift 3'],
-  ['bullet', 'Aufzählung'], ['ordered', 'Nummerierung'], ['task', 'Checkliste'], ['quote', 'Zitat'], ['code', 'Code'],
+  ['text', 'Text'], ['h1', 'Heading 1'], ['h2', 'Heading 2'], ['h3', 'Heading 3'],
+  ['bullet', 'Bulleted list'], ['ordered', 'Numbered list'], ['task', 'To-do'], ['quote', 'Quote'], ['code', 'Code'],
 ];
 
 const H = 40;
 const BTN = 32;
 const PAD = 4;
-/** Flag-Bits (core/md/inline) je Button */
+/** Flag bits (core/md/inline) per button */
 const FLAG: Record<FmtId, number> = {
   bold: BOLD, italic: ITALIC, underline: UNDER, strike: STRIKE, code: CODE, highlight: HIGHLIGHT, link: LINK,
 };
 
 const BUTTONS: FmtId[] = ['bold', 'italic', 'underline', 'strike', 'code', 'highlight', 'link'];
 
-/** 16×16-Icons aus Primitiven (eckig, wie im Theme) */
+/** 16×16 icons from primitives (square, as in the theme) */
 function drawIcon(r: Renderer, id: FmtId | 'chevron', x: number, y: number, c: Color): void {
   x = Math.round(x);
   y = Math.round(y);
@@ -93,7 +93,7 @@ export class FormatToolbar implements Handler {
 
   constructor(private api: ToolbarApi) {}
 
-  /** Leiste über (oder unter) dem Rechteck der Auswahl zeichnen */
+  /** Draw the bar above (or below) the selection rectangle */
   draw(ui: UI, th: Theme, r: Renderer, sel: { x: number; y: number; w: number; h: number }, vx: number, vy: number, vw: number, vh: number): void {
     const kind = this.api.blockKind();
     const label = BLOCK_KINDS.find((k) => k[0] === kind)?.[1] ?? 'Text';
@@ -120,7 +120,7 @@ export class FormatToolbar implements Handler {
       ui.hit(bx, by, BTN, BTN, this, id, 'pointer');
       bx += BTN;
     }
-    // Trennlinie + Blocktyp-Dropdown
+    // divider + block type dropdown
     r.fillRect(bx, y + 8, 1, H - 16, th.line);
     bx += 1;
     const hov = ui.isHover(this, 'block');
@@ -135,7 +135,7 @@ export class FormatToolbar implements Handler {
   }
 
   ev(e: UIEvent, arg: unknown): boolean {
-    if (e.type === 'wheel') return false; // Scrollen nicht schlucken
+    if (e.type === 'wheel') return false; // do not swallow scrolling
     if (e.type === 'click') {
       if (arg === 'block') this.api.openBlockMenu(this.x + this.w - this.blockW, this.y + this.h);
       else this.api.toggle(arg as FmtId);

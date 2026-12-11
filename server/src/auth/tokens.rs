@@ -1,5 +1,5 @@
-//! API-Tokens (`Authorization: Bearer kd_<base62>`): Scope `read` oder `write`.
-//! In der DB liegt nur der SHA-256-Hash; der Klartext wird ein einziges Mal angezeigt.
+//! API tokens (`Authorization: Bearer kd_<base62>`): scope `read` or `write`.
+//! Only the SHA-256 hash is stored in the DB; the plaintext is shown exactly once.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -52,11 +52,11 @@ pub async fn create(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let name = req.name.trim().to_owned();
     if name.is_empty() || name.chars().count() > MAX_TOKEN_NAME || name.chars().any(char::is_control) {
-        return Err(ApiError::bad_request("invalid_name", "Name muss 1–100 Zeichen lang sein"));
+        return Err(ApiError::bad_request("invalid_name", "Name must be 1–100 characters long"));
     }
     let scope = match req.scope.as_str() {
         "read" | "write" => req.scope,
-        _ => return Err(ApiError::bad_request("invalid_scope", "Scope muss 'read' oder 'write' sein")),
+        _ => return Err(ApiError::bad_request("invalid_scope", "Scope must be 'read' or 'write'")),
     };
     let raw = crypto::random_bytes(32).map_err(ApiError::internal)?;
     let token = format!("kd_{}", crypto::base62(&raw));

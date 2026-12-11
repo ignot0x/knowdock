@@ -1,4 +1,4 @@
-/** Minimaler IndexedDB-Wrapper: Seiten-Cache, Baum-Snapshot, Offline-Queue. Ohne IndexedDB: No-Op. */
+/** Minimal IndexedDB wrapper: page cache, tree snapshot, offline queue. Without IndexedDB: no-op. */
 import type { Page } from '../contracts';
 import type { TreeData } from './api';
 
@@ -46,7 +46,7 @@ function run<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore)
   );
 }
 
-/** Namespace pro Benutzer und Ursprung (Mock vs. echter Server), damit sich Konten keine Daten teilen */
+/** Namespace per user and origin (mock vs. real server), so accounts don't share data */
 let ns = '';
 export function setNamespace(n: string): void {
   ns = n;
@@ -64,7 +64,7 @@ export const idb = {
 
 export interface QueuedSave {
   id: string;
-  /** rev, auf dem die lokale Änderung basiert */
+  /** rev the local change is based on */
   rev: number;
   title?: string;
   content?: string;

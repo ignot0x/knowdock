@@ -3,7 +3,7 @@ import type { GraphData, Renderer } from '../../contracts';
 import { dark } from '../theme';
 import { GraphView } from './view';
 
-// In Node gibt es keinen Worker → GraphView nutzt die Inline-Engine; draw() wird nicht aufgerufen.
+// Node has no Worker → GraphView uses the inline engine; draw() is not called.
 const fakeRenderer = {} as Renderer;
 const data: GraphData = {
   nodes: [
@@ -26,14 +26,14 @@ async function make(onOpen: (id: string) => void = () => {}) {
   v.layout(0, 0, 800, 600);
   v.setData(data);
   const cam = v as unknown as Cam;
-  // Das Layout wird im Hintergrund berechnet (Inline-Engine, in Stücken per setTimeout)
+  // The layout is computed in the background (inline engine, in chunks via setTimeout)
   for (let i = 0; i < 400 && !cam.pos; i++) await new Promise((r) => setTimeout(r, 5));
   return { v, cam };
 }
 const world = (c: Cam, x: number, y: number) => [(x - c.tx) / c.scale, (y - c.ty) / c.scale];
 
 describe('GraphView Pinch', () => {
-  it('zwei Finger: Abstand verdoppeln → Zoom ×2, Mittelpunkt bleibt fix', async () => {
+  it('two fingers: doubling the distance → zoom ×2, midpoint stays fixed', async () => {
     const { v, cam } = await make();
     const s0 = cam.scale;
     const w0 = world(cam, 400, 300);
@@ -47,7 +47,7 @@ describe('GraphView Pinch', () => {
     expect(w1[1]).toBeCloseTo(w0[1], 4);
   });
 
-  it('zwei Finger parallel verschieben → Pan ohne Zoom; danach ein Finger weiter pannen, kein Klick', async () => {
+  it('moving two fingers in parallel → pan without zoom; then keep panning with one finger, no click', async () => {
     let opened = 0;
     const { v, cam } = await make(() => opened++);
     const s0 = cam.scale;
@@ -65,7 +65,7 @@ describe('GraphView Pinch', () => {
     expect(opened).toBe(0);
   });
 
-  it('ohne pointerId unverändert: Tap auf Knoten öffnet, Wheel zoomt', async () => {
+  it('without pointerId unchanged: tap on node opens, wheel zooms', async () => {
     const opened: string[] = [];
     const { v, cam } = await make((id) => opened.push(id));
     const x = cam.pos[0] * cam.scale + cam.tx;
@@ -78,7 +78,7 @@ describe('GraphView Pinch', () => {
     expect(cam.scale).toBeGreaterThan(s0);
   });
 
-  it('Tap mit pointerId öffnet ebenfalls', async () => {
+  it('tap with pointerId opens as well', async () => {
     const opened: string[] = [];
     const { v, cam } = await make((id) => opened.push(id));
     const x = cam.pos[2] * cam.scale + cam.tx;

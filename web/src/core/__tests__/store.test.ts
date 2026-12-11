@@ -7,7 +7,7 @@ const meta = (id: string, parentId: string | null, role: PageMeta['role'], owner
   id, parentId, title: id, icon: null, sortKey: id, rev: 1, updated: 1, hasChildren: false, ownerId, role, shared, updatedBy: null,
 });
 
-/** Minimal-API: liefert den übergebenen Baum und sammelt SSE-Listener */
+/** Minimal API: returns the passed tree and collects SSE listeners */
 function fakeApi(pages: PageMeta[], roots: SharedRoot[]): { api: Api; emit: (e: ServerEvent) => void } {
   const listeners: ((e: ServerEvent) => void)[] = [];
   const api = {
@@ -25,10 +25,10 @@ const PAGES = (): PageMeta[] => [
   meta('a', null, 'owner'),
   meta('b', null, 'owner'),
   meta('a1', 'a', 'owner'),
-  meta('s', null, 'edit', 'bob'), // geteilte Wurzel (Bearbeiten)
+  meta('s', null, 'edit', 'bob'), // shared root (edit)
   meta('s1', 's', 'edit', 'bob'),
   meta('s2', 's1', 'read', 'bob'),
-  meta('r', null, 'read', 'bob'), // geteilte Wurzel (nur lesen)
+  meta('r', null, 'read', 'bob'), // shared root (read-only)
 ];
 const ROOTS: SharedRoot[] = [{ id: 's', role: 'edit', ownerName: 'Bob' }, { id: 'r', role: 'read', ownerName: 'Bob' }];
 
@@ -41,8 +41,8 @@ async function mk(): Promise<{ st: Store; emit: (e: ServerEvent) => void; pages:
   return { st, emit, pages };
 }
 
-describe('Store: Baum mit geteilten Teilbäumen', () => {
-  it('trennt eigene Wurzeln von geteilten Teilbäumen', async () => {
+describe('Store: tree with shared subtrees', () => {
+  it('separates own roots from shared subtrees', async () => {
     const { st } = await mk();
     expect(st.children(null).map((p) => p.id)).toEqual(['a', 'b']);
     expect(st.sharedPages().map((p) => p.id)).toEqual(['s', 'r']);
@@ -53,24 +53,24 @@ describe('Store: Baum mit geteilten Teilbäumen', () => {
     expect(st.ancestors('s2').map((p) => p.id)).toEqual(['s', 's1']);
   });
 
-  it('Berechtigungen', async () => {
+  it('permissions', async () => {
     const { st } = await mk();
-    // bearbeiten
+    // edit
     expect(st.canEdit('a')).toBe(true);
     expect(st.canEdit('s')).toBe(true);
     expect(st.canEdit('s2')).toBe(false);
     expect(st.canEdit('r')).toBe(false);
-    expect(st.canEdit('gibtsnicht')).toBe(false);
-    // Unterseite anlegen
+    expect(st.canEdit('doesnotexist')).toBe(false);
+    // create subpage
     expect(st.canCreate(null)).toBe(true);
     expect(st.canCreate('s')).toBe(true);
     expect(st.canCreate('s2')).toBe(false);
-    // löschen (Freigabe-Wurzel eines fremden Teilbaums nicht)
+    // delete (not the share root of a foreign subtree)
     expect(st.canDelete('a')).toBe(true);
     expect(st.canDelete('s1')).toBe(true);
     expect(st.canDelete('s')).toBe(false);
     expect(st.canDelete('s2')).toBe(false);
-    // verschieben: eigene Seiten nur in den eigenen Baum, fremde nur innerhalb ihres Teilbaums
+    // move: own pages only into the own tree, foreign ones only within their subtree
     expect(st.canMove('a1', 'b')).toBe(true);
     expect(st.canMove('a1', null)).toBe(true);
     expect(st.canMove('a1', 's')).toBe(false);
@@ -79,14 +79,14 @@ describe('Store: Baum mit geteilten Teilbäumen', () => {
     expect(st.canMove('s1', 'a')).toBe(false);
     expect(st.canMove('s', null)).toBe(false);
     expect(st.canMove('s2', 's')).toBe(false);
-    // teilen darf nur der Besitzer
+    // only the owner may share
     expect(st.canShare('a')).toBe(true);
     expect(st.canShare('s')).toBe(false);
   });
 
-  it('nur lesen: lokale Änderungen werden verworfen', async () => {
+  it('read-only: local changes are discarded', async () => {
     const { st } = await mk();
-    st.edit('s2', { title: 'geändert' });
+    st.edit('s2', { title: 'changed' });
     expect(st.pages.get('s2')!.title).toBe('s2');
     expect(st.hasLocalEdits('s2')).toBe(false);
     st.edit('r', { icon: '📌' });
@@ -94,7 +94,7 @@ describe('Store: Baum mit geteilten Teilbäumen', () => {
     expect(st.hasLocalEdits('r')).toBe(false);
   });
 
-  it('Zugriff verweigert: Anlegen, Verschieben, Löschen', async () => {
+  it('access denied: create, move, delete', async () => {
     const { st } = await mk();
     const errs: string[] = [];
     st.on((e) => { if (e.type === 'error') errs.push(e.message); });
@@ -104,9 +104,9 @@ describe('Store: Baum mit geteilten Teilbäumen', () => {
     expect(errs.length).toBe(3);
   });
 
-  it('access-Event lädt den Baum neu', async () => {
+  it('access event reloads the tree', async () => {
     const { st, emit, pages } = await mk();
-    // Freigabe für „r“ entzogen
+    // share for "r" revoked
     pages.splice(pages.findIndex((p) => p.id === 'r'), 1);
     emit({ type: 'access' });
     await new Promise((r) => setTimeout(r, 10));
@@ -114,7 +114,7 @@ describe('Store: Baum mit geteilten Teilbäumen', () => {
     expect(st.sharedPages().map((p) => p.id)).toEqual(['s']);
   });
 
-  it('geöffnete Seite ohne Zugriff → current-deleted', async () => {
+  it('open page without access → current-deleted', async () => {
     const { st, emit, pages } = await mk();
     st.currentId = 'r';
     st.current = { ...st.pages.get('r')!, content: '', created: 0 };

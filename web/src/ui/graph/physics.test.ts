@@ -13,7 +13,7 @@ function randomPos(n: number, seed = 7, spread = 500): Float32Array {
 }
 
 describe('QuadTree', () => {
-  it('Wurzel trägt Gesamtmasse und Schwerpunkt', () => {
+  it('root carries total mass and centre of mass', () => {
     const n = 1000;
     const p = randomPos(n);
     const t = new QuadTree();
@@ -27,7 +27,7 @@ describe('QuadTree', () => {
     }
     expect(t.sx[0] / n).toBeCloseTo(sx / n, 3);
     expect(t.sy[0] / n).toBeCloseTo(sy / n, 3);
-    // Masse jedes inneren Knotens = Summe der Kinder
+    // mass of each inner node = sum of its children
     for (let k = 0; k < t.count; k++) {
       if (t.pt[k] !== -2) continue;
       let m = 0;
@@ -38,7 +38,7 @@ describe('QuadTree', () => {
       expect(m).toBe(t.mass[k]);
     }
   });
-  it('verkraftet deckungsgleiche Punkte', () => {
+  it('copes with coincident points', () => {
     const p = new Float32Array(20).fill(3);
     const t = new QuadTree();
     t.build(p, 10);
@@ -48,7 +48,7 @@ describe('QuadTree', () => {
 });
 
 describe('Many-Body', () => {
-  it('Barnes-Hut nähert die exakte Kraft an', () => {
+  it('Barnes-Hut approximates the exact force', () => {
     const n = 800;
     const p = randomPos(n, 3);
     const ve = new Float32Array(n * 2);
@@ -63,9 +63,9 @@ describe('Many-Body', () => {
       err += (ve[i] - vb[i]) ** 2;
       mag += ve[i] ** 2;
     }
-    expect(Math.sqrt(err / mag)).toBeLessThan(0.08); // < 8 % relativer Fehler
+    expect(Math.sqrt(err / mag)).toBeLessThan(0.08); // < 8 % relative error
   });
-  it('stößt zwei Punkte voneinander ab (Impulserhaltung exakt)', () => {
+  it('pushes two points apart (momentum conserved exactly)', () => {
     const p = new Float32Array([0, 0, 10, 0]);
     const v = new Float32Array(4);
     manyBodyExact(p, v, 2, -30, 1, 1);
@@ -76,7 +76,7 @@ describe('Many-Body', () => {
 });
 
 describe('Simulation', () => {
-  it('Federn ziehen verbundene Knoten auf die Ruhelänge', () => {
+  it('springs pull connected nodes to rest length', () => {
     const sim = new Simulation(2, { src: Int32Array.of(0), dst: Int32Array.of(1) }, Float32Array.of(-200, 0, 200, 0), {
       charge: 0,
       gravity: 0,
@@ -87,7 +87,7 @@ describe('Simulation', () => {
     expect(d).toBeGreaterThan(30);
     expect(d).toBeLessThan(60);
   });
-  it('kühlt ab und bleibt endlich (kleiner und großer Graph)', () => {
+  it('cools down and stays finite (small and large graph)', () => {
     for (const n of [50, BH_THRESHOLD + 700]) {
       const r = rnd(11);
       const src: number[] = [];
@@ -105,13 +105,13 @@ describe('Simulation', () => {
       expect(sim.running).toBe(false);
       expect(ticks).toBeLessThanOrEqual(sim.opts.ticks + 5);
       for (let i = 0; i < n * 2; i++) expect(Number.isFinite(sim.pos[i])).toBe(true);
-      // keine zwei Knoten exakt aufeinander
+      // no two nodes exactly on top of each other
       const set = new Set<string>();
       for (let i = 0; i < n; i++) set.add(sim.pos[i * 2].toFixed(3) + ',' + sim.pos[i * 2 + 1].toFixed(3));
       expect(set.size).toBe(n);
     }
   });
-  it('fixierte Knoten bleiben, wo sie gepinnt wurden', () => {
+  it('pinned nodes stay where they were pinned', () => {
     const sim = new Simulation(3, { src: Int32Array.of(0, 1), dst: Int32Array.of(1, 2) });
     sim.pin(1, 123, -45);
     for (let k = 0; k < 50; k++) sim.tick();
@@ -122,7 +122,7 @@ describe('Simulation', () => {
     sim.tick();
     expect(sim.pos[2]).not.toBe(123);
   });
-  it('ignoriert ungültige Kanten und ersetzt NaN-Startpositionen', () => {
+  it('ignores invalid edges and replaces NaN start positions', () => {
     const init = new Float32Array([NaN, NaN, 5, 5]);
     const sim = new Simulation(2, { src: Int32Array.of(0, 0, 5), dst: Int32Array.of(0, 1, 1) }, init);
     expect(sim.degree[0]).toBe(1);
@@ -130,7 +130,7 @@ describe('Simulation', () => {
     sim.tick();
     expect(Number.isFinite(sim.pos[0])).toBe(true);
   });
-  it('Phyllotaxis erzeugt verschiedene Startpunkte', () => {
+  it('phyllotaxis produces distinct start points', () => {
     const p = new Float32Array(200);
     phyllotaxis(p, 100);
     expect(new Set(Array.from({ length: 100 }, (_, i) => p[i * 2] + ':' + p[i * 2 + 1])).size).toBe(100);

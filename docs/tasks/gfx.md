@@ -1,20 +1,20 @@
-# Auftrag: Agent `gfx`
+# Task: Agent `gfx`
 
-Du bist einer von drei parallelen Agents (Koordinator + `backend` + `app`). Lies zuerst `CLAUDE.md` und `web/src/contracts.ts` (Vertrag – NICHT ändern; Änderungswünsche dem Koordinator melden). Du bearbeitest NUR `web/src/gfx/**` und `web/bench.html`. Keine git-Commits, keine neuen npm-Pakete.
+You are one of three parallel agents (coordinator + `backend` + `app`). First read `CLAUDE.md` and `web/src/contracts.ts` (contract – do NOT change; report change requests to the coordinator). You edit ONLY `web/src/gfx/**` and `web/bench.html`. No git commits, no new npm packages.
 
-Implementiere das `Renderer`-Interface hochperformant:
-- `web/src/gfx/index.ts` exportiert `createRenderer: CreateRenderer`. Lädt zuerst die Fonts (Inter 400/500/600/700 + italic 400, JetBrains Mono 400/500/700 aus `@fontsource/inter` / `@fontsource/jetbrains-mono` – importiere die woff2-Dateien per `?url` und registriere sie über `FontFace`; nur latin + latin-ext Subsets, `unicodeRange` setzen), dann WebGL2, sonst Canvas2D-Fallback (`forceCanvas2d` respektieren, ebenso `?canvas2d` in der URL).
-- WebGL2: ein Instanced-Quad-Pipeline für Rechtecke/Glyphen/Bilder (Instanzdaten in einem wachsenden Float32Array/Uint32Array, ein `bufferSubData` pro Batch), Batch-Bruch nur bei Textur- oder Clip-Wechsel. Clip per Scissor. Linien als gedrehte Quads, Kreise per SDF im Fragment-Shader. Premultiplied Alpha. Pixel-Snapping für Rechtecke/Hairlines (in Device-Pixeln runden), damit 1px-Linien scharf sind.
-- Glyph-Atlas: Glyphen (Graphem-Cluster!) per OffscreenCanvas 2D rasterisiert mit DPR-Skalierung, Shelf-Packing, mehrere 2048²-Seiten, LRU-Eviction; Subpixel-Positionierung in 1/4-px-Stufen horizontal optional. Text-Gamma so, dass er wie native Browser-Schrift aussieht (Vergleich mit Canvas2D!). Farbige Emojis müssen funktionieren (RGBA-Atlas, Emojis nicht einfärben).
-- Kerning: Breitenmessung per `measureText` für ganze Strings ist korrekt, aber Glyph-für-Glyph-Zeichnen verliert Kerning. Löse das über Paar-Korrektur: Position jedes Graphems = measure(Präfix) (gecacht via inkrementeller Messung pro String/LRU), oder vergleichbar effizient. Dokumentiere die gewählte Lösung.
-- `measure`, `caretPositions`, `wrap`, `wrapRuns`, `fontMetrics` mit Caches (LRU, Map-basiert). `wrap` nutzt `Intl.Segmenter` (word), erlaubt Umbruch nach Leerzeichen und Bindestrichen, hartes Umbrechen überlanger Wörter, `\n` erzwingt Umbruch. Leerzeichen am Zeilenende zählen nicht zur Breite.
-- Kontextverlust (`webglcontextlost/restored`) sauber behandeln, Atlas neu aufbauen und `onInvalidate` auslösen.
-- Bilder: `loadImage` via `fetch` + `createImageBitmap`, Textur bei Ready, `onInvalidate` aufrufen.
-- Canvas2D-Fallback mit identischem Verhalten (gleiche Metriken!).
-- Keine Allokationen pro Frame im Hot Path (Vorab-Buffer, kein `new` in fillRect/text).
-- `web/bench.html` + `web/src/gfx/bench.ts`: Benchmark/Demoseite (50k Glyphen, 10k Rechtecke, Scroll-Animation, Text-Vergleich WebGL vs Canvas2D nebeneinander, FPS-Anzeige). Muss mit `npm run dev` unter `/bench.html` laufen.
-- Unit-Tests (vitest) für reine Logik: Shelf-Packer, LRU, Wrap-Algorithmus (mit Fake-Measure).
+Implement the `Renderer` interface in a highly performant way:
+- `web/src/gfx/index.ts` exports `createRenderer: CreateRenderer`. First loads the fonts (Inter 400/500/600/700 + italic 400, JetBrains Mono 400/500/700 from `@fontsource/inter` / `@fontsource/jetbrains-mono` – import the woff2 files via `?url` and register them with `FontFace`; only latin + latin-ext subsets, set `unicodeRange`), then WebGL2, otherwise Canvas2D fallback (respect `forceCanvas2d`, also `?canvas2d` in the URL).
+- WebGL2: one instanced-quad pipeline for rectangles/glyphs/images (instance data in a growing Float32Array/Uint32Array, one `bufferSubData` per batch), batch break only on texture or clip change. Clip via scissor. Lines as rotated quads, circles via SDF in the fragment shader. Premultiplied alpha. Pixel snapping for rectangles/hairlines (round in device pixels) so that 1px lines are sharp.
+- Glyph atlas: glyphs (grapheme clusters!) rasterized via OffscreenCanvas 2D with DPR scaling, shelf packing, multiple 2048² pages, LRU eviction; subpixel positioning in 1/4 px steps horizontally optional. Text gamma such that it looks like native browser text (compare with Canvas2D!). Color emojis must work (RGBA atlas, do not tint emojis).
+- Kerning: measuring widths via `measureText` for whole strings is correct, but drawing glyph by glyph loses kerning. Solve it via pair correction: position of each grapheme = measure(prefix) (cached via incremental measurement per string/LRU), or comparably efficient. Document the chosen solution.
+- `measure`, `caretPositions`, `wrap`, `wrapRuns`, `fontMetrics` with caches (LRU, Map-based). `wrap` uses `Intl.Segmenter` (word), allows breaking after spaces and hyphens, hard-breaks overly long words, `\n` forces a break. Spaces at the end of a line do not count towards the width.
+- Handle context loss (`webglcontextlost/restored`) cleanly, rebuild the atlas and trigger `onInvalidate`.
+- Images: `loadImage` via `fetch` + `createImageBitmap`, texture when ready, call `onInvalidate`.
+- Canvas2D fallback with identical behavior (same metrics!).
+- No allocations per frame in the hot path (pre-allocated buffers, no `new` in fillRect/text).
+- `web/bench.html` + `web/src/gfx/bench.ts`: benchmark/demo page (50k glyphs, 10k rectangles, scroll animation, text comparison WebGL vs Canvas2D side by side, FPS display). Must run with `npm run dev` at `/bench.html`.
+- Unit tests (vitest) for pure logic: shelf packer, LRU, wrap algorithm (with fake measure).
 
-Wichtig: Der Agent `app` beginnt parallel und programmiert gegen das Interface. Liefere deshalb ZUERST (innerhalb kurzer Zeit) eine funktionierende Canvas2D-Implementierung + `createRenderer`, damit `app` etwas zum Testen hat, und optimiere danach WebGL2.
+Important: Agent `app` starts in parallel and programs against the interface. Therefore FIRST (within a short time) deliver a working Canvas2D implementation + `createRenderer` so that `app` has something to test with, and optimize WebGL2 afterwards.
 
-Fertig, wenn `npm run typecheck` und `npm test` grün sind und bench.html in Chrome 120 fps schafft. Melde am Ende kurz: Architektur, gemessene Werte, offene Punkte.
+Done when `npm run typecheck` and `npm test` are green and bench.html reaches 120 fps in Chrome. At the end report briefly: architecture, measured values, open items.

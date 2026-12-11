@@ -1,7 +1,7 @@
 /**
- * Scroll-Container: Mausrad (feste Rastung, z.B. Windows) mit weicher Interpolation (kritisch
- * gedämpfte Feder), Trackpad/Touchpad 1:1 wie nativ, Touch mit Trägheit, eckige Scrollbar
- * (ziehbar, blendet nach Inaktivität aus). scrollTo/reveal springen sofort.
+ * Scroll container: mouse wheel (fixed notches, e.g. Windows) with smooth interpolation (critically
+ * damped spring), trackpad/touchpad 1:1 like native, touch with inertia, square scrollbar
+ * (draggable, fades out after inactivity). scrollTo/reveal jump immediately.
  */
 import type { Renderer } from '../contracts';
 import { invalidate, reducedMotion, sched, type Animator } from '../core/scheduler';
@@ -12,15 +12,15 @@ const AREA = 'area';
 const THUMB = 'thumb';
 const TRACK = 'track';
 
-/** ms ohne Aktivität, bis die Scrollbar ausblendet */
+/** ms without activity until the scrollbar fades out */
 const IDLE_MS = 900;
-/** Feder-Steifigkeit (rad/s) für das Mausrad */
+/** Spring stiffness (rad/s) for the mouse wheel */
 const W_WHEEL = 16;
 
 /**
- * Feste Rastung eines Mausrads in Pixeln (deltaMode 0): Chrome/Edge liefern unter Windows 100 px
- * pro Rastung, bei schnellem Drehen Vielfache davon. Trackpads liefern beliebige, teils
- * gebrochene Werte.
+ * Fixed notch of a mouse wheel in pixels (deltaMode 0): Chrome/Edge on Windows deliver 100 px
+ * per notch, multiples of that when spinning fast. Trackpads deliver arbitrary, sometimes
+ * fractional values.
  */
 function isNotch(dy: number): boolean {
   const a = Math.abs(dy);
@@ -33,10 +33,10 @@ export class ScrollView implements Handler, Animator {
   viewH = 0;
   onScroll: (() => void) | null = null;
 
-  private mode: 0 | 1 | 2 = 0; // 0 ruhig, 1 Touch-Trägheit, 2 Feder (Mausrad)
+  private mode: 0 | 1 | 2 = 0; // 0 idle, 1 touch inertia, 2 spring (mouse wheel)
   private target = 0;
-  private svel = 0; // Feder-Geschwindigkeit (px/s)
-  private vel = 0; // Touch-Trägheit (px/ms)
+  private svel = 0; // spring velocity (px/s)
+  private vel = 0; // touch inertia (px/ms)
   private lastT = 0;
   private sampT = new Float64Array(8);
   private sampY = new Float64Array(8);
@@ -53,7 +53,7 @@ export class ScrollView implements Handler, Animator {
     return Math.max(0, this.contentH - this.viewH);
   }
 
-  /** Direkt setzen (z.B. Ziehen am Scrollbar-Griff, Touch) – bricht eine laufende Feder ab. */
+  /** Set directly (e.g. dragging the scrollbar thumb, touch) – cancels a running spring. */
   setY(y: number): void {
     if (this.mode === 2) {
       this.target = Math.max(0, Math.min(this.max, y));
@@ -72,7 +72,7 @@ export class ScrollView implements Handler, Animator {
     }
   }
 
-  /** Nach Änderung von contentH/viewH aufrufen */
+  /** Call after changing contentH/viewH */
   clamp(): void {
     if (this.y > this.max) this.y = this.max;
     if (this.y < 0) this.y = 0;
@@ -87,13 +87,13 @@ export class ScrollView implements Handler, Animator {
     this.target = this.y;
   }
 
-  /** Sofort setzen (kein Gleiten). */
+  /** Set immediately (no gliding). */
   scrollTo(y: number): void {
     this.stop();
     this.moveTo(Math.round(Math.max(0, Math.min(this.max, y))));
   }
 
-  /** Bereich [top, bottom] sichtbar machen (mit Rand) – springt sofort. */
+  /** Make the range [top, bottom] visible (with margin) – jumps immediately. */
   reveal(top: number, bottom: number, margin = 24): void {
     if (top - margin < this.y) this.scrollTo(top - margin);
     else if (bottom + margin > this.y + this.viewH) this.scrollTo(Math.min(top - margin, bottom + margin - this.viewH));
@@ -107,7 +107,7 @@ export class ScrollView implements Handler, Animator {
       this.vel *= Math.exp(-dt / 325);
       if (Math.abs(this.vel) < 0.02 || this.y <= 0 || this.y >= this.max) this.mode = 0;
     } else if (this.mode === 2) {
-      // kritisch gedämpfte Feder, exakt integriert (stabil bei jedem dt)
+      // critically damped spring, integrated exactly (stable for any dt)
       const dt = Math.min(0.05, Math.max(0, (now - this.lastT) / 1000));
       this.lastT = now;
       const w = W_WHEEL;
@@ -125,14 +125,14 @@ export class ScrollView implements Handler, Animator {
     return this.mode !== 0;
   }
 
-  /** Scrollfläche registrieren – VOR dem Inhalt, damit Inhalt-Regionen darüber liegen. */
+  /** Register the scroll area – BEFORE the content, so content regions lie on top. */
   area(ui: UI, x: number, y: number, w: number, h: number): void {
     this.viewH = h;
     this.clamp();
     ui.hit(x, y, w, h, this, AREA, 'default', true);
   }
 
-  /** Scrollbar zeichnen + registrieren – NACH dem Inhalt. */
+  /** Draw + register the scrollbar – AFTER the content. */
   bar(r: Renderer, ui: UI, th: Theme, x: number, y: number, h: number): void {
     if (this.contentH <= this.viewH + 1) return;
     const hover = ui.pointerIn(x - 10, y, 12, h) || ui.isActive(this, THUMB);
@@ -144,7 +144,7 @@ export class ScrollView implements Handler, Animator {
     const active = hover || this.mode !== 0 || performance.now() - this.lastActivity < IDLE_MS;
     clearTimeout(this.hideTimer);
     if (active) this.hideTimer = window.setTimeout(invalidate, IDLE_MS + 60);
-    // dezente Grundlinie bleibt immer sichtbar
+    // subtle base line always stays visible
     r.fillRect(x - 2, ty, 2, thumbH, th.line);
     if (active) {
       if (hover) r.fillRect(x - w, y, w, h, th.bgHover);
@@ -157,21 +157,21 @@ export class ScrollView implements Handler, Animator {
   ev(e: UIEvent, arg: unknown): boolean {
     if (e.type === 'wheel') {
       if (this.contentH <= this.viewH) return false;
-      if (e.dy === 0) return true; // rein horizontale Geste
-      // Trackpad/Touchpad: Pixel-Ereignisse ohne feste Rastung (deltaMode 0). Trägheit und Glättung
-      // rechnet das Betriebssystem bereits ein → 1:1 wie nativ; eine Feder darüber zieht nach und
-      // läuft weiter, nachdem die Finger gestoppt haben.
+      if (e.dy === 0) return true; // purely horizontal gesture
+      // Trackpad/touchpad: pixel events without fixed notches (deltaMode 0). The OS already applies
+      // inertia and smoothing → 1:1 like native; a spring on top would lag behind and
+      // keep running after the fingers have stopped.
       if (reducedMotion() || (e.deltaMode === 0 && !isNotch(e.dy))) {
-        // Rest einer gerade laufenden Feder mitnehmen (ein Trackpad-Ereignis kann wie eine
-        // Rastung aussehen, dann darf sein Delta nicht verloren gehen).
+        // take along the rest of a running spring (a trackpad event can look like a
+        // notch, then its delta must not be lost).
         const pending = this.mode === 2 ? this.target - this.y : 0;
         this.stop();
         this.moveTo(this.y + pending + e.dy);
         return true;
       }
-      // Mausrad: diskrete Sprünge weich ausgleiten
+      // mouse wheel: glide out discrete jumps smoothly
       if (this.mode !== 2) {
-        this.svel = this.mode === 1 ? this.vel * 1000 : 0; // aus der Trägheit heraus weiterlaufen
+        this.svel = this.mode === 1 ? this.vel * 1000 : 0; // continue from the inertia
         this.target = this.y;
       }
       this.target = Math.max(0, Math.min(this.max, this.target + e.dy));
@@ -233,7 +233,7 @@ export class ScrollView implements Handler, Animator {
     this.sampN++;
   }
 
-  /** px/ms aus den letzten ~100 ms */
+  /** px/ms from the last ~100 ms */
   private velocity(): number {
     if (this.sampN < 2) return 0;
     const last = (this.sampN - 1) % 8;

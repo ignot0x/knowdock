@@ -1,14 +1,14 @@
 /* knowdock Service Worker
  *
- * - App-Shell: index.html + gehashte /assets/* beim Install vorladen (Referenzen aus index.html und
- *   rekursiv aus den JS/CSS-Bundles, damit auch Fonts und Worker-Chunks offline verfügbar sind).
- * - /assets/*: cache-first (Dateinamen enthalten Hash → unveränderlich).
- * - Navigation: network-first, aktualisiert die gecachte index.html; offline → gecachte index.html.
- * - Übrige statische Dateien (Icons, Manifest): stale-while-revalidate.
- * - /api/* wird NIE angefasst (die App cached selbst in IndexedDB), ebenso Nicht-GET und fremde Origins.
- * - Versionierung: VERSION erhöhen bei Strukturänderungen → alte Caches werden in activate gelöscht.
- *   Nach jeder erfolgreichen Navigation werden Assets entfernt, die die neue Shell nicht mehr referenziert
- *   (neue Assets werden dabei gleich vorgeladen).
+ * - App shell: precache index.html + hashed /assets/* on install (references from index.html and,
+ *   recursively, from the JS/CSS bundles, so fonts and worker chunks are available offline too).
+ * - /assets/*: cache-first (file names contain a hash → immutable).
+ * - Navigation: network-first, updates the cached index.html; offline → cached index.html.
+ * - Other static files (icons, manifest): stale-while-revalidate.
+ * - /api/* is NEVER touched (the app caches in IndexedDB itself), nor are non-GET and foreign origins.
+ * - Versioning: bump VERSION on structural changes → old caches are deleted in activate.
+ *   After every successful navigation, assets no longer referenced by the new shell are removed
+ *   (new assets are precached along the way).
  */
 const VERSION = 'v1';
 const CACHE = `knowdock-shell-${VERSION}`;
@@ -23,9 +23,9 @@ const refsIn = (text) => {
 };
 
 /**
- * Alle Assets der Shell: Referenzen aus index.html plus – rekursiv – aus referenzierten
- * JS/CSS-Dateien (dort stehen z.B. Font-URLs und der Graph-Worker-Chunk).
- * `get(url)` liefert den Text (Cache oder Netz).
+ * All shell assets: references from index.html plus – recursively – from referenced
+ * JS/CSS files (they contain e.g. font URLs and the graph worker chunk).
+ * `get(url)` returns the text (cache or network).
  */
 async function collectAssets(html, get) {
   const all = refsIn(html);
@@ -54,7 +54,7 @@ self.addEventListener('install', (event) => {
     (async () => {
       const cache = await caches.open(CACHE);
       const res = await fetch(SHELL, { cache: 'no-cache' });
-      if (!res.ok) throw new Error('index.html nicht ladbar');
+      if (!res.ok) throw new Error('index.html could not be loaded');
       const html = await res.clone().text();
       await cache.put(SHELL, res);
       const assets = await collectAssets(html, (u) => textOf(cache, u));
@@ -73,7 +73,7 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-/** Assets entfernen, die die aktuelle index.html nicht mehr referenziert. */
+/** Remove assets no longer referenced by the current index.html. */
 async function prune(html) {
   const cache = await caches.open(CACHE);
   const keep = await collectAssets(html, (u) => textOf(cache, u));
@@ -100,7 +100,7 @@ async function navigate(event) {
     return res;
   } catch {
     const cached = await cache.match(SHELL);
-    return cached || new Response('<!doctype html><meta charset="utf-8"><title>offline</title><body style="background:#0e0f11;color:#e8eaed;font:14px monospace;padding:24px">knowdock ist offline und noch nicht im Cache.', { status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    return cached || new Response('<!doctype html><meta charset="utf-8"><title>offline</title><body style="background:#0e0f11;color:#e8eaed;font:14px monospace;padding:24px">knowdock is offline and not cached yet.', { status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } });
   }
 }
 
@@ -135,9 +135,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   const p = url.pathname;
-  if (p === '/api' || p.startsWith('/api/')) return; // nie cachen
+  if (p === '/api' || p.startsWith('/api/')) return; // never cache
   if (req.mode === 'navigate') return event.respondWith(navigate(event));
   if (p.startsWith('/assets/')) return event.respondWith(cacheFirst(req));
   if (p === '/manifest.webmanifest' || p.startsWith('/icons/')) return event.respondWith(staleWhileRevalidate(event));
-  // alles andere (z.B. Vite-Dev-Server-Module) unverändert ans Netz
+  // everything else (e.g. Vite dev server modules) goes to the network unchanged
 });

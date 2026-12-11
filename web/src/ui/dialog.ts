@@ -1,4 +1,4 @@
-/** Modale Dialoge (Konflikt, Bestätigung, Eingabe) und Toasts. */
+/** Modal dialogs (conflict, confirmation, input) and toasts. */
 import type { Renderer } from '../contracts';
 import { invalidate } from '../core/scheduler';
 import { baseline, label, panel, textButton, textButtonWidth } from './draw';
@@ -17,12 +17,12 @@ export interface DialogButton {
 export interface DialogOpts {
   title: string;
   message?: string;
-  /** Eingabefeld */
+  /** Input field */
   field?: { value: string; placeholder?: string };
   buttons: DialogButton[];
-  /** Escape/Klick daneben */
+  /** Escape/click outside */
   onCancel?: () => void;
-  /** Schnellauswahl (z.B. Emojis) */
+  /** Quick picks (e.g. emojis) */
   chips?: string[];
   onChip?: (c: string) => void;
 }
@@ -127,7 +127,7 @@ export class Dialog implements Handler {
       }
       yy += 44;
     }
-    // Buttons rechtsbündig
+    // buttons right-aligned
     let bx = x + w - pad;
     const by = y + h - pad - 32;
     for (let i = this.opts.buttons.length - 1; i >= 0; i--) {
@@ -158,7 +158,7 @@ export class Dialog implements Handler {
 interface Toast {
   msg: string;
   kind: 'info' | 'error';
-  /** Zeitpunkt, zu dem der Toast verschwindet */
+  /** Time at which the toast disappears */
   until: number;
   action?: { label: string; fn: () => void };
 }
@@ -172,7 +172,7 @@ export class Toasts implements Handler {
   constructor(private r: Renderer) {}
 
   show(msg: string, kind: 'info' | 'error' = 'info', action?: { label: string; fn: () => void }): void {
-    // gleiche Nachricht nicht stapeln
+    // do not stack identical messages
     this.list = this.list.filter((t) => t.msg !== msg);
     this.list.push({ msg, kind, until: performance.now() + TOAST_MS, action });
     if (this.list.length > 4) this.list.shift();
@@ -180,7 +180,7 @@ export class Toasts implements Handler {
     invalidate();
   }
 
-  /** Timer für das Entfernen des ältesten Toasts neu stellen */
+  /** Reset the timer for removing the oldest toast */
   private schedule(): void {
     clearTimeout(this.timer);
     if (!this.list.length) return;

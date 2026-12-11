@@ -1,57 +1,57 @@
 # gfx – Renderer
 
-Implementiert `Renderer` aus `src/contracts.ts`. Einstieg: `createRenderer()` in `index.ts`.
+Implements `Renderer` from `src/contracts.ts`. Entry point: `createRenderer()` in `index.ts`.
 
-| Datei | Inhalt |
+| File | Contents |
 |---|---|
-| `index.ts` | Fonts laden → WebGL2 (mit Probe auf Wegwerf-Canvas) → sonst Canvas2D. `forceCanvas2d` / `?canvas2d` erzwingen Canvas2D. |
-| `fonts.ts` | `FontFace`-Registrierung (Inter 400/500/600/700 + 400 italic, JetBrains Mono 400/500/700; latin blockierend, latin-ext im Hintergrund, jeweils mit `unicodeRange`). Eigene Familiennamen `kd-sans`/`kd-mono`. Numerische Font-ID. |
-| `text.ts` | `TextEngine`: Messung, Graphem-Layout, Carets, Umbruch – **von beiden Renderern geteilt**, dadurch identische Metriken. |
-| `wrap.ts` | Reiner Umbruch-Algorithmus (testbar mit Fake-Measure). |
-| `atlas.ts` | Glyph-Atlas (WebGL2). |
-| `shelf.ts`, `lru.ts` | Shelf-Packer, LRU (verkettete Liste, Treffer allokationsfrei). |
-| `webgl2.ts` | Instanced-Quad-Pipeline. |
-| `canvas2d.ts` | Fallback mit gleichen Snapping-Regeln. |
-| `bench.ts` | `/bench.html`: Stress-Test und Vergleich WebGL2 \| Canvas2D. |
+| `index.ts` | Load fonts → WebGL2 (with a probe on a throwaway canvas) → otherwise Canvas2D. `forceCanvas2d` / `?canvas2d` force Canvas2D. |
+| `fonts.ts` | `FontFace` registration (Inter 400/500/600/700 + 400 italic, JetBrains Mono 400/500/700; latin blocking, latin-ext in the background, each with `unicodeRange`). Custom family names `kd-sans`/`kd-mono`. Numeric font ID. |
+| `text.ts` | `TextEngine`: measurement, grapheme layout, carets, wrapping – **shared by both renderers**, hence identical metrics. |
+| `wrap.ts` | Pure wrapping algorithm (testable with a fake measure). |
+| `atlas.ts` | Glyph atlas (WebGL2). |
+| `shelf.ts`, `lru.ts` | Shelf packer, LRU (linked list, allocation-free hits). |
+| `webgl2.ts` | Instanced-quad pipeline. |
+| `canvas2d.ts` | Fallback with the same snapping rules. |
+| `bench.ts` | `/bench.html`: stress test and comparison WebGL2 \| Canvas2D. |
 
-## WebGL2-Pipeline
-- Ein Shader-Programm und ein Einheits-Quad über `gl_VertexID` (Triangle-Strip, kein Vertex-Buffer). Pro Instanz 36 Byte: Rechteck (f32×4), UV (u16×4 in Texeln), Farbe (u8×4), Art (u8), Extra (f32).
-- Arten: Rechteck, Glyphe (Alpha-Maske eingefärbt), RGBA-Textur (Bild/Emoji), Kreis (SDF, AA), Linie (gedrehtes Quad, AA). Achsparallele Linien werden zu gesnappten Rechtecken, damit Hairlines scharf sind.
-- Alle Instanzen eines Frames liegen in einem wachsenden `ArrayBuffer` (Float32/Uint32-Views). `endFrame` macht **ein** `bufferSubData` (Ring aus 3 VBOs) und pro Batch ein `drawArraysInstanced`. Die Attribut-Offsets werden pro Batch gesetzt, weil WebGL2 kein baseInstance hat.
-- Batch-Bruch nur bei Textur- oder Clip-Wechsel; untexturierte Quads passen in jeden Batch. Clip per Scissor, Culling auf CPU gegen das Clip-Rechteck.
-- Premultiplied Alpha (`ONE, ONE_MINUS_SRC_ALPHA`), Kontext `alpha:false, antialias:false`.
-- Snapping: Rechtecke, Rahmen und Baselines werden in Device-Pixeln gerundet.
-- Kontextverlust: `preventDefault`, Zeichnen pausiert. Bei `restored` werden GL-Ressourcen neu aufgebaut, der Atlas verworfen, Bild-Texturen aus den behaltenen `ImageBitmap`s neu erzeugt und `onInvalidate` ausgelöst.
+## WebGL2 pipeline
+- One shader program and a unit quad via `gl_VertexID` (triangle strip, no vertex buffer). 36 bytes per instance: rect (f32×4), UV (u16×4 in texels), color (u8×4), kind (u8), extra (f32).
+- Kinds: rect, glyph (tinted alpha mask), RGBA texture (image/emoji), circle (SDF, AA), line (rotated quad, AA). Axis-aligned lines become snapped rects so hairlines stay sharp.
+- All instances of a frame live in one growing `ArrayBuffer` (Float32/Uint32 views). `endFrame` does **one** `bufferSubData` (ring of 3 VBOs) and one `drawArraysInstanced` per batch. Attribute offsets are set per batch because WebGL2 has no baseInstance.
+- Batch break only on texture or clip change; untextured quads fit into any batch. Clip via scissor, culling on the CPU against the clip rect.
+- Premultiplied alpha (`ONE, ONE_MINUS_SRC_ALPHA`), context `alpha:false, antialias:false`.
+- Snapping: rects, borders and baselines are rounded in device pixels.
+- Context loss: `preventDefault`, drawing pauses. On `restored`, GL resources are rebuilt, the atlas is discarded, image textures are recreated from the retained `ImageBitmap`s and `onInvalidate` is fired.
 
-## Glyph-Atlas
-- Graphem-Cluster (`Intl.Segmenter`) werden einzeln per OffscreenCanvas in Device-Auflösung (Größe × DPR) mit engen Bounds (`actualBoundingBox*`) rasterisiert und per Shelf-Packing auf 2048²-Seiten (max. 4) verteilt.
-- Subpixel horizontal in 1/4-px-Stufen; Baseline vertikal ganzzahlig.
-- **Text-Gamma:** Skia gleicht beim Rasterisieren den Kontrast abhängig von der Füllfarbe aus. Deshalb gibt es zwei Buckets: dunkle Schrift wird schwarz, helle Schrift weiß rasterisiert, genutzt wird nur die Abdeckung. Gemessen gegen natives Canvas2D: Gesamt-„Tinte" 0,99× (dunkel auf hell) bzw. 1,07× (hell auf dunkel). Nativ wirkt minimal schärfer, weil opakes Canvas2D LCD-Subpixel-AA nutzt.
-- **Emojis:** Farbglyphen werden an der Chroma in der Bitmap erkannt, als premultiplied RGBA gespeichert und nicht eingefärbt.
-- **Eviction:** LRU auf Seitenebene (`lastUsed` = Frame-Nummer). Vor dem Leeren einer Seite werden ausstehende Batches gezeichnet, dann `gen++`. Die Glyph-Caches in den Layouts prüfen `gen`.
-- Im Hot Path hält jedes Layout ein Array `glyphs[i*8 + bucket*4 + frac]`, also keine Map-Lookups pro Glyphe.
+## Glyph atlas
+- Grapheme clusters (`Intl.Segmenter`) are rasterized one by one via OffscreenCanvas at device resolution (size × DPR) with tight bounds (`actualBoundingBox*`) and distributed by shelf packing onto 2048² pages (max. 4).
+- Horizontal subpixel in 1/4 px steps; vertical baseline integer.
+- **Text gamma:** Skia adjusts contrast depending on the fill color when rasterizing. Therefore there are two buckets: dark text is rasterized black, light text white, and only the coverage is used. Measured against native Canvas2D: total "ink" 0.99× (dark on light) and 1.07× (light on dark). Native looks slightly sharper because opaque Canvas2D uses LCD subpixel AA.
+- **Emoji:** color glyphs are detected by the chroma in the bitmap, stored as premultiplied RGBA and not tinted.
+- **Eviction:** LRU at page level (`lastUsed` = frame number). Before a page is cleared, pending batches are drawn, then `gen++`. The glyph caches in the layouts check `gen`.
+- In the hot path each layout holds an array `glyphs[i*8 + bucket*4 + frac]`, so no map lookups per glyph.
 
-## Kerning (gewählte Lösung: Paar-Korrektur)
-Gezeichnet wird Glyphe für Glyphe, deshalb wird die Position jedes Graphems so berechnet:
+## Kerning (chosen solution: pair correction)
+Drawing happens glyph by glyph, so the position of each grapheme is computed as:
 
     x[i+1] = x[i] + adv(g[i]) + kern(g[i], g[i+1])
     adv(g)    = measureText(g).width
     kern(a,b) = measureText(a+b) − adv(a) − adv(b)
 
-`adv` und `kern` sind pro Font gecacht (ASCII in flachen Float32Arrays, sonst Map). Ein Layout kostet damit O(n) mit fast nur Cache-Hits, statt O(n²) Präfix-Messungen. Rest-Abweichungen werden linear auf `measureText(str)` skaliert, sodass `measure(str)` und die letzte Caret-Position exakt übereinstimmen. Im Browser verifiziert: Die Glyph-Startpositionen weichen um 0,000px von nativer Shaping-Ausgabe ab (Inter 14/20 italic, JetBrains Mono).
+`adv` and `kern` are cached per font (ASCII in flat Float32Arrays, otherwise Map). A layout thus costs O(n) with almost only cache hits, instead of O(n²) prefix measurements. Residual deviations are scaled linearly to `measureText(str)`, so `measure(str)` and the last caret position match exactly. Verified in the browser: glyph start positions deviate by 0.000px from native shaping output (Inter 14/20 italic, JetBrains Mono).
 
-**Ligaturen** sind bewusst aus: `letterSpacing = 0.001px` in Messung, Atlas und Canvas2D. Chrome schaltet damit Ligaturen und `calt` ab (JetBrains-Mono `->` bleibt `->`), Kerning bleibt erhalten. So stimmen Carets 1:1 mit den Zeichen überein, und beide Renderer zeichnen dasselbe.
+**Ligatures** are deliberately off: `letterSpacing = 0.001px` in measurement, atlas and Canvas2D. This makes Chrome disable ligatures and `calt` (JetBrains Mono `->` stays `->`), kerning is kept. So carets match characters 1:1, and both renderers draw the same thing.
 
-## Text-API
-- `caretPositions`: x für jeden UTF-16-Index = Startposition des Graphems (gekernt). Das Ergebnis ist **gecacht und geteilt, nicht verändern**.
-- `fontMetrics`: Chromes `fontBoundingBox*` (ganzzahlig gerundet); `lineHeight = ascent + descent` (Inter hat kein Line-Gap).
-- `wrap` und `wrapRuns`: Zeilen decken den Text lückenlos ab. Leerraum am Zeilenende gehört zur Zeile (`end`), zählt aber nicht zu `width`. Bei `\n` endet die Zeile vor dem `\n`, die nächste beginnt danach. Umbruch nach Leerraum und Bindestrichen (- ‐ – —), NBSP bricht nicht, überlange Wörter werden an Graphem-Grenzen hart umbrochen. Breiten kommen aus den Caret-Positionen, Umbruch und Rendering sind damit konsistent. `wrap` ist gecacht (LRU), `wrapRuns` nutzt die gecachten Layouts pro Run.
+## Text API
+- `caretPositions`: x for every UTF-16 index = start position of the grapheme (kerned). The result is **cached and shared, do not modify**.
+- `fontMetrics`: Chrome's `fontBoundingBox*` (rounded to integers); `lineHeight = ascent + descent` (Inter has no line gap).
+- `wrap` and `wrapRuns`: lines cover the text without gaps. Trailing whitespace belongs to the line (`end`) but does not count toward `width`. At `\n` the line ends before the `\n`, the next one starts after it. Breaks after whitespace and hyphens (- ‐ – —), NBSP does not break, overlong words are hard-broken at grapheme boundaries. Widths come from the caret positions, so wrapping and rendering are consistent. `wrap` is cached (LRU), `wrapRuns` uses the cached layouts per run.
 
-## Messwerte
-Chrome 158, 1600×900, DPR 1, Windows, unbegrenzt (`--disable-gpu-vsync --disable-frame-rate-limit`):
+## Measurements
+Chrome 158, 1600×900, DPR 1, Windows, uncapped (`--disable-gpu-vsync --disable-frame-rate-limit`):
 
-| Szene | WebGL2 | Canvas2D |
+| Scene | WebGL2 | Canvas2D |
 |---|---|---|
-| Stress: ~52k Quads (50k Glyphen + 10k Rechtecke + Linien/Kreise), Scroll | **~580 fps**, 1,6 ms CPU/Frame, 3 Draw-Calls | ~90 fps, 6,2 ms CPU/Frame |
+| Stress: ~52k quads (50k glyphs + 10k rects + lines/circles), scroll | **~580 fps**, 1.6 ms CPU/frame, 3 draw calls | ~90 fps, 6.2 ms CPU/frame |
 
-Allokationen im Frame-Pfad laut Sampling-Heap-Profiler: praktisch 0 B/Frame.
+Allocations in the frame path according to the sampling heap profiler: practically 0 B/frame.

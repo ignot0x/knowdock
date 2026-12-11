@@ -1,6 +1,6 @@
 /**
- * Einfaches Textfeld (einzeilig oder umbrechend) für Titel, Palette, Suche, Umbenennen.
- * Zeichnet in den Canvas, Eingabe über die versteckte Textarea (TextTarget).
+ * Simple text field (single-line or wrapping) for title, palette, search, rename.
+ * Draws into the canvas, input via the hidden textarea (TextTarget).
  */
 import type { Color, FontSpec, Renderer, WrappedLine } from '../contracts';
 import { charStep, wordStep } from '../core/editor/doc';
@@ -13,13 +13,13 @@ export interface FieldOpts {
   font: FontSpec;
   placeholder?: string;
   wrap?: boolean;
-  /** Zeichen als Punkte darstellen (Passwortfelder); Kopieren/Ausschneiden ist dann gesperrt */
+  /** Show characters as dots (password fields); copy/cut is disabled then */
   mask?: boolean;
   lineHeight?: number;
   onChange?: (v: string) => void;
   onSubmit?: (v: string, k: Key) => void;
   onCancel?: () => void;
-  /** zusätzliche Tasten (Pfeile in Paletten etc.), true = verarbeitet */
+  /** extra keys (arrows in palettes etc.), true = handled */
   onKey?: (k: Key) => boolean;
   onBlur?: () => void;
   maxLength?: number;
@@ -199,7 +199,7 @@ export class TextField implements TextTarget, Handler {
     this.cps = this.lines.map((l) => Float32Array.from(this.r.caretPositions(src.slice(l.start, l.end), f)));
   }
 
-  /** Höhe für eine Breite (vor draw aufrufbar) */
+  /** Height for a width (callable before draw) */
   measureHeight(w: number): number {
     this.ensureLines(w);
     return Math.max(1, this.lines.length) * this.lh;
@@ -244,7 +244,7 @@ export class TextField implements TextTarget, Handler {
     this.height = h;
     const m = r.fontMetrics(f);
     const baseOff = Math.round((this.lh - (m.ascent + m.descent)) / 2 + m.ascent);
-    // horizontales Scrollen (einzeilig)
+    // horizontal scrolling (single-line)
     if (!this.opts.wrap) {
       const cp = this.cps[0];
       const cx = cp ? cp[Math.min(cp.length - 1, this.caret)] : 0;

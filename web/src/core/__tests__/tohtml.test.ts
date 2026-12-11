@@ -3,39 +3,39 @@ import { htmlToMarkdown } from '../md/html';
 import { escHtml, inlineToHtml, markdownToHtml } from '../md/toHtml';
 
 describe('Markdown → HTML', () => {
-  it('Inline: fett, kursiv, durchgestrichen, Code, Links, Wikilinks, Bilder', () => {
-    expect(inlineToHtml('**f** *k* ~~s~~ `c` [l](https://x.de) [[Seite|Alias]] ![alt](/a.png)')).toBe(
-      '<strong>f</strong> <em>k</em> <del>s</del> <code>c</code> <a href="https://x.de">l</a> <a data-wiki="Seite">Alias</a> <img src="/a.png" alt="alt">',
+  it('inline: bold, italic, strikethrough, code, links, wikilinks, images', () => {
+    expect(inlineToHtml('**f** *k* ~~s~~ `c` [l](https://x.de) [[Page|Alias]] ![alt](/a.png)')).toBe(
+      '<strong>f</strong> <em>k</em> <del>s</del> <code>c</code> <a href="https://x.de">l</a> <a data-wiki="Page">Alias</a> <img src="/a.png" alt="alt">',
     );
   });
-  it('Inline: Verschachtelung, Escapes, HTML-Sonderzeichen', () => {
+  it('inline: nesting, escapes, HTML special characters', () => {
     expect(inlineToHtml('**a *b* `c`**')).toBe('<strong>a <em>b</em> <code>c</code></strong>');
     expect(inlineToHtml('\\*x\\* & <b> "q"')).toBe('*x* &amp; &lt;b&gt; &quot;q&quot;');
     expect(inlineToHtml('`a < b & c`')).toBe('<code>a &lt; b &amp; c</code>');
-    expect(inlineToHtml('[a](https://x.de) und [b](https://y.de)')).toBe('<a href="https://x.de">a</a> und <a href="https://y.de">b</a>');
+    expect(inlineToHtml('[a](https://x.de) and [b](https://y.de)')).toBe('<a href="https://x.de">a</a> and <a href="https://y.de">b</a>');
     expect(escHtml('<&">')).toBe('&lt;&amp;&quot;&gt;');
   });
-  it('Inline: unsichere URLs werden nicht verlinkt', () => {
+  it('inline: unsafe URLs are not linked', () => {
     expect(inlineToHtml('[x](javascript:alert) [y](data:text/html,x) [z](file:///etc/passwd) [ok](/rel)')).toBe('x y z <a href="/rel">ok</a>');
     expect(inlineToHtml('[x](javascript:alert(1))')).toBe('x)');
     expect(inlineToHtml('![a](javascript:alert)')).toBe('a');
   });
-  it('Blöcke', () => {
+  it('blocks', () => {
     const md = [
-      '# Titel',
+      '# Title',
       '',
-      'Absatz',
+      'Paragraph',
       '',
-      '- eins',
-      '\t- [ ] offen',
-      '\t- [x] fertig',
-      '- zwei',
+      '- one',
+      '\t- [ ] open',
+      '\t- [x] done',
+      '- two',
       '',
       '3. a',
       '4. b',
       '',
-      '> Zitat',
-      '> weiter',
+      '> Quote',
+      '> more',
       '',
       '```ts',
       'const a = 1 < 2 && "x";',
@@ -43,48 +43,48 @@ describe('Markdown → HTML', () => {
       '',
       '---',
       '',
-      '![Bild](/api/assets/1)',
+      '![Image](/api/assets/1)',
       '',
       '| a | b |',
       '| --- | :-: |',
       '| 1 | 2 |',
     ].join('\n');
     expect(markdownToHtml(md).split('\n')).toEqual([
-      '<h1>Titel</h1>',
-      '<p>Absatz</p>',
-      '<ul><li>eins<ul><li><input type="checkbox" disabled> offen</li><li><input type="checkbox" disabled checked> fertig</li></ul></li><li>zwei</li></ul>',
+      '<h1>Title</h1>',
+      '<p>Paragraph</p>',
+      '<ul><li>one<ul><li><input type="checkbox" disabled> open</li><li><input type="checkbox" disabled checked> done</li></ul></li><li>two</li></ul>',
       '<ol start="3"><li>a</li><li>b</li></ol>',
-      '<blockquote><p>Zitat<br>weiter</p></blockquote>',
+      '<blockquote><p>Quote<br>more</p></blockquote>',
       '<pre><code class="language-ts">const a = 1 &lt; 2 &amp;&amp; &quot;x&quot;;</code></pre>',
       '<hr>',
-      '<p><img src="/api/assets/1" alt="Bild"></p>',
+      '<p><img src="/api/assets/1" alt="Image"></p>',
       '<table><thead><tr><th>a</th><th align="center">b</th></tr></thead><tbody><tr><td>1</td><td align="center">2</td></tr></tbody></table>',
     ]);
   });
-  it('Listen: Typwechsel auf gleicher Ebene, leere Liste, Callout', () => {
+  it('lists: type change on the same level, empty list, callout', () => {
     expect(markdownToHtml('- a\n1. b')).toBe('<ul><li>a</li></ul><ol><li>b</li></ol>');
     expect(markdownToHtml('- a\n\t* b\n- c')).toBe('<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>');
-    expect(markdownToHtml('> [!note] Hinweis\n> Text')).toBe('<blockquote><p><strong>NOTE</strong> Hinweis<br>Text</p></blockquote>');
+    expect(markdownToHtml('> [!note] Note\n> Text')).toBe('<blockquote><p><strong>NOTE</strong> Note<br>Text</p></blockquote>');
     expect(markdownToHtml('')).toBe('');
   });
-  it('Listen-Fragment mitten in einer Verschachtelung bleibt gültig', () => {
+  it('list fragment in the middle of a nesting stays valid', () => {
     expect(markdownToHtml('\t\t- a\n\t- b')).toBe('<ul><li>a</li><li>b</li></ul>');
     expect(markdownToHtml('\t- a\n\t\t- b\n\t\t\t- c')).toBe('<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>');
     expect(markdownToHtml('- a\n\t\t- b')).toBe('<ul><li>a<ul><li>b</li></ul></li></ul>');
   });
-  it('Roundtrip durch den HTML→Markdown-Konverter', () => {
+  it('roundtrip through the HTML→Markdown converter', () => {
     const md = [
-      '# Titel',
+      '# Title',
       '',
-      'Absatz mit **fett**, *kursiv*, ~~weg~~, `code`, [Link](https://x.de) und [[Seite|Alias]].',
+      'Paragraph with **bold**, *italic*, ~~gone~~, `code`, [link](https://x.de) and [[Page|Alias]].',
       '',
-      '- eins',
-      '\t- [ ] offen',
-      '\t- [x] fertig',
-      '- zwei',
+      '- one',
+      '\t- [ ] open',
+      '\t- [x] done',
+      '- two',
       '',
-      '> Zitat',
-      '> weiter',
+      '> Quote',
+      '> more',
       '',
       '```ts',
       'const a = 1 < 2 && "x";',
@@ -92,17 +92,17 @@ describe('Markdown → HTML', () => {
       '',
       '---',
       '',
-      '![Bild](/api/assets/1)',
+      '![Image](/api/assets/1)',
       '',
       '| a   |  b  |',
       '| --- | :-: |',
       '| 1   |  2  |',
       '',
-      'Text mit <html> & "quotes"',
+      'Text with <html> & "quotes"',
     ].join('\n');
     expect(htmlToMarkdown(markdownToHtml(md))).toBe(md);
   });
-  it('Fuzz: beliebige Markdown-Fragmente ergeben gültiges HTML', () => {
+  it('fuzz: arbitrary Markdown fragments produce valid HTML', () => {
     let seed = 11;
     const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
     const frags = ['# h', '## h', 'text', '', '- a', '\t- b', '  - c', '1. x', '2) y', '- [ ] t', '- [x] t', '> q', '> [!note] c', '```', '```ts', 'code', '---', '***',
@@ -116,7 +116,7 @@ describe('Markdown → HTML', () => {
       const lines: string[] = [];
       for (let k = 0; k < n; k++) lines.push(frags[rnd(frags.length)]);
       const html = markdownToHtml(lines.join('\n'));
-      // jedes öffnende Tag muss wieder geschlossen werden
+      // every opening tag must be closed again
       for (const [open, close] of pairs) expect(count(html, open)).toBe(count(html, close));
       expect(typeof htmlToMarkdown(html)).toBe('string');
     }

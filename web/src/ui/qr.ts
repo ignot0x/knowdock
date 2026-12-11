@@ -1,25 +1,25 @@
 /**
- * QR-Code-Encoder (ISO/IEC 18004): Byte-Modus (UTF-8), Fehlerkorrektur M, Versionen 1–20, alle 8 Masken.
- * Reine Rechenlogik ohne DOM – läuft im Browser, im Worker und in Node.
+ * QR code encoder (ISO/IEC 18004): byte mode (UTF-8), error correction M, versions 1–20, all 8 masks.
+ * Pure computation without DOM – runs in the browser, in a worker and in Node.
  */
 
 export interface QrCode {
   /** Version 1–20 */
   version: number;
-  /** Kantenlänge in Modulen (17 + 4·Version) */
+  /** Side length in modules (17 + 4·version) */
   size: number;
-  /** size×size Module, zeilenweise (Index = y·size + x): 1 = dunkel, 0 = hell. Ohne Ruhezone. */
+  /** size×size modules, row by row (index = y·size + x): 1 = dark, 0 = light. Without quiet zone. */
   modules: Uint8Array;
 }
 
 const MAX_VERSION = 20;
 const MODE_BYTE = 0b0100;
-/** Indikatorbits der Fehlerkorrekturstufe M */
+/** Indicator bits of error correction level M */
 const LEVEL_M = 0b00;
 
 /**
- * Fehlerkorrektur M je Version: [EC-Codewörter pro Block, Blöcke Gruppe 1, Datencodewörter Gruppe 1,
- * Blöcke Gruppe 2, Datencodewörter Gruppe 2]
+ * Error correction M per version: [EC codewords per block, blocks group 1, data codewords group 1,
+ * blocks group 2, data codewords group 2]
  */
 const EC_M = [
   [10, 1, 16, 0, 0],
@@ -44,9 +44,9 @@ const EC_M = [
   [26, 3, 41, 13, 42],
 ] as const;
 
-// ---------------------------------------------------------------- GF(256) und Reed–Solomon
+// ---------------------------------------------------------------- GF(256) and Reed–Solomon
 
-// Exp-/Log-Tabellen zum Primitivpolynom 0x11D (α = 2)
+// exp/log tables for primitive polynomial 0x11D (α = 2)
 const GF_EXP = new Uint8Array(512);
 const GF_LOG = new Uint8Array(256);
 for (let i = 0, x = 1; i < 255; i++) {
@@ -61,7 +61,7 @@ function gfMul(a: number, b: number): number {
   return a === 0 || b === 0 ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
 }
 
-/** Generatorpolynom ∏(x − α^i) für i < degree, Koeffizienten von x^(degree−1) bis x^0 (ohne führende 1). */
+/** Generator polynomial ∏(x − α^i) for i < degree, coefficients from x^(degree−1) to x^0 (without leading 1). */
 function rsGenerator(degree: number): Uint8Array {
   let poly = new Uint8Array([1]);
   for (let i = 0; i < degree; i++) {
@@ -75,7 +75,7 @@ function rsGenerator(degree: number): Uint8Array {
   return poly.subarray(1);
 }
 
-/** EC-Codewörter: Rest von data(x)·x^degree bei Division durch das Generatorpolynom. */
+/** EC codewords: remainder of data(x)·x^degree divided by the generator polynomial. */
 function rsEncode(data: Uint8Array, generator: Uint8Array): Uint8Array {
   const rem = new Uint8Array(generator.length);
   for (let i = 0; i < data.length; i++) {
@@ -87,29 +87,29 @@ function rsEncode(data: Uint8Array, generator: Uint8Array): Uint8Array {
   return rem;
 }
 
-// ---------------------------------------------------------------- Nutzdaten
+// ---------------------------------------------------------------- Payload
 
-/** Bits des Zeichenanzahl-Indikators im Byte-Modus */
+/** Bits of the character count indicator in byte mode */
 function countBits(version: number): number {
   return version < 10 ? 8 : 16;
 }
 
-/** Datencodewörter der Version (ohne EC) */
+/** Data codewords of the version (without EC) */
 function dataLength(version: number): number {
   const [, n1, d1, n2, d2] = EC_M[version - 1];
   return n1 * d1 + n2 * d2;
 }
 
-/** Kleinste Version, in die die Nutzbytes passen. */
+/** Smallest version that fits the payload bytes. */
 function pickVersion(byteCount: number): number {
   for (let v = 1; v <= MAX_VERSION; v++) {
-    // 4 Modusbits + Zeichenanzahl + Nutzbytes
+    // 4 mode bits + character count + payload bytes
     if (4 + countBits(v) + byteCount * 8 <= dataLength(v) * 8) return v;
   }
-  throw new Error(`QR: Text ist zu lang (maximal ${dataLength(MAX_VERSION)} Bytes)`);
+  throw new Error(`QR: text is too long (at most ${dataLength(MAX_VERSION)} bytes)`);
 }
 
-/** Schreibt `bits` Bits (MSB zuerst) ab Bitposition `pos` und liefert die neue Position. */
+/** Writes `bits` bits (MSB first) from bit position `pos` and returns the new position. */
 function writeBits(out: Uint8Array, pos: number, value: number, bits: number): number {
   for (let i = bits - 1; i >= 0; i--) {
     if ((value >>> i) & 1) out[pos >>> 3] |= 0x80 >>> (pos & 7);
@@ -118,14 +118,14 @@ function writeBits(out: Uint8Array, pos: number, value: number, bits: number): n
   return pos;
 }
 
-/** Datencodewörter: Modus, Zeichenanzahl, Nutzbytes, Terminator, Füllbytes. */
+/** Data codewords: mode, character count, payload bytes, terminator, pad bytes. */
 function encodeData(bytes: Uint8Array, version: number, length: number): Uint8Array {
-  const out = new Uint8Array(length); // 0-initialisiert: Terminator- und Füllbits sind 0
+  const out = new Uint8Array(length); // zero-initialized: terminator and pad bits are 0
   let pos = writeBits(out, 0, MODE_BYTE, 4);
   pos = writeBits(out, pos, bytes.length, countBits(version));
   for (let i = 0; i < bytes.length; i++) pos = writeBits(out, pos, bytes[i], 8);
-  pos = Math.min(pos + 4, length * 8); // Terminator: höchstens 4 Null-Bits
-  const pad = (pos + 7) >>> 3; // auf Bytegrenze auffüllen
+  pos = Math.min(pos + 4, length * 8); // terminator: at most 4 zero bits
+  const pad = (pos + 7) >>> 3; // pad to byte boundary
   for (let i = pad; i < length; i++) out[i] = (i - pad) % 2 === 0 ? 0xec : 0x11;
   return out;
 }
@@ -135,7 +135,7 @@ interface Block {
   ec: Uint8Array;
 }
 
-/** Teilt die Datencodewörter in Blöcke und berechnet je Block die EC-Codewörter. */
+/** Splits the data codewords into blocks and computes the EC codewords per block. */
 function splitBlocks(data: Uint8Array, version: number): Block[] {
   const [ecLen, n1, d1, n2, d2] = EC_M[version - 1];
   const generator = rsGenerator(ecLen);
@@ -150,7 +150,7 @@ function splitBlocks(data: Uint8Array, version: number): Block[] {
   return blocks;
 }
 
-/** Verschränkt Daten- und EC-Codewörter der Blöcke zur Reihenfolge im Symbol. */
+/** Interleaves data and EC codewords of the blocks into the symbol order. */
 function interleave(blocks: Block[]): Uint8Array {
   const ecLen = blocks[0].ec.length;
   const maxData = Math.max(...blocks.map((b) => b.data.length));
@@ -169,9 +169,9 @@ function interleave(blocks: Block[]): Uint8Array {
 
 interface Matrix {
   size: number;
-  /** 1 = dunkel */
+  /** 1 = dark */
   modules: Uint8Array;
-  /** 1 = Funktionsmodul (wird nicht maskiert und trägt keine Daten) */
+  /** 1 = function module (not masked, carries no data) */
   func: Uint8Array;
 }
 
@@ -182,21 +182,21 @@ function setModule(m: Matrix, x: number, y: number, dark: boolean): void {
 }
 
 /**
- * Suchmuster (7×7) mit Trennstreifen (8×8) im Block ab (x0, y0).
- * flipX/flipY legen den Trennstreifen auf die zur Symbolmitte zeigende Seite.
+ * Finder pattern (7×7) with separator (8×8) in the block starting at (x0, y0).
+ * flipX/flipY put the separator on the side facing the symbol center.
  */
 function drawFinder(m: Matrix, x0: number, y0: number, flipX: boolean, flipY: boolean): void {
   for (let dy = 0; dy < 8; dy++) {
     for (let dx = 0; dx < 8; dx++) {
       const fx = flipX ? 7 - dx : dx;
       const fy = flipY ? 7 - dy : dy;
-      const ring = Math.max(Math.abs(fx - 3), Math.abs(fy - 3)); // 3 = Außenring, 4 = Trennstreifen
+      const ring = Math.max(Math.abs(fx - 3), Math.abs(fy - 3)); // 3 = outer ring, 4 = separator
       setModule(m, x0 + dx, y0 + dy, ring === 3 || ring < 2);
     }
   }
 }
 
-/** Ausrichtungsmuster (5×5) mit Zentrum (cx, cy). */
+/** Alignment pattern (5×5) centered at (cx, cy). */
 function drawAlignment(m: Matrix, cx: number, cy: number): void {
   for (let dy = -2; dy <= 2; dy++) {
     for (let dx = -2; dx <= 2; dx++) {
@@ -205,18 +205,18 @@ function drawAlignment(m: Matrix, cx: number, cy: number): void {
   }
 }
 
-/** Zentren der Ausrichtungsmuster (aufsteigend): erstes 6, letztes size − 7, dazwischen gleiche Abstände. */
+/** Alignment pattern centers (ascending): first 6, last size − 7, equal spacing in between. */
 function alignCenters(version: number): number[] {
   if (version === 1) return [];
   const count = Math.floor(version / 7) + 2;
   const step = Math.ceil((4 * version + 4) / (2 * count - 2)) * 2;
-  const first = 4 * version + 10 - (count - 2) * step; // kleinstes Zentrum nach der 6
+  const first = 4 * version + 10 - (count - 2) * step; // smallest center after 6
   const centers = [6];
   for (let i = 0; i < count - 1; i++) centers.push(first + i * step);
   return centers;
 }
 
-/** Zellen der 15 Formatbits je Kopie (oben links, oben rechts/unten links), in Bitreihenfolge 0..14. */
+/** Cells of the 15 format bits per copy (top left, top right/bottom left), in bit order 0..14. */
 function formatCells(size: number): [number, number][][] {
   const first: [number, number][] = [[8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8], [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]];
   const second: [number, number][] = [];
@@ -225,7 +225,7 @@ function formatCells(size: number): [number, number][][] {
   return [first, second];
 }
 
-/** Zellen der 18 Versionsbits je Kopie (oben rechts, unten links), in Bitreihenfolge 0..17. */
+/** Cells of the 18 version bits per copy (top right, bottom left), in bit order 0..17. */
 function versionCells(size: number): [number, number][][] {
   const topRight: [number, number][] = [];
   const bottomLeft: [number, number][] = [];
@@ -238,18 +238,18 @@ function versionCells(size: number): [number, number][][] {
   return [topRight, bottomLeft];
 }
 
-/** Zeichnet die Funktionsmuster und reserviert die Bereiche für Format- und Versionsinfo. */
+/** Draws the function patterns and reserves the areas for format and version info. */
 function drawFunctionPatterns(m: Matrix, version: number): void {
   const { size } = m;
   drawFinder(m, 0, 0, false, false);
   drawFinder(m, size - 8, 0, true, false);
   drawFinder(m, 0, size - 8, false, true);
-  // Taktmuster: Zeile 6 und Spalte 6 zwischen den Suchmustern
+  // timing pattern: row 6 and column 6 between the finder patterns
   for (let i = 8; i < size - 8; i++) {
     setModule(m, i, 6, i % 2 === 0);
     setModule(m, 6, i, i % 2 === 0);
   }
-  // Ausrichtungsmuster – die drei in den Suchmuster-Ecken entfallen
+  // alignment patterns – the three in the finder pattern corners are omitted
   const centers = alignCenters(version);
   const last = centers.length - 1;
   for (let i = 0; i < centers.length; i++) {
@@ -258,23 +258,23 @@ function drawFunctionPatterns(m: Matrix, version: number): void {
       drawAlignment(m, centers[i], centers[j]);
     }
   }
-  setModule(m, 8, size - 8, true); // dunkles Modul
+  setModule(m, 8, size - 8, true); // dark module
   for (const copy of formatCells(size)) for (const [x, y] of copy) setModule(m, x, y, false);
   if (version >= 7) for (const copy of versionCells(size)) for (const [x, y] of copy) setModule(m, x, y, false);
 }
 
-/** Trägt die Codewörter im Zickzack ein: zwei Spalten breit, von unten rechts nach oben links. */
+/** Places the codewords in a zigzag: two columns wide, from bottom right to top left. */
 function placeData(m: Matrix, codewords: Uint8Array): void {
   const { size, modules, func } = m;
   let bit = 0;
   let upward = true;
   for (let right = size - 1; right >= 1; right -= 2) {
-    if (right === 6) right = 5; // Spalte 6 ist Taktmuster
+    if (right === 6) right = 5; // column 6 is the timing pattern
     for (let i = 0; i < size; i++) {
       const y = upward ? size - 1 - i : i;
       for (let x = right; x >= right - 1; x--) {
         const idx = y * size + x;
-        if (func[idx] || bit >= codewords.length * 8) continue; // Restbits bleiben hell
+        if (func[idx] || bit >= codewords.length * 8) continue; // remainder bits stay light
         modules[idx] = (codewords[bit >>> 3] >>> (7 - (bit & 7))) & 1;
         bit++;
       }
@@ -283,9 +283,9 @@ function placeData(m: Matrix, codewords: Uint8Array): void {
   }
 }
 
-// ---------------------------------------------------------------- Format- und Versionsinfo (BCH)
+// ---------------------------------------------------------------- Format and version info (BCH)
 
-/** 15 Formatbits: 5 Datenbits (Stufe + Maske) mit BCH(15,5)-Prüfbits, XOR-Maske 0x5412. */
+/** 15 format bits: 5 data bits (level + mask) with BCH(15,5) check bits, XOR mask 0x5412. */
 function formatBits(mask: number): number {
   const data = (LEVEL_M << 3) | mask;
   let rem = data;
@@ -293,14 +293,14 @@ function formatBits(mask: number): number {
   return ((data << 10) | rem) ^ 0x5412;
 }
 
-/** 18 Versionsbits: 6 Datenbits mit BCH(18,6)-Prüfbits. */
+/** 18 version bits: 6 data bits with BCH(18,6) check bits. */
 function versionBits(version: number): number {
   let rem = version;
   for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
   return (version << 12) | rem;
 }
 
-/** Schreibt Format- und Versionsinfo in die reservierten Bereiche. */
+/** Writes format and version info into the reserved areas. */
 function drawInfoBits(m: Matrix, version: number, mask: number): void {
   const format = formatBits(mask);
   for (const copy of formatCells(m.size)) {
@@ -313,9 +313,9 @@ function drawInfoBits(m: Matrix, version: number, mask: number): void {
   }
 }
 
-// ---------------------------------------------------------------- Masken
+// ---------------------------------------------------------------- Masks
 
-/** Maskenbit für Modul (x, y): 1 = Modul wird invertiert. */
+/** Mask bit for module (x, y): 1 = module is inverted. */
 function maskBit(mask: number, x: number, y: number): number {
   const p = x * y;
   switch (mask) {
@@ -330,7 +330,7 @@ function maskBit(mask: number, x: number, y: number): number {
   }
 }
 
-/** Wendet die Maske auf alle Datenmodule an (zweimal = rückgängig). */
+/** Applies the mask to all data modules (twice = undo). */
 function applyMask(m: Matrix, mask: number): void {
   const { size, modules, func } = m;
   for (let y = 0; y < size; y++) {
@@ -341,20 +341,20 @@ function applyMask(m: Matrix, mask: number): void {
   }
 }
 
-/** N1 + N3 für eine Zeile oder Spalte. */
+/** N1 + N3 for a row or column. */
 function linePenalty(line: Uint8Array): number {
   let score = 0;
   let run = 1;
   for (let i = 1; i < line.length; i++) {
     if (line[i] === line[i - 1]) {
       run++;
-      if (run === 5) score += 3; // N1: 3 + (Länge − 5) je Lauf ab 5
+      if (run === 5) score += 3; // N1: 3 + (length − 5) per run from 5
       else if (run > 5) score++;
     } else {
       run = 1;
     }
   }
-  // N3: 1:1:3:1:1 mit 4 hellen Modulen davor oder danach
+  // N3: 1:1:3:1:1 with 4 light modules before or after
   for (let i = 0; i + 11 <= line.length; i++) {
     if (isPattern(line, i, 0b10111010000) || isPattern(line, i, 0b00001011101)) score += 40;
   }
@@ -368,7 +368,7 @@ function isPattern(line: Uint8Array, start: number, pattern: number): boolean {
   return true;
 }
 
-/** Strafpunkte nach ISO 18004 (N1–N4) – kleiner ist besser. */
+/** Penalty points per ISO 18004 (N1–N4) – lower is better. */
 function penalty(m: Matrix): number {
   const { size, modules } = m;
   const line = new Uint8Array(size);
@@ -379,7 +379,7 @@ function penalty(m: Matrix): number {
       score += linePenalty(line);
     }
   }
-  // N2: 2×2-Blöcke gleicher Farbe
+  // N2: 2×2 blocks of the same color
   for (let y = 0; y + 1 < size; y++) {
     for (let x = 0; x + 1 < size; x++) {
       const i = y * size + x;
@@ -387,7 +387,7 @@ function penalty(m: Matrix): number {
       if (v === modules[i + 1] && v === modules[i + size] && v === modules[i + size + 1]) score += 3;
     }
   }
-  // N4: Anteil dunkler Module – 50 ± 5 % sind frei, jede weiteren angefangenen 5 % kosten 10 Punkte
+  // N4: share of dark modules – 50 ± 5 % is free, every further started 5 % costs 10 points
   let dark = 0;
   for (let i = 0; i < modules.length; i++) dark += modules[i];
   const total = modules.length;
@@ -397,12 +397,12 @@ function penalty(m: Matrix): number {
 // ---------------------------------------------------------------- API
 
 /**
- * Kodiert `text` als QR-Code (Byte-Modus, UTF-8, Fehlerkorrektur M, kleinste passende Version 1–20).
- * Wirft bei leerem Text oder wenn er nicht in Version 20 passt (666 Bytes).
+ * Encodes `text` as a QR code (byte mode, UTF-8, error correction M, smallest fitting version 1–20).
+ * Throws for empty text or if it does not fit into version 20 (666 bytes).
  */
 export function encodeQr(text: string): QrCode {
   const bytes = new TextEncoder().encode(text);
-  if (bytes.length === 0) throw new Error('QR: leerer Text');
+  if (bytes.length === 0) throw new Error('QR: empty text');
   const version = pickVersion(bytes.length);
   const codewords = interleave(splitBlocks(encodeData(bytes, version, dataLength(version)), version));
 
@@ -411,7 +411,7 @@ export function encodeQr(text: string): QrCode {
   drawFunctionPatterns(m, version);
   placeData(m, codewords);
 
-  // beste Maske wählen (Format- und Versionsinfo sind dabei noch leer)
+  // pick the best mask (format and version info are still empty at that point)
   let best = 0;
   let bestScore = Infinity;
   for (let mask = 0; mask < 8; mask++) {

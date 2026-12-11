@@ -1,4 +1,4 @@
-/** Strg/Cmd+K-Palette: Fuzzy über Seitentitel, Volltextsuche (/api/search) mit Snippets, Befehle. */
+/** Ctrl/Cmd+K palette: fuzzy over page titles, full-text search (/api/search) with snippets, commands. */
 import type { PageMeta, Renderer, SearchResult } from '../contracts';
 import { fuzzy, fuzzyFilter } from '../core/fuzzy';
 import { invalidate } from '../core/scheduler';
@@ -51,7 +51,7 @@ export class Palette implements Handler {
   ) {
     this.field = new TextField(r, input, {
       font: fontsX.uiLarge,
-      placeholder: 'Seite suchen oder Befehl eingeben …',
+      placeholder: 'Search pages or type a command…',
       onChange: () => this.update(),
       onSubmit: () => this.choose(this.sel),
       onCancel: () => this.close(),
@@ -110,8 +110,8 @@ export class Palette implements Handler {
   }
 
   private pageItem(m: PageMeta, matches?: number[]): Item {
-    const path = this.store.ancestors(m.id).map((a) => a.title || 'Ohne Titel').join(' / ');
-    return { kind: 'page', label: m.title || 'Ohne Titel', sub: path, glyph: m.icon, icon: 'page', matches, run: () => this.openPage(m.id) };
+    const path = this.store.ancestors(m.id).map((a) => a.title || 'Untitled').join(' / ');
+    return { kind: 'page', label: m.title || 'Untitled', sub: path, glyph: m.icon, icon: 'page', matches, run: () => this.openPage(m.id) };
   }
 
   private update(): void {
@@ -121,15 +121,15 @@ export class Palette implements Handler {
     const cmds = this.commands();
     if (!q) {
       pages.sort((a, b) => b.updated - a.updated);
-      items.push({ kind: 'header', label: 'Zuletzt bearbeitet' });
+      items.push({ kind: 'header', label: 'Recently edited' });
       for (const p of pages.slice(0, 7)) items.push(this.pageItem(p));
-      items.push({ kind: 'header', label: 'Befehle' });
+      items.push({ kind: 'header', label: 'Commands' });
       for (const c of cmds) items.push({ kind: 'cmd', label: c.label, icon: c.icon, hint: c.hint, run: c.run });
     } else {
-      const pm = fuzzyFilter(q, pages, (p) => p.title || 'Ohne Titel', 8);
+      const pm = fuzzyFilter(q, pages, (p) => p.title || 'Untitled', 8);
       const shown = new Set<string>();
       if (pm.length) {
-        items.push({ kind: 'header', label: 'Seiten' });
+        items.push({ kind: 'header', label: 'Pages' });
         for (const { item, match } of pm) { items.push(this.pageItem(item, match.indices)); shown.add(item.id); }
       }
       const cm: { c: Command; score: number; idx: number[] }[] = [];
@@ -139,23 +139,23 @@ export class Palette implements Handler {
       }
       cm.sort((a, b) => b.score - a.score);
       if (cm.length) {
-        items.push({ kind: 'header', label: 'Befehle' });
+        items.push({ kind: 'header', label: 'Commands' });
         for (const { c, idx } of cm.slice(0, 5)) items.push({ kind: 'cmd', label: c.label, icon: c.icon, hint: c.hint, matches: idx, run: c.run });
       }
       if (this.resultsFor === q) {
         const rs = this.results.filter((x) => !shown.has(x.id));
         if (rs.length) {
-          items.push({ kind: 'header', label: 'Volltext' });
+          items.push({ kind: 'header', label: 'Full text' });
           for (const x of rs) {
             const m = this.store.pages.get(x.id);
-            items.push({ kind: 'search', label: x.title || 'Ohne Titel', sub: x.snippet, glyph: m?.icon, icon: 'search', run: () => this.openPage(x.id) });
+            items.push({ kind: 'search', label: x.title || 'Untitled', sub: x.snippet, glyph: m?.icon, icon: 'search', run: () => this.openPage(x.id) });
           }
         }
       } else {
         clearTimeout(this.searchTimer);
         this.searchTimer = window.setTimeout(() => this.runSearch(q), 140);
       }
-      if (!items.length) items.push({ kind: 'header', label: this.resultsFor === q ? 'Keine Treffer' : 'Suche …' });
+      if (!items.length) items.push({ kind: 'header', label: this.resultsFor === q ? 'No results' : 'Searching…' });
     }
     this.items = items;
     this.sel = items.findIndex((x) => x.kind !== 'header');
@@ -173,7 +173,7 @@ export class Palette implements Handler {
       if (this.field.value.trim() === q) {
         const prevSel = this.items[this.sel];
         this.update();
-        // Auswahl stabil halten
+        // keep the selection stable
         const k = this.items.findIndex((x) => x.label === prevSel?.label && x.kind === prevSel?.kind);
         if (k >= 0) this.sel = k;
       }
@@ -207,11 +207,11 @@ export class Palette implements Handler {
     this.field.draw(ui, th, x + 44, y + (fieldH - 22) / 2, w - 60, th.text, th.textFaint);
     r.fillRect(x, y + fieldH, w, 1, th.line);
 
-    // Liste
+    // list
     const ly = y + fieldH + 4;
     ui.pushClip(x, ly, w, listH);
     let yy = ly;
-    // Scrolloffset in px aus Item-Index
+    // scroll offset in px from item index
     for (let i = 0; i < this.scroll && i < this.items.length; i++) {
       const it = this.items[i];
       yy -= it.kind === 'header' ? 28 : it.kind === 'search' ? rh + 16 : rh;
@@ -255,10 +255,10 @@ export class Palette implements Handler {
       yy += ih;
     }
     ui.popClip();
-    // Fußzeile
+    // footer
     const fy = y + h - 24;
     r.fillRect(x, fy, w, 1, th.line);
-    label(r, '↑↓ wählen · ↵ öffnen · esc schließen', x + 16, fy + 16, th.textFaint);
+    label(r, '↑↓ select · ↵ open · esc close', x + 16, fy + 16, th.textFaint);
   }
 
   ev(e: UIEvent, arg: unknown): boolean {

@@ -7,8 +7,8 @@ import { disableLigatures, TextEngine } from './text';
 const MAX_DEPTH = 64;
 
 /**
- * Canvas2D-Fallback. Zeichnet in Device-Pixeln (Identitäts-Transform) mit denselben
- * Snapping-Regeln wie der WebGL2-Renderer; Metriken kommen aus der gemeinsamen TextEngine.
+ * Canvas2D fallback. Draws in device pixels (identity transform) with the same
+ * snapping rules as the WebGL2 renderer; metrics come from the shared TextEngine.
  */
 export class Canvas2DRenderer implements Renderer {
   readonly kind = 'canvas2d' as const;
@@ -47,7 +47,7 @@ export class Canvas2DRenderer implements Renderer {
     text?: TextEngine,
   ) {
     const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('Canvas2D nicht verfügbar');
+    if (!ctx) throw new Error('Canvas2D not available');
     this.ctx = ctx;
     this.text_ = text ?? new TextEngine();
     this.images = new ImageStore(
@@ -146,7 +146,7 @@ export class Canvas2DRenderer implements Renderer {
       this.cy1 = this.clip[i + 3];
     }
     this.ctx.restore();
-    // restore() setzt Stil zurück → Caches invalidieren
+    // restore() resets the style → invalidate caches
     this.curFill = this.curStroke = this.curAlpha = this.curFontId = -1;
   }
 
@@ -268,7 +268,7 @@ export class Canvas2DRenderer implements Renderer {
     const by = Math.round(y * d);
     const m = st.metrics;
     const xd = x * d;
-    // Culling gegen Clip
+    // culling against clip
     if (by + m.descent * d < this.cy0 || by - m.ascent * d > this.cy1 || xd > this.cx1 || xd + w * d < this.cx0) return w;
     const ctx = this.ctx;
     if (this.curFontId !== st.id) {

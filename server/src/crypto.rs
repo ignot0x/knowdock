@@ -1,19 +1,19 @@
-//! Kleine Krypto-Helfer: SHA-256, Zufall, Hex/Base32/Base62 und Vergleiche in konstanter Zeit.
-//! Alles reine Rust-Implementierungen (musl-tauglich, keine C-Abhängigkeit).
+//! Small crypto helpers: SHA-256, randomness, hex/Base32/Base62 and constant-time comparisons.
+//! All pure Rust implementations (musl-friendly, no C dependency).
 
 use sha2::{Digest, Sha256};
 
 const B62: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const B32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-/// SHA-256 einer Bytefolge.
+/// SHA-256 of a byte sequence.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(data);
     h.finalize().into()
 }
 
-/// SHA-256 als Hex-String (für DB-Spalten).
+/// SHA-256 as a hex string (for DB columns).
 pub fn sha256_hex(data: &[u8]) -> String {
     hex(&sha256(data))
 }
@@ -41,19 +41,19 @@ pub fn unhex(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Kryptografisch sichere Zufallsbytes.
+/// Cryptographically secure random bytes.
 pub fn random_bytes(n: usize) -> Result<Vec<u8>, String> {
     let mut buf = vec![0u8; n];
-    getrandom::fill(&mut buf).map_err(|e| format!("Zufall nicht verfügbar: {e}"))?;
+    getrandom::fill(&mut buf).map_err(|e| format!("Randomness not available: {e}"))?;
     Ok(buf)
 }
 
-/// Zufalls-Token als Hex (2 Zeichen pro Byte).
+/// Random token as hex (2 characters per byte).
 pub fn random_token(bytes: usize) -> Result<String, String> {
     Ok(hex(&random_bytes(bytes)?))
 }
 
-/// Base62-Kodierung (Big-Integer, linksbündig ohne führende Nullen).
+/// Base62 encoding (big integer, left-aligned without leading zeros).
 pub fn base62(bytes: &[u8]) -> String {
     let mut digits: Vec<u8> = Vec::new();
     for &b in bytes {
@@ -74,7 +74,7 @@ pub fn base62(bytes: &[u8]) -> String {
     digits.iter().rev().map(|&d| B62[d as usize] as char).collect()
 }
 
-/// RFC-4648-Base32 ohne Padding (für TOTP-Secrets in `otpauth://`-URLs).
+/// RFC 4648 Base32 without padding (for TOTP secrets in `otpauth://` URLs).
 pub fn base32(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(5) * 8);
     let mut acc: u32 = 0;
@@ -93,7 +93,7 @@ pub fn base32(bytes: &[u8]) -> String {
     out
 }
 
-/// Gegenstück zu `base32` (ignoriert Padding, Leerzeichen und Kleinschreibung).
+/// Counterpart to `base32` (ignores padding, whitespace and lowercase).
 pub fn unbase32(s: &str) -> Option<Vec<u8>> {
     let mut acc: u32 = 0;
     let mut bits: u32 = 0;
@@ -113,7 +113,7 @@ pub fn unbase32(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Vergleich in konstanter Zeit (Längenungleichheit wird nur über das Ergebnis verraten).
+/// Constant-time comparison (a length mismatch is revealed only through the result).
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;

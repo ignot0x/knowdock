@@ -1,207 +1,208 @@
-# Abschlussbericht v2 – Agent `srv` (Server)
+# Final report v2 – Agent `srv` (server)
 
-Stand: Umsetzung abgeschlossen, `cargo test` (85 Tests) und `cargo clippy --all-targets -- -D warnings` sind grün.
-Bearbeitet wurde ausschließlich `server/**` (plus dieser Bericht und die eine Zeile in `docs/API.md` zu
-`Cache-Control`). Keine git-Commits.
+> Note: historical report. The software and these documents have since been translated from German to English.
 
-## 1. Erledigt
+Status: implementation complete, `cargo test` (85 tests) and `cargo clippy --all-targets -- -D warnings` are green.
+Only `server/**` was edited (plus this report and the one line in `docs/API.md` about
+`Cache-Control`). No git commits.
 
-### Migration v2 (`src/db.rs`, Migration #3)
-- Neue Tabellen: `users`, `sessions` (neu: `token_hash`, `user_id`; alte Single-User-Sessions werden verworfen),
+## 1. Done
+
+### Migration v2 (`src/db.rs`, migration #3)
+- New tables: `users`, `sessions` (new: `token_hash`, `user_id`; old single-user sessions are discarded),
   `invites`, `password_resets`, `totp_backup_codes`, `shares(page_id, user_id, role)`, `api_tokens`,
-  zusätzlich `login_tickets` (siehe Abweichungen).
-- `pages.owner_id`, `pages.updated_by`, `assets.owner_id` (inkl. Index `idx_pages_owner`).
-- Bestehende v1-Daten (Seiten/Assets ohne Besitzer) werden beim ersten `POST /api/setup` dem neuen Admin
-  zugeordnet (`seed::adopt_and_seed`); `updated_by` wird dabei auf den Admin gesetzt.
-- `KNOWDOCK_PASSWORD` wird ignoriert, beim Start wird eine Warnung geloggt; die alte Fingerprint-/Salt-Logik
-  ist entfernt (der `meta`-Eintrag `salt` wird in der Migration gelöscht).
-- Test: `tests/migration.rs` baut eine echte v1-Datenbank (Schema + Daten + alte Session) und prüft
-  Migration, Übernahme und dass keine zusätzlichen Startseiten entstehen.
+  additionally `login_tickets` (see deviations).
+- `pages.owner_id`, `pages.updated_by`, `assets.owner_id` (incl. index `idx_pages_owner`).
+- Existing v1 data (pages/assets without owner) is assigned to the new admin on the first `POST /api/setup`
+  (`seed::adopt_and_seed`); `updated_by` is set to the admin in the process.
+- `KNOWDOCK_PASSWORD` is ignored, a warning is logged at startup; the old fingerprint/salt logic
+  is removed (the `meta` entry `salt` is deleted in the migration).
+- Test: `tests/migration.rs` builds a real v1 database (schema + data + old session) and checks
+  migration, adoption and that no additional start pages are created.
 
 ### Auth (`src/auth/**`)
-- Endpunkte: `setup`, `invites/:token`, `register`, `login`, `login/totp`, `logout`, `me`,
+- Endpoints: `setup`, `invites/:token`, `register`, `login`, `login/totp`, `logout`, `me`,
   `account` (PATCH), `account/password`, `account/totp/setup|enable|disable`, `reset`,
   `tokens` (GET/POST/DELETE), `admin/users`, `admin/invites` (POST/GET/DELETE),
-  `admin/users/:id/reset`, `admin/users/:id` (DELETE) – alle laut Vertrag.
-- Argon2id mit m=19 MiB, t=2, p=1 (PHC-String), min. 10 / max. 256 Zeichen, Prüfung gegen eingebettete
-  Liste häufiger Passwörter (`src/common_passwords.txt`, Top-1000 + häufige lange/deutsche Varianten),
-  E-Mail getrimmt + kleingeschrieben.
-- Unbekannte E-Mail → Prüfung gegen einen prozessweit einmalig erzeugten Dummy-Hash (gleiche Laufzeit).
-- Sessions: Cookie `kd_session` (HttpOnly, SameSite=Strict, Path=/, `Secure` bei
-  `KNOWDOCK_SECURE_COOKIE=1`), 256-Bit-Zufall, in der DB nur SHA-256, 30 Tage gleitend
-  (Verlängerung höchstens 1×/Stunde), bei Login neue Session-ID + Verwerfen der bisherigen Session
-  (keine Session-Fixation), Passwortänderung beendet alle anderen Sessions.
-- TOTP (RFC 6238, SHA1, 6 Stellen, 30 s, ±1 Fenster) mit `hmac`+`sha1`, kein Wiederverwenden desselben
-  Zeitschritts (`users.totp_last_step`), Secret mit ChaCha20-Poly1305 verschlüsselt, Schlüssel aus
-  `KNOWDOCK_SECRET` (SHA-256) oder `<data>/secret.key` (32 Byte, 0600). 10 einmalige Backup-Codes (SHA-256).
-  Login-Ticket: 5 min gültig, einmalig, max. 5 Fehlversuche.
-- Rate-Limit: 10/Minute pro IP und 10/15 Minuten pro E-Mail (bzw. Benutzer-ID beim 2FA-Schritt) für
-  Login/2FA/Setup/Register; `KNOWDOCK_TRUST_PROXY` wie bisher.
-- CSRF für Cookie-Requests (siehe Abweichung 2), Bearer-Requests ohne CSRF.
-- API-Tokens: `kd_<base62>`, nur SHA-256 gespeichert, Klartext nur einmal, Scope `read`/`write`,
-  `lastUsed` höchstens 1×/Minute, Bearer auf Konto-/Admin-/Token-Endpunkten → 403.
-- Sicherheit: Vergleiche in konstanter Zeit (`crypto::ct_eq`), Body-Limits (JSON 4 MiB, Assets 20 MiB + 256 KiB,
-  `/mcp` 4 MiB), Einladungs-/Reset-Tokens werden im Trace-Log maskiert, keine E-Mails/Passwörter/Tokens in Logs.
+  `admin/users/:id/reset`, `admin/users/:id` (DELETE) – all per contract.
+- Argon2id with m=19 MiB, t=2, p=1 (PHC string), min. 10 / max. 256 characters, checked against the embedded
+  list of common passwords (`src/common_passwords.txt`, top 1000 + common long/German variants),
+  email trimmed + lowercased.
+- Unknown email → check against a dummy hash generated once per process (same runtime).
+- Sessions: cookie `kd_session` (HttpOnly, SameSite=Strict, Path=/, `Secure` when
+  `KNOWDOCK_SECURE_COOKIE=1`), 256-bit random, only SHA-256 in the DB, 30 days sliding
+  (extension at most once per hour), new session ID on login + discarding the previous session
+  (no session fixation), a password change ends all other sessions.
+- TOTP (RFC 6238, SHA1, 6 digits, 30 s, ±1 window) with `hmac`+`sha1`, no reuse of the same
+  time step (`users.totp_last_step`), secret encrypted with ChaCha20-Poly1305, key from
+  `KNOWDOCK_SECRET` (SHA-256) or `<data>/secret.key` (32 bytes, 0600). 10 one-time backup codes (SHA-256).
+  Login ticket: valid for 5 min, single use, max. 5 failed attempts.
+- Rate limit: 10/minute per IP and 10/15 minutes per email (or user ID for the 2FA step) for
+  login/2FA/setup/register; `KNOWDOCK_TRUST_PROXY` as before.
+- CSRF for cookie requests (see deviation 2), Bearer requests without CSRF.
+- API tokens: `kd_<base62>`, only SHA-256 stored, plaintext only once, scope `read`/`write`,
+  `lastUsed` at most once per minute, Bearer on account/admin/token endpoints → 403.
+- Security: constant-time comparisons (`crypto::ct_eq`), body limits (JSON 4 MiB, assets 20 MiB + 256 KiB,
+  `/mcp` 4 MiB), invite/reset tokens are masked in the trace log, no emails/passwords/tokens in logs.
 
-### Zugriffskontrolle (`src/acl.rs`)
-- Zentral: `effective_role(conn, user_id, page_id) -> rusqlite::Result<Option<Role>>`
-  (rekursive CTE über Vorfahren + `shares`; höchste Rolle gewinnt).
-- Alle Seiten-, Such-, Backlink-, Graph-, Asset-, Export-, Papierkorb-, Freigabe- und MCP-Endpunkte
-  laufen darüber; ohne Zugriff → 404.
-- `/api/tree` liefert eigene Seiten + geteilte Teilbäume, fremde Wurzeln mit `parentId: null` und Eintrag in
-  `sharedRoots` (`{ id, role, ownerName }`); `PageMeta` um `ownerId`, `role`, `shared`, `updatedBy` erweitert.
-- Suche/Backlinks/Graph/Assets/Export/Papierkorb sind auf zugängliche bzw. eigene Seiten beschränkt.
-- Wikilink-Auflösung beim Schreiben nur über Seiten, auf die der Schreibende zugreifen darf.
-- SSE: Broadcast + Filter pro Verbindung (nur zugängliche Seiten, Rolle/Parent je Empfänger berechnet),
-  `access`-Event an betroffene Benutzer bei Freigabeänderungen, beim endgültigen Löschen geteilter Seiten
-  und beim Löschen eines Benutzers; Zugangsdaten werden alle 60 s neu geprüft (siehe Nachtrag).
+### Access control (`src/acl.rs`)
+- Central: `effective_role(conn, user_id, page_id) -> rusqlite::Result<Option<Role>>`
+  (recursive CTE over ancestors + `shares`; the highest role wins).
+- All page, search, backlink, graph, asset, export, trash, share and MCP endpoints
+  run through it; without access → 404.
+- `/api/tree` returns own pages + shared subtrees, foreign roots with `parentId: null` and an entry in
+  `sharedRoots` (`{ id, role, ownerName }`); `PageMeta` extended by `ownerId`, `role`, `shared`, `updatedBy`.
+- Search/backlinks/graph/assets/export/trash are restricted to accessible or own pages.
+- Wikilink resolution when writing only over pages the writer may access.
+- SSE: broadcast + filter per connection (only accessible pages, role/parent computed per recipient),
+  `access` event to affected users on share changes, on the permanent deletion of shared pages
+  and on the deletion of a user; credentials are re-checked every 60 s (see addendum).
 
-### Freigaben (`src/shares.rs`, Regeln in `src/pages.rs`)
-- `GET/PUT /api/pages/:id/shares`, `DELETE /api/pages/:id/shares/:userId` (nur Owner; unbekannte E-Mail →
-  404 `user_not_found`, sich selbst → 400, ungültige Rolle → 400).
-- `edit` darf: Inhalt/Titel/Icon ändern, Unterseiten anlegen (Owner = Besitzer des Teilbaums), innerhalb des
-  geteilten Teilbaums verschieben, Unterseiten in den Papierkorb legen, Bilder hochladen.
-- Nicht-Owner dürfen nicht aus dem geteilten Teilbaum heraus/hinein verschieben und keine Freigabe-Wurzel
-  löschen.
+### Shares (`src/shares.rs`, rules in `src/pages.rs`)
+- `GET/PUT /api/pages/:id/shares`, `DELETE /api/pages/:id/shares/:userId` (owner only; unknown email →
+  404 `user_not_found`, yourself → 400, invalid role → 400).
+- `edit` may: change content/title/icon, create subpages (owner = owner of the subtree), move within the
+  shared subtree, put subpages in the trash, upload images.
+- Non-owners may not move out of/into the shared subtree and may not delete a share root.
 
 ### MCP (`src/mcp.rs`)
-- `POST /mcp`: JSON-RPC 2.0, zustandslos, Antworten als `application/json`; `GET`/`DELETE /mcp` → 405 (Allow: POST).
-- Nur `Authorization: Bearer kd_…`; Origin-Header (falls vorhanden) muss zum Host passen.
-- `initialize` (Versionen `2025-06-18` / `2025-03-26`, sonst neueste eigene), `notifications/initialized`,
-  `ping`, `tools/list`, `tools/call`; Batches und Notifications (→ 202) werden behandelt.
-- 8 Tools mit JSON-Schema und agent-freundlichen Beschreibungen; Schreibttools nur bei Scope `write`.
-  `initialize` liefert zusätzlich `instructions` (Seitenbaum, Markdown, `[[Wikilinks]]`).
-- Integrationstest: initialize → tools/list (read vs. write) → create/get/update/list/search/backlinks/move/delete.
+- `POST /mcp`: JSON-RPC 2.0, stateless, responses as `application/json`; `GET`/`DELETE /mcp` → 405 (Allow: POST).
+- Only `Authorization: Bearer kd_…`; Origin header (if present) must match the host.
+- `initialize` (versions `2025-06-18` / `2025-03-26`, otherwise the latest own one), `notifications/initialized`,
+  `ping`, `tools/list`, `tools/call`; batches and notifications (→ 202) are handled.
+- 8 tools with JSON schema and agent-friendly descriptions; write tools only with scope `write`.
+  `initialize` additionally returns `instructions` (page tree, Markdown, `[[Wikilinks]]`).
+- Integration test: initialize → tools/list (read vs. write) → create/get/update/list/search/backlinks/move/delete.
 
 ### Seed (`src/seed.rs`)
-- Willkommensseiten werden beim ersten Setup erzeugt (bzw. v1-Seiten übernommen); das Flag `meta.seeded`
-  verhindert doppelte Startseiten.
-- Seite „Tastenkürzel" ergänzt um `Strg+U` (Unterstreichen) und „Text markieren → Formatierungsleiste".
+- Welcome pages are created on first setup (or v1 pages adopted); the flag `meta.seeded`
+  prevents duplicate start pages.
+- Page "Keyboard shortcuts" extended by `Ctrl+U` (underline) and "select text → formatting toolbar".
 
-### Neue Abhängigkeiten (alle rein Rust, musl-tauglich)
-`chacha20poly1305 0.10`, `getrandom 0.4`, `hmac 0.12`, `sha1 0.10`, `sha2 0.10` (Cargo.lock ist aktualisiert,
-`cargo build --release --locked` läuft durch).
+### New dependencies (all pure Rust, musl-compatible)
+`chacha20poly1305 0.10`, `getrandom 0.4`, `hmac 0.12`, `sha1 0.10`, `sha2 0.10` (Cargo.lock is updated,
+`cargo build --release --locked` runs through).
 
-## 2. Abweichungen vom Vertrag / von der Aufgabenstellung
+## 2. Deviations from the contract / from the task
 
-1. **`effective_role`-Signatur**: `-> rusqlite::Result<Option<Role>>` statt `-> Option<Role>` – DB-Fehler werden
-   nicht verschluckt. Aufrufer sind `role_or_404` / `require_write` / `require_owner`.
-2. **CSRF**: `X-Requested-With: knowdock` ist bei jedem nicht-GET-Request mit Cookie-Auth Pflicht. Der
-   `Content-Type` wird nur geprüft, wenn ein solcher Header vorhanden ist oder ein Body gesendet wird
-   (bodylose `DELETE`/`POST` ohne Content-Type sind erlaubt). Grund: der Web-Client setzt für bodylose
-   Requests keinen Content-Type; eine strikte Prüfung würde Löschen/Wiederherstellen/Logout brechen.
-   Sicherheit bleibt erhalten (Cross-Site-Formulare können den Custom-Header nicht setzen).
-3. **403 statt 404 bei sichtbaren, aber nicht berechtigten Seiten**: Leser, die schreiben wollen, und
-   Nicht-Owner bei Freigaben erhalten 403 (`forbidden`). 404 gibt es für Seiten ohne jeglichen Zugriff und
-   für alles im Papierkorb, das nicht dem Aufrufer gehört (Wiederherstellen/Purge).
-4. **Zusätzliche Tabelle `login_tickets`** für das 2FA-Ticket (einmalig, 5 min, max. 5 Fehlversuche) – in der
-   Aufgabenliste nicht genannt, aber für „kein Wiederverwenden" nötig.
-5. **Einladungen werden im Klartext gespeichert**, weil `GET /api/admin/invites` die Tokens zurückgeben muss.
-6. **Reset-Link**: `POST /api/admin/users/:id/reset` erzeugt nur den Link (24 h, einmalig, alte Links des
-   Benutzers verfallen). 2FA-Deaktivierung, Beenden der Sessions **und Widerruf der API-Tokens** passieren
-   beim **Einlösen** (`POST /api/reset`).
-7. **Rate-Limit zusätzlich** auf `POST /api/reset` (pro IP), um Brute-Force auf Reset-Tokens zu bremsen.
-8. **Passwortliste**: Die reine Top-1000-Liste enthält keinen Eintrag mit ≥ 10 Zeichen und wäre damit
-   wirkungslos gewesen. Deshalb: Top-1000 + ~80 häufige lange/deutsche Varianten, und der Test prüft zusätzlich
-   das Basiswort hinter angehängten Ziffern/Sonderzeichen (`passwort123`, `qwerty2024!`).
-9. **Verschieben**: Eine Seite kann nur unter einen Parent mit demselben Besitzer verschoben werden
-   (Baumintegrität) – zusätzlich zur „nicht aus dem/in den geteilten Teilbaum"-Regel für Nicht-Owner.
-10. **Löschen als Nicht-Owner** ist auch dann verboten, wenn im Teilbaum irgendeine Freigabe hängt
-    (nicht nur die eigene Freigabe-Wurzel) – so verliert niemand unbemerkt Zugriff. Die gelöschte Seite
-    landet im Papierkorb des Besitzers (der Grantee kann sie nicht wiederherstellen).
-11. **Assets**: `Cache-Control: private, max-age=31536000, immutable` (statt `public`); `docs/API.md` wurde
-    entsprechend angepasst. Die Sichtbarkeit hängt jetzt vom Benutzer ab, gemeinsame Caches dürfen die
-    Antwort nicht zwischen Benutzern wiederverwenden.
-12. **Wikilink-Neuauflösung** (`resolve_title` beim Anlegen/Umbenennen/Löschen von Seiten) erfolgt aus Sicht
-    des **Besitzers der Quellseite**; die Auflösung beim Schreiben aus Sicht des Schreibenden.
-13. **MCP**: Schreibtool mit Lese-Token → **normales JSON-RPC-Ergebnis mit `isError: true`** und
-    verständlichem Text („Dieses Token hat nur Leserechte …"), bewusst kein HTTP 403 – MCP-Clients zeigen
-    Tool-Ergebnisse deutlich besser an als HTTP-Fehler. Unbekanntes Tool/ungültige Parameter → JSON-RPC-Fehler
-    (-32602/-32601), Ausführungsfehler (z. B. fehlende Berechtigung) → `isError: true`.
-14. **JSON-Body-Limit** von 16 MiB auf 4 MiB gesenkt (Seiteninhalte); Assets unverändert 20 MiB.
-15. **Freigaben auf Seiten im Papierkorb** sind bewusst erlaubt (der Owner kann so den Zugriff widerrufen,
-    bevor er die Seite wiederherstellt).
+1. **`effective_role` signature**: `-> rusqlite::Result<Option<Role>>` instead of `-> Option<Role>` – DB errors are
+   not swallowed. Callers are `role_or_404` / `require_write` / `require_owner`.
+2. **CSRF**: `X-Requested-With: knowdock` is mandatory for every non-GET request with cookie auth. The
+   `Content-Type` is only checked if such a header is present or a body is sent
+   (bodyless `DELETE`/`POST` without Content-Type are allowed). Reason: the web client does not set a
+   Content-Type for bodyless requests; a strict check would break delete/restore/logout.
+   Security is maintained (cross-site forms cannot set the custom header).
+3. **403 instead of 404 for visible but unauthorized pages**: readers who want to write, and
+   non-owners for shares, get 403 (`forbidden`). 404 is used for pages without any access and
+   for everything in the trash that does not belong to the caller (restore/purge).
+4. **Additional table `login_tickets`** for the 2FA ticket (single use, 5 min, max. 5 failed attempts) – not
+   named in the task list, but needed for "no reuse".
+5. **Invites are stored in plaintext**, because `GET /api/admin/invites` has to return the tokens.
+6. **Reset link**: `POST /api/admin/users/:id/reset` only creates the link (24 h, single use, old links of the
+   user expire). 2FA deactivation, ending the sessions **and revoking the API tokens** happen
+   when **redeeming** it (`POST /api/reset`).
+7. **Rate limit additionally** on `POST /api/reset` (per IP), to slow down brute force on reset tokens.
+8. **Password list**: the pure top-1000 list contains no entry with ≥ 10 characters and would thus have been
+   ineffective. Therefore: top 1000 + ~80 common long/German variants, and the test additionally checks
+   the base word behind appended digits/special characters (`passwort123`, `qwerty2024!`).
+9. **Moving**: a page can only be moved under a parent with the same owner
+   (tree integrity) – in addition to the "not out of/into the shared subtree" rule for non-owners.
+10. **Deleting as non-owner** is forbidden even if any share hangs somewhere in the subtree
+    (not only the own share root) – this way nobody loses access unnoticed. The deleted page
+    lands in the owner's trash (the grantee cannot restore it).
+11. **Assets**: `Cache-Control: private, max-age=31536000, immutable` (instead of `public`); `docs/API.md` was
+    adjusted accordingly. Visibility now depends on the user, shared caches must not
+    reuse the response between users.
+12. **Wikilink re-resolution** (`resolve_title` when creating/renaming/deleting pages) happens from the point of view
+    of the **owner of the source page**; the resolution when writing from the point of view of the writer.
+13. **MCP**: write tool with a read token → **normal JSON-RPC result with `isError: true`** and
+    an understandable text ("This token has read-only permissions …"), deliberately no HTTP 403 – MCP clients
+    display tool results much better than HTTP errors. Unknown tool/invalid parameters → JSON-RPC error
+    (-32602/-32601), execution errors (e.g. missing permission) → `isError: true`.
+14. **JSON body limit** lowered from 16 MiB to 4 MiB (page contents); assets unchanged at 20 MiB.
+15. **Shares on pages in the trash** are deliberately allowed (the owner can revoke access this way
+    before restoring the page).
 
-## 3. Offen
+## 3. Open
 
-- Nichts blockierend. Der musl-Build konnte hier (Windows) nicht ausgeführt werden; alle neuen Crates sind
-  reine Rust-Crates ohne C-Abhängigkeit.
-- Design-Frage ohne Server-Bezug: Ein `edit`-Grantee, der eine Unterseite löscht, legt sie in den Papierkorb
-  des Besitzers und kann sie selbst nicht wiederherstellen. Der Vertrag erlaubt das Löschen, definiert aber
-  keinen Rückweg – Entscheidung liegt beim Koordinator.
+- Nothing blocking. The musl build could not be run here (Windows); all new crates are
+  pure Rust crates without C dependency.
+- Design question without server relation: an `edit` grantee who deletes a subpage puts it into the trash
+  of the owner and cannot restore it themselves. The contract allows deleting, but does not define
+  a way back – the decision lies with the coordinator.
 
-## 4. Hinweise für das Frontend
+## 4. Notes for the frontend
 
-- Bei **allen** nicht-GET-Requests `X-Requested-With: knowdock` senden (der Client tut das bereits);
-  `Content-Type` nur mit Body nötig. `EventSource` braucht nichts (GET).
-- Neue Fehlercodes: `csrf`, `rate_limited`, `weak_password`, `invalid_email`, `invalid_name`, `email_mismatch`,
+- Send `X-Requested-With: knowdock` with **all** non-GET requests (the client already does this);
+  `Content-Type` only needed with a body. `EventSource` needs nothing (GET).
+- New error codes: `csrf`, `rate_limited`, `weak_password`, `invalid_email`, `invalid_name`, `email_mismatch`,
   `email_taken`, `invalid_invite`, `invalid_token`, `invalid_code`, `user_not_found`, `self_share`,
   `invalid_role`, `totp_already_enabled`, `totp_not_prepared`, `totp_not_enabled`, `setup_done`, `self_delete`,
   `forbidden`, `insufficient_scope`.
-- 404 = kein Zugriff (Existenz unbekannt) bzw. fremder Papierkorb, 403 = sichtbar, aber Aktion nicht erlaubt
-  (z. B. Rolle `read`).
-- `/api/tree`: `sharedRoots` enthält die Wurzeln fremder Teilbäume; deren `parentId` ist `null`.
-  `PageMeta` hat zusätzlich `ownerId`, `role`, `shared`, `updatedBy`.
-- SSE: `page`-Events enthalten die Rolle des jeweiligen Empfängers; `access` → Baum neu laden. Nach
-  `deleted`/`restored` können IDs fehlen, die für den Empfänger nicht sichtbar waren. Der Server prüft die
-  Zugangsdaten alle 60 s und beendet den Stream bei Logout/Passwortwechsel/Reset/Token-Widerruf – der Client
-  verbindet sich dann neu und bekommt 401.
-- Ein frisch hochgeladenes Bild ist nur für den Hochladenden lesbar, bis es in einer Seite referenziert wird
-  (dann für alle, die diese Seite lesen dürfen).
-- Export und Papierkorb enthalten nur eigene Seiten.
-- Nach dem Aktivieren von 2FA ist der dabei verwendete Code im selben 30-s-Fenster nicht erneut gültig
-  (kein Wiederverwenden) – beim sofortigen Test-Login ggf. kurz warten oder Backup-Code nehmen.
-- Admin-Reset-Link: erst das Einlösen setzt das Passwort, deaktiviert 2FA, beendet alle Sessions und
-  widerruft die API-Tokens des Benutzers.
+- 404 = no access (existence unknown) or foreign trash, 403 = visible, but action not allowed
+  (e.g. role `read`).
+- `/api/tree`: `sharedRoots` contains the roots of foreign subtrees; their `parentId` is `null`.
+  `PageMeta` additionally has `ownerId`, `role`, `shared`, `updatedBy`.
+- SSE: `page` events contain the role of the respective recipient; `access` → reload tree. After
+  `deleted`/`restored` IDs may be missing that were not visible to the recipient. The server checks the
+  credentials every 60 s and ends the stream on logout/password change/reset/token revocation – the client
+  then reconnects and gets 401.
+- A freshly uploaded image is only readable by the uploader until it is referenced in a page
+  (then for everyone who may read that page).
+- Export and trash contain only own pages.
+- After enabling 2FA, the code used for it is not valid again within the same 30 s window
+  (no reuse) – when testing the login immediately, wait briefly or use a backup code.
+- Admin reset link: only redeeming it sets the password, disables 2FA, ends all sessions and
+  revokes the user's API tokens.
 
 ## 5. Tests
 
-`cargo test` – 85 Tests grün:
-- Unit-Tests in `src/**` (Krypto, Passwort-Policy, TOTP inkl. RFC-6238-Vektoren, ACL, Rate-Limiter, MCP-Schema, …)
-- `tests/api.rs` – Seiten, Baum, Suche, Graph, Assets, Export, Events, Seed, Freigaben, Body-Limit
-- `tests/auth.rs` – Setup/Login/Session-Fixation, Rate-Limits (IP/E-Mail/Proxy), CSRF, Einladungen, TOTP,
-  Passwortwechsel, API-Tokens, Admin/Reset/Löschen, Reset widerruft Tokens, Löschen entzieht Zugangsdaten
-- `tests/sharing.rs` – Isolation, Rollen `read`/`edit`, Teilbaum-Regeln, fremde Geschwister, Assets,
-  Wikilinks, SSE-Filter
-- `tests/mcp.rs` – initialize/tools/list/Tool-Aufrufe, Lese-Token (`isError`), Transport-Regeln, Zugriffskontrolle
-- `tests/migration.rs` – v1-Datenbank → v2, Tabellenbestand, Server-Schlüssel
+`cargo test` – 85 tests green:
+- Unit tests in `src/**` (crypto, password policy, TOTP incl. RFC 6238 vectors, ACL, rate limiter, MCP schema, …)
+- `tests/api.rs` – pages, tree, search, graph, assets, export, events, seed, shares, body limit
+- `tests/auth.rs` – setup/login/session fixation, rate limits (IP/email/proxy), CSRF, invites, TOTP,
+  password change, API tokens, admin/reset/delete, reset revokes tokens, delete revokes access
+- `tests/sharing.rs` – isolation, roles `read`/`edit`, subtree rules, foreign siblings, assets,
+  wikilinks, SSE filter
+- `tests/mcp.rs` – initialize/tools/list/tool calls, read token (`isError`), transport rules, access control
+- `tests/migration.rs` – v1 database → v2, table inventory, server key
 
 ---
 
-## Nachtrag: Korrekturen und Review-Befunde
+## Addendum: corrections and review findings
 
-### Auftrags-Korrekturen
-1. **Assets**: `Cache-Control` auf `private, max-age=31536000, immutable` umgestellt
-   (`src/assets.rs`), `docs/API.md` (Zeile „GET `/api/assets/:id`") entsprechend angepasst; Test in
-   `tests/api.rs` prüft den neuen Wert.
-2. **MCP**: Schreibttool mit Lese-Token liefert jetzt ein normales JSON-RPC-Ergebnis mit `isError: true`
-   und dem Text „Dieses Token hat nur Leserechte: Schreibende Tools (…) stehen damit nicht zur Verfügung.
-   Bitte ein API-Token mit Scope \"write\" verwenden." (HTTP 200). Schreibttools erscheinen bei
-   Lese-Tokens weiterhin nicht in `tools/list`.
+### Task corrections
+1. **Assets**: `Cache-Control` changed to `private, max-age=31536000, immutable`
+   (`src/assets.rs`), `docs/API.md` (line "GET `/api/assets/:id`") adjusted accordingly; test in
+   `tests/api.rs` checks the new value.
+2. **MCP**: write tool with a read token now returns a normal JSON-RPC result with `isError: true`
+   and the text "This token has read-only permissions: write tools (…) are therefore not available.
+   Please use an API token with scope \"write\"." (HTTP 200). Write tools still do not appear in
+   `tools/list` for read tokens.
 
-### Review-Agent: Befunde und Behandlung
-Der unabhängige Review (Zugriffskontrolle, Auth, Datenlecks, SQL) fand **keinen** Weg, fremde Seiten zu
-lesen oder zu schreiben, und bestätigte die korrekte Parameter-Nummerierung in allen CTE-Queries. Behandelt:
+### Review agent: findings and handling
+The independent review (access control, auth, data leaks, SQL) found **no** way to read or write
+foreign pages, and confirmed the correct parameter numbering in all CTE queries. Handled:
 
-| # | Befund | Behandlung |
+| # | Finding | Handling |
 |---|---|---|
-| 1 | Rate-Limit-Schlüssel = ungeprüfte E-Mail (bis 4 MB) → Memory-DoS | **behoben**: Schlüssel wird als SHA-256 gespeichert; überlange E-Mail/Passwort werden beim Login vor der teuren Arbeit abgewiesen |
-| 2 | SSE-Stream prüft Zugangsdaten nie erneut (nach Logout/Passwortwechsel/Token-Widerruf flossen weiter Events) | **behoben**: Re-Validierung alle 60 s im Stream, sonst endet er |
-| 3 | `read`-Rolle darf Bilder hochladen | **nicht geändert** (bewusst): Upload hat keinen Seitenbezug, jeder Nutzer hat einen eigenen Baum; ein reiner Leser kann ein Bild nicht in eine geteilte Seite einfügen. Ein Lese-**Token** kann ohnehin nicht hochladen |
-| 4 | Passwort-Reset widerruft keine API-Tokens | **behoben**: `POST /api/reset` löscht auch `api_tokens` des Benutzers (Kompromittierungs-Fall) |
-| 5 | Geschwister-Queries ohne Owner-Filter: fremde `afterId`/`beforeId` beeinflusste die Sortierung | **behoben**: alle vier Queries filtern zusätzlich auf `owner_id`; fremde Geschwister → 400 `invalid_sibling` |
-| 6 | `totp_disable`: Code wiederverwendbar (Race, veralteter `totp_last_step`) | **behoben**: Benutzer wird in der Schreib-Transaktion neu geladen |
-| 7 | Freigaben auf Seiten im Papierkorb | **bewusst erlaubt** (siehe Abweichung 15): Widerruf vor dem Wiederherstellen ist sicherheitsrelevanter als das theoretische Existenzleck |
-| 8 | `restore`/`purge` lieferten 403 an Grantees (verriet die Existenz) | **behoben**: Papierkorb ist privat → 404 für alles, was nicht dem Aufrufer gehört |
-| 9 | `purge` sendete kein `deleted`-Event (Papierkorb-Ansicht anderer Sessions blieb veraltet) | **behoben**: gezieltes `deleted`-Event an den Besitzer (Seiten existieren nicht mehr → keine DB-Filterung möglich) |
-| 10 | CSRF lässt bodylose Requests ohne Content-Type durch | **bewusst** (Abweichung 2), der `X-Requested-With`-Header ist der tragende Schutz |
-| 11 | MCP `move_page` behandelte fehlendes `parentId` wie `null` | **behoben**: fehlendes `parentId` → JSON-RPC-Fehler `-32602` |
-| 12 | `edit`-Grantee löscht in den Papierkorb des Besitzers | Design-Frage (siehe „Offen") |
+| 1 | Rate limit key = unverified email (up to 4 MB) → memory DoS | **fixed**: key is stored as SHA-256; overly long email/password are rejected at login before the expensive work |
+| 2 | SSE stream never re-checks credentials (after logout/password change/token revocation events kept flowing) | **fixed**: re-validation every 60 s in the stream, otherwise it ends |
+| 3 | `read` role may upload images | **not changed** (deliberately): upload has no page relation, every user has their own tree; a pure reader cannot insert an image into a shared page. A read **token** cannot upload anyway |
+| 4 | Password reset does not revoke API tokens | **fixed**: `POST /api/reset` also deletes the user's `api_tokens` (compromise case) |
+| 5 | Sibling queries without owner filter: foreign `afterId`/`beforeId` influenced the sorting | **fixed**: all four queries additionally filter by `owner_id`; foreign siblings → 400 `invalid_sibling` |
+| 6 | `totp_disable`: code reusable (race, stale `totp_last_step`) | **fixed**: user is reloaded in the write transaction |
+| 7 | Shares on pages in the trash | **deliberately allowed** (see deviation 15): revocation before restoring is more security-relevant than the theoretical existence leak |
+| 8 | `restore`/`purge` returned 403 to grantees (revealed existence) | **fixed**: trash is private → 404 for everything that does not belong to the caller |
+| 9 | `purge` sent no `deleted` event (trash view of other sessions stayed stale) | **fixed**: targeted `deleted` event to the owner (pages no longer exist → no DB filtering possible) |
+| 10 | CSRF lets bodyless requests without Content-Type through | **deliberate** (deviation 2), the `X-Requested-With` header is the supporting protection |
+| 11 | MCP `move_page` treated a missing `parentId` like `null` | **fixed**: missing `parentId` → JSON-RPC error `-32602` |
+| 12 | `edit` grantee deletes into the owner's trash | Design question (see "Open") |
 
-Zusätzlich abgesichert: `top_share_root` hat eine Tiefen-Obergrenze (Schutz vor einer – eigentlich
-unmöglichen – Zyklus-Kette in den Daten).
+Additionally hardened: `top_share_root` has a depth limit (protection against an – actually
+impossible – cycle chain in the data).
 
-### Ergebnis nach den Korrekturen
-- `cargo test`: **85 Tests grün** (38 Unit, 15 `api`, 15 `auth`, 10 `sharing`, 5 `mcp`, 2 `migration`)
-- `cargo clippy --all-targets -- -D warnings`: **grün, keine Warnungen**
-- `cargo check --release --locked`: grün (Docker-Build-Pfad)
+### Result after the corrections
+- `cargo test`: **85 tests green** (38 unit, 15 `api`, 15 `auth`, 10 `sharing`, 5 `mcp`, 2 `migration`)
+- `cargo clippy --all-targets -- -D warnings`: **green, no warnings**
+- `cargo check --release --locked`: green (Docker build path)

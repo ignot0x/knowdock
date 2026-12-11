@@ -1,26 +1,26 @@
 /**
- * Syntax-Highlighting für Codeblöcke.
+ * Syntax highlighting for code blocks.
  *
- * Zeilenweise und zustandsbehaftet (mehrzeilige Kommentare, Strings, Template-Strings …).
- * Bewusst handgeschrieben: `charCodeAt`-Scanner, Keyword-Lookup über eine kleine
- * Hash-Tabelle ohne String-Allokation, keine RegExp. Pro Aufruf wird nur das Ergebnis
- * alloziert (`Uint32Array` + Rückgabeobjekt) – der Scanner schreibt in einen
- * wiederverwendeten Modul-Puffer.
+ * Line by line and stateful (multi-line comments, strings, template strings…).
+ * Deliberately hand-written: `charCodeAt` scanner, keyword lookup via a small
+ * hash table without string allocation, no RegExp. Per call only the result is
+ * allocated (`Uint32Array` + return object) – the scanner writes into a
+ * reused module buffer.
  *
- * Token: `(start << 8) | kindIndex`, `start` = UTF-16-Offset. Ein Token läuft bis zum
- * nächsten Token-Start bzw. bis zum Zeilenende. Tokens sind lückenlos und aufsteigend,
- * das erste beginnt immer bei 0 (auch bei leerer Zeile). Gleiche Nachbar-Tokens werden
- * verschmolzen.
+ * Token: `(start << 8) | kindIndex`, `start` = UTF-16 offset. A token runs up to the
+ * next token start or to the end of the line. Tokens are gap-free and ascending,
+ * the first always starts at 0 (even on an empty line). Equal neighbouring tokens are
+ * merged.
  *
- * Zustand: 0 = Start. Alles andere ist opak und wird nur an `highlightLine` zurückgegeben
- * und wieder hineingereicht (siehe S_*-Konstanten).
+ * State: 0 = start. Everything else is opaque and is only returned from `highlightLine`
+ * and passed back in (see the S_* constants).
  */
 import type { Color } from '../../contracts';
 import type { Theme } from '../theme';
 
 export type TokKind = 'plain' | 'keyword' | 'string' | 'number' | 'comment' | 'type' | 'func' | 'punct' | 'tag' | 'attr';
 
-/** Index = kindIndex in den Tokens */
+/** Index = kindIndex in the tokens */
 export const TOK_KINDS: TokKind[] = ['plain', 'keyword', 'string', 'number', 'comment', 'type', 'func', 'punct', 'tag', 'attr'];
 
 const K_PLAIN = 0;
@@ -35,26 +35,26 @@ const K_TAG = 8;
 const K_ATTR = 9;
 
 // ---------------------------------------------------------------------------
-// Zustände
+// States
 // ---------------------------------------------------------------------------
 const S_NONE = 0;
 const S_BLOCK = 1; // /* … */
 const S_HTML_COMMENT = 2; // <!-- … -->
 const S_TDQ = 3; // """ … (Python, TOML)
 const S_TSQ = 4; // ''' … (Python, TOML)
-const S_TPL = 5; // ` … (JS/TS-Template-String, Go-Raw-String)
-const S_TPL_EXPR = 6; // 6 + Tiefe (1..9): ${ … } innerhalb eines Template-Strings
-const S_RAW = 16; // 16 + Anzahl # (0..15): Rust r#"…"#
-const S_RBLOCK = 32; // 32 + Tiefe (1..63): verschachtelter Rust-Blockkommentar
-const S_HTML_TAG = 96; // innerhalb <tag … >
-const S_CSS_BLOCK = 97; // innerhalb { … }, Deklarationen
-const S_CSS_BCMT = 98; // /* … */ innerhalb { … }, Deklarationen
-const S_MD_FENCE = 99; // innerhalb ``` … ```
-const S_HTML_SCRIPT = 100; // innerhalb <script> … </script>
-const S_HTML_STYLE = 101; // innerhalb <style> … </style>
-const S_CSS_SEL = 102; // innerhalb { … }, Selektor-Kontext (nach `{`)
-const S_CSS_BCMT_SEL = 103; // /* … */ innerhalb { … }, Selektor-Kontext
-const S_YAML_BLOCK = 104; // 104 + Einrückung des Schlüssels (0..31): Block-Skalar | / >
+const S_TPL = 5; // ` … (JS/TS template string, Go raw string)
+const S_TPL_EXPR = 6; // 6 + depth (1..9): ${ … } inside a template string
+const S_RAW = 16; // 16 + number of # (0..15): Rust r#"…"#
+const S_RBLOCK = 32; // 32 + depth (1..63): nested Rust block comment
+const S_HTML_TAG = 96; // inside <tag … >
+const S_CSS_BLOCK = 97; // inside { … }, declarations
+const S_CSS_BCMT = 98; // /* … */ inside { … }, declarations
+const S_MD_FENCE = 99; // inside ``` … ```
+const S_HTML_SCRIPT = 100; // inside <script> … </script>
+const S_HTML_STYLE = 101; // inside <style> … </style>
+const S_CSS_SEL = 102; // inside { … }, selector context (after `{`)
+const S_CSS_BCMT_SEL = 103; // /* … */ inside { … }, selector context
+const S_YAML_BLOCK = 104; // 104 + indentation of the key (0..31): block scalar | / >
 
 const YAML_INDENT_MAX = 31;
 
@@ -63,7 +63,7 @@ const RAW_HASH_MAX = 15;
 const RBLOCK_DEPTH_MAX = 63;
 
 // ---------------------------------------------------------------------------
-// Zeichen
+// Characters
 // ---------------------------------------------------------------------------
 const CH_TAB = 9;
 const CH_LF = 10;
@@ -121,7 +121,7 @@ function isHexDigit(c: number): boolean {
   return (c >= CH_0 && c <= CH_9) || ((c | 32) >= CH_a && (c | 32) <= 102);
 }
 
-/** Buchstabe, `_`, `$` oder alles jenseits von ASCII (Unicode-Bezeichner) */
+/** Letter, `_`, `$` or anything beyond ASCII (Unicode identifiers) */
 function isIdentStart(c: number): boolean {
   return (c >= CH_a && c <= CH_z) || (c >= CH_A && c <= CH_Z) || c === CH_UNDERSCORE || c === CH_DOLLAR || c > 127;
 }
@@ -133,20 +133,20 @@ function isIdentPart(c: number): boolean {
   );
 }
 
-/** Zeichen, die in einem Tag-Namen vorkommen dürfen (HTML, JSX) */
+/** Characters allowed in a tag name (HTML, JSX) */
 function isTagPart(c: number): boolean {
   return isIdentPart(c) || c === CH_DOT || c === CH_MINUS || c === CH_COLON;
 }
 
 // ---------------------------------------------------------------------------
-// Token-Puffer (wiederverwendet, damit pro Zeile nur das Ergebnis alloziert wird)
+// Token buffer (reused, so only the result is allocated per line)
 // ---------------------------------------------------------------------------
 let buf = new Uint32Array(256);
 let n = 0;
-/** Kind des zuletzt emittierten Tokens (gleiche Nachbarn werden verschmolzen) */
+/** Kind of the last emitted token (equal neighbours are merged) */
 let last = -1;
 
-/** Hängt ein Token an; gleiche Kind-Folge wie zuvor wird nicht erneut emittiert. */
+/** Appends a token; the same kind as before is not emitted again. */
 function push(start: number, kind: number): void {
   if (kind === last) return;
   if (n === buf.length) {
@@ -159,7 +159,7 @@ function push(start: number, kind: number): void {
 }
 
 // ---------------------------------------------------------------------------
-// Keyword-Tabellen: FNV-1a über charCodes, offene Adressierung, keine Allokation
+// Keyword tables: FNV-1a over char codes, open addressing, no allocation
 // ---------------------------------------------------------------------------
 function hashWord(s: string, from: number, to: number, ci: boolean): number {
   let h = 0x811c9dc5 | 0;
@@ -182,7 +182,7 @@ function sameChars(word: string, line: string, from: number, ci: boolean): boole
 
 class WordTable {
   private readonly mask: number;
-  /** Index in `words`, -1 = leer */
+  /** Index into `words`, -1 = empty */
   private readonly slots: Int32Array;
   private readonly hashes: Int32Array;
   private readonly words: string[];
@@ -207,7 +207,7 @@ class WordTable {
     }
   }
 
-  /** Kanonisches Wort, wenn [from, to) ein Eintrag ist, sonst null. */
+  /** Canonical word if [from, to) is an entry, otherwise null. */
   match(line: string, from: number, to: number): string | null {
     const h = hashWord(line, from, to, this.ci);
     let s = h & this.mask;
@@ -239,7 +239,7 @@ const TS_KW = new WordTable(words(
   'accessor module require global',
 ));
 const TS_TY = new WordTable(words('string number boolean any unknown never object bigint symbol'));
-/** Keywords, nach denen ein `/` einen Regex einleitet (statt Division) */
+/** Keywords after which a `/` starts a regex (instead of division) */
 const REGEX_KW = new WordTable(words(
   'return typeof instanceof in of new delete void throw case do else yield await',
 ));
@@ -314,15 +314,15 @@ const YAML_KW = new WordTable(words('true false null yes no on off'), true);
 const TOML_KW = new WordTable(words('true false inf nan'));
 
 // ---------------------------------------------------------------------------
-// Bausteine
+// Building blocks
 // ---------------------------------------------------------------------------
-/** Resttiefe eines nicht geschlossenen Blockkommentars (Rückgabe von scanBlock) */
+/** Remaining depth of an unclosed block comment (returned by scanBlock) */
 let mDepth = 0;
 
 /**
- * Überspringt einen Blockkommentar ab `i` (hinter dem öffnenden Slash-Stern).
- * Liefert den Index hinter dem schließenden Stern-Slash oder -1, wenn die Zeile vorher
- * endet (dann steht die Resttiefe in `mDepth`).
+ * Skips a block comment starting at `i` (after the opening slash-star).
+ * Returns the index after the closing star-slash or -1 if the line ends
+ * first (the remaining depth is then in `mDepth`).
  */
 function scanBlock(line: string, i: number, len: number, depth: number, nested: boolean): number {
   let d = depth;
@@ -344,7 +344,7 @@ function scanBlock(line: string, i: number, len: number, depth: number, nested: 
   return -1;
 }
 
-/** String ab `i` (hinter dem öffnenden Quote) bis hinter den schließenden Quote bzw. Zeilenende. */
+/** String from `i` (after the opening quote) to after the closing quote or the end of the line. */
 function scanQuoted(line: string, i: number, len: number, q: number): number {
   while (i < len) {
     const c = line.charCodeAt(i);
@@ -358,7 +358,7 @@ function scanQuoted(line: string, i: number, len: number, q: number): number {
   return len;
 }
 
-/** Sucht `"""` bzw. `'''` ab `i`; liefert den Index dahinter oder -1. */
+/** Looks for `"""` or `'''` from `i`; returns the index after it or -1. */
 function findTriple(line: string, i: number, len: number, q: number): number {
   while (i + 2 < len) {
     const c = line.charCodeAt(i);
@@ -372,7 +372,7 @@ function findTriple(line: string, i: number, len: number, q: number): number {
   return -1;
 }
 
-/** Rust-Raw-String: sucht `"` + `hashes` mal `#` ab `i`; liefert den Index dahinter oder -1. */
+/** Rust raw string: looks for `"` + `hashes` times `#` from `i`; returns the index after it or -1. */
 function findRawEnd(line: string, i: number, len: number, hashes: number): number {
   while (i < len) {
     if (line.charCodeAt(i) === CH_QUOTE) {
@@ -391,7 +391,7 @@ function findRawEnd(line: string, i: number, len: number, hashes: number): numbe
   return -1;
 }
 
-/** Template-String-Teil ab `i`; liefert den Index von `` ` `` bzw. `${` oder `len`. */
+/** Template string part from `i`; returns the index of `` ` `` or `${`, or `len`. */
 function scanTplPart(line: string, i: number, len: number, interp: boolean): number {
   while (i < len) {
     const c = line.charCodeAt(i);
@@ -407,9 +407,9 @@ function scanTplPart(line: string, i: number, len: number, interp: boolean): num
 }
 
 /**
- * Verschachteltes Template innerhalb eines `${…}`-Ausdrucks: wird komplett als String
- * gelesen (inkl. seiner eigenen `${…}`), damit die Klammertiefe des äußeren Ausdrucks
- * erhalten bleibt. `i` steht hinter dem öffnenden Backtick.
+ * Nested template inside a `${…}` expression: read entirely as a string
+ * (including its own `${…}`) so the bracket depth of the outer expression
+ * is preserved. `i` is after the opening backtick.
  */
 function scanNestedTpl(line: string, i: number, len: number, interp: boolean): number {
   let depth = 0;
@@ -440,8 +440,8 @@ function scanNestedTpl(line: string, i: number, len: number, interp: boolean): n
 }
 
 /**
- * JS-Regex ab `i` (hinter `/`). Konservativ: kein Leerzeichen im Rumpf, schließendes `/`
- * muss auf derselben Zeile stehen. Liefert den Index dahinter oder -1.
+ * JS regex from `i` (after `/`). Conservative: no space in the body, the closing `/`
+ * must be on the same line. Returns the index after it or -1.
  */
 function scanRegex(line: string, i: number, len: number): number {
   if (i >= len) return -1;
@@ -467,7 +467,7 @@ function scanRegex(line: string, i: number, len: number): number {
   return -1;
 }
 
-/** Zahl ab `i` (Ziffer oder `.` + Ziffer): Hex/Bin/Okta, Bruch, Exponent, Suffix (1u32, 10n, 12px). */
+/** Number from `i` (digit or `.` + digit): hex/bin/octal, fraction, exponent, suffix (1u32, 10n, 12px). */
 function scanNumber(line: string, i: number, len: number): number {
   let j = i;
   if (line.charCodeAt(j) === CH_DOT) {
@@ -514,7 +514,7 @@ function suffixEnd(line: string, j: number, len: number): number {
   return j;
 }
 
-/** Letztes Zeichen vor `i`, das kein Leerzeichen ist (0 am Zeilenanfang). */
+/** Last non-space character before `i` (0 at the start of the line). */
 function prevSig(line: string, i: number): number {
   for (let k = i - 1; k >= 0; k--) {
     const c = line.charCodeAt(k);
@@ -523,7 +523,7 @@ function prevSig(line: string, i: number): number {
   return 0;
 }
 
-/** `</name` (case-insensitiv) ab `from`; liefert den Index von `<` oder -1. */
+/** `</name` (case-insensitive) from `from`; returns the index of `<` or -1. */
 function findCloseTag(line: string, from: number, name: string): number {
   const len = line.length;
   const nl = name.length;
@@ -544,7 +544,7 @@ function findCloseTag(line: string, from: number, name: string): number {
   return -1;
 }
 
-/** Tag-Name [s, e) case-insensitiv gleich `name`? */
+/** Tag name [s, e) case-insensitively equal to `name`? */
 function isTagName(line: string, s: number, e: number, name: string): boolean {
   if (e - s !== name.length) return false;
   for (let k = 0; k < name.length; k++) {
@@ -556,19 +556,19 @@ function isTagName(line: string, s: number, e: number, name: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Attribute (HTML, XML, SVG, JSX)
+// Attributes (HTML, XML, SVG, JSX)
 // ---------------------------------------------------------------------------
-/** true, wenn `scanAttrs` das Tag nicht mehr auf dieser Zeile schließen konnte */
+/** true if `scanAttrs` could not close the tag on this line any more */
 let mTagOpen = false;
-/** true, wenn `scanAttrs` das Tag mit `/>` geschlossen hat */
+/** true if `scanAttrs` closed the tag with `/>` */
 let mSelfClose = false;
-/** true, wenn `scanAttrs` bei einem JSX-Ausdruck `{` abgebrochen hat (Aufrufer scannt weiter) */
+/** true if `scanAttrs` stopped at a JSX expression `{` (the caller keeps scanning) */
 let mExpr = false;
 
 /**
- * Attribute ab `i` bis `>` bzw. `/>`; setzt `mTagOpen`, wenn das Tag offen bleibt.
- * In JSX bricht die Funktion bei `{` ab (`mExpr`), damit der Aufrufer den Ausdruck
- * als Code scannen kann.
+ * Attributes from `i` up to `>` or `/>`; sets `mTagOpen` if the tag stays open.
+ * In JSX the function stops at `{` (`mExpr`) so the caller can scan the expression
+ * as code.
  */
 function scanAttrs(line: string, i: number, len: number, jsx: boolean): number {
   mTagOpen = true;
@@ -630,7 +630,7 @@ function scanAttrs(line: string, i: number, len: number, jsx: boolean): number {
       } else {
         let e = k;
         while (e < len && !isSpace(line.charCodeAt(e)) && line.charCodeAt(e) !== CH_GT) {
-          // `/>` beendet den Wert, ein `/` im Wert (URL) nicht
+          // `/>` ends the value, a `/` inside the value (URL) does not
           if (line.charCodeAt(e) === CH_SLASH && e + 1 < len && line.charCodeAt(e + 1) === CH_GT) break;
           e++;
         }
@@ -646,25 +646,25 @@ function scanAttrs(line: string, i: number, len: number, jsx: boolean): number {
 }
 
 // ---------------------------------------------------------------------------
-// C-artige Sprachen: JS, TS, Rust, Go, C, C++, Java
+// C-like languages: JS, TS, Rust, Go, C, C++, Java
 // ---------------------------------------------------------------------------
 interface CLike {
   kw: WordTable;
-  /** eingebaute Typnamen → `type` */
+  /** built-in type names → `type` */
   ty: WordTable | null;
-  /** `…` ist ein (Template-)String */
+  /** `…` is a (template) string */
   tpl: boolean;
-  /** `${…}` innerhalb von `…` wird als Code hervorgehoben */
+  /** `${…}` inside `…` is highlighted as code */
   tplInterp: boolean;
-  /** Rust: Raw-Strings, verschachtelte Blockkommentare, Lifetimes */
+  /** Rust: raw strings, nested block comments, lifetimes */
   rust: boolean;
-  /** Großgeschriebene Bezeichner → `type` */
+  /** Capitalized identifiers → `type` */
   capType: boolean;
   /** C/C++: `#include <…>` */
   cpp: boolean;
   /** JSX: `<Tag attr="x" />` */
   jsx: boolean;
-  /** `/…/` Regex-Heuristik */
+  /** `/…/` regex heuristic */
   regex: boolean;
 }
 
@@ -688,7 +688,7 @@ function isRawPrefix(line: string, i: number, j: number): boolean {
   return (c0 === 98 || c0 === 99) && line.charCodeAt(i + 1) === 114; // br / cr
 }
 
-/** Zeichen, nach denen in JSX ein `<` ein Tag einleitet */
+/** Characters after which a `<` starts a tag in JSX */
 function jsxCtx(c: number): boolean {
   return (
     c === 0 || c === CH_EQ || c === CH_LPAR || c === CH_COMMA || c === CH_LBRACE || c === CH_LBRACK ||
@@ -705,11 +705,11 @@ function scanCLike(line: string, state: number, cfg: CLike): number {
   let regexOk = true;
   let prevKw = false;
   let prevNew = false;
-  /** JSX: Kindtext zwischen Tags (nur innerhalb der Zeile) */
+  /** JSX: child text between tags (only within the line) */
   let jsxText = false;
-  /** JSX: Klammertiefe eines `{…}`-Ausdrucks (Kindtext oder Attribut) */
+  /** JSX: bracket depth of a `{…}` expression (child text or attribute) */
   let jsxBrace = 0;
-  /** JSX: der aktuelle Ausdruck ist ein Attributwert – danach geht es im Tag weiter */
+  /** JSX: the current expression is an attribute value – afterwards the tag continues */
   let jsxAttr = false;
 
   if (state !== S_NONE) {
@@ -759,7 +759,7 @@ function scanCLike(line: string, state: number, cfg: CLike): number {
 
     if (jsxText) {
       if (c !== CH_LT && c !== CH_LBRACE) {
-        // Kindtext bis zum nächsten `<` oder `{`
+        // child text up to the next `<` or `{`
         push(i, K_PLAIN);
         let j = i + 1;
         while (j < len && line.charCodeAt(j) !== CH_LT && line.charCodeAt(j) !== CH_LBRACE) j++;
@@ -776,7 +776,7 @@ function scanCLike(line: string, state: number, cfg: CLike): number {
         prevNew = false;
         continue;
       }
-      // `<` wird unten im JSX-Zweig behandelt
+      // `<` is handled below in the JSX branch
     }
 
     if (isSpace(c)) {
@@ -831,7 +831,7 @@ function scanCLike(line: string, state: number, cfg: CLike): number {
 
     if (c === CH_APOS) {
       if (cfg.rust) {
-        // Lifetime ('a, 'static) ist kein String; 'x' und '\n' schon
+        // a lifetime ('a, 'static) is not a string; 'x' and '\n' are
         const c1 = i + 1 < len ? line.charCodeAt(i + 1) : 0;
         if (c1 !== CH_BSLASH && !(i + 2 < len && line.charCodeAt(i + 2) === CH_APOS)) {
           let j = i + 1;
@@ -852,8 +852,8 @@ function scanCLike(line: string, state: number, cfg: CLike): number {
     if (c === CH_BACKTICK && cfg.tpl) {
       push(i, K_STRING);
       if (tplDepth > 0 || jsxBrace > 0) {
-        // verschachteltes Template in einem Ausdruck: komplett als String, damit die
-        // Klammertiefe des äußeren Ausdrucks nicht verloren geht
+        // nested template in an expression: entirely as a string so the
+        // bracket depth of the outer expression is not lost
         i = scanNestedTpl(line, i + 1, len, cfg.tplInterp);
         if (i >= len) return S_TPL;
       } else {
@@ -913,7 +913,7 @@ function scanCLike(line: string, state: number, cfg: CLike): number {
           while (k < len && isSpace(line.charCodeAt(k))) k++;
           const call = k < len && line.charCodeAt(k) === CH_LPAR;
           const cap = cfg.capType && c >= CH_A && c <= CH_Z;
-          // `new Foo()` → type; `foo(` → func; `Foo` ohne Aufruf → type
+          // `new Foo()` → type; `foo(` → func; `Foo` without a call → type
           if (cap && (!call || prevNew)) kind = K_TYPE;
           else if (call) kind = K_FUNC;
         }
@@ -949,7 +949,7 @@ function scanCLike(line: string, state: number, cfg: CLike): number {
             jsxBrace = 1;
             jsxAttr = true;
           } else if (!mSelfClose && !inExpr) {
-            // Kindtext folgt nur, wenn das Tag nicht selbst in einem Ausdruck steckt
+            // child text follows only if the tag itself is not inside an expression
             jsxText = true;
           }
         }
@@ -1009,7 +1009,7 @@ function scanCLike(line: string, state: number, cfg: CLike): number {
         jsxBrace--;
         if (jsxBrace === 0) {
           if (jsxAttr) {
-            // Ausdruck im Attribut war zu Ende → restliche Attribute des Tags
+            // the expression in the attribute has ended → remaining attributes of the tag
             jsxAttr = false;
             i = scanAttrs(line, i, len, true);
             if (mExpr) {
@@ -1101,7 +1101,7 @@ function scanJson(line: string, state: number): number {
 // ---------------------------------------------------------------------------
 // Python
 // ---------------------------------------------------------------------------
-/** r, b, u, f in beliebiger Kombination (max. 2) direkt vor einem Quote */
+/** r, b, u, f in any combination (max. 2) directly before a quote */
 function isStrPrefix(line: string, s: number, e: number): boolean {
   for (let k = s; k < e; k++) {
     const c = line.charCodeAt(k) | 32;
@@ -1193,7 +1193,7 @@ function scanBash(line: string): number {
       continue;
     }
     if (c === CH_HASH) {
-      // Kommentar nur am Wortanfang: `echo a#b` und `${#x}` sind keine Kommentare
+      // comment only at the start of a word: `echo a#b` and `${#x}` are not comments
       const p = i > 0 ? line.charCodeAt(i - 1) : 0;
       if (p === 0 || isSpace(p) || p === CH_SEMI || p === CH_PIPE || p === CH_AMP || p === CH_LPAR) {
         push(i, K_COMMENT);
@@ -1304,7 +1304,7 @@ function scanSql(line: string, state: number): number {
       continue;
     }
     if (c === CH_APOS || c === CH_QUOTE || c === CH_BACKTICK) {
-      // '' bzw. "" als escaptes Quote
+      // '' or "" as an escaped quote
       push(i, K_STRING);
       let j = i + 1;
       while (j < len) {
@@ -1435,7 +1435,7 @@ function isCssDelim(c: number): boolean {
   return isSpace(c) || c === CH_SEMI || c === CH_RBRACE || c === CH_COMMA || c === CH_RPAR || c === CH_BANG;
 }
 
-/** `[attr^=…]`: Operator vor `=` */
+/** `[attr^=…]`: operator before `=` */
 function isAttrSelOp(line: string, k: number, len: number): boolean {
   if (k + 1 >= len || line.charCodeAt(k + 1) !== CH_EQ) return false;
   const c = line.charCodeAt(k);
@@ -1443,8 +1443,8 @@ function isAttrSelOp(line: string, k: number, len: number): boolean {
 }
 
 /**
- * Steht ab `i` (hinter einem Bezeichner mit `:`) ein `{`, bevor `;` oder `}` kommt?
- * Dann ist es ein verschachtelter Selektor (`.b:hover {`), sonst eine Eigenschaft.
+ * Is there a `{` from `i` (after an identifier with `:`) before `;` or `}`?
+ * Then it is a nested selector (`.b:hover {`), otherwise a property.
  */
 function blockAhead(line: string, i: number, len: number): boolean {
   const end = i + 512 < len ? i + 512 : len;
@@ -1465,7 +1465,7 @@ function scanCss(line: string, state: number, scss: boolean): number {
   const len = line.length;
   let i = 0;
   let depth = 0;
-  /** Deklarations-Kontext: nach `;` bzw. am Zeilenanfang innerhalb eines Blocks */
+  /** declaration context: after `;` or at the start of a line inside a block */
   let decl = false;
   if (state === S_BLOCK || state === S_CSS_BCMT || state === S_CSS_BCMT_SEL) {
     push(0, K_COMMENT);
@@ -1480,7 +1480,7 @@ function scanCss(line: string, state: number, scss: boolean): number {
   } else if (state === S_CSS_SEL) {
     depth = 1;
   }
-  /** innerhalb eines At-Rule-Vorspanns (`@media (min-width: …)`) */
+  /** inside an at-rule prelude (`@media (min-width: …)`) */
   let atRule = false;
   while (i < len) {
     const c = line.charCodeAt(i);
@@ -1577,7 +1577,7 @@ function scanCss(line: string, state: number, scss: boolean): number {
       const sel = !prop && !atRule && (depth === 0 || !decl);
       let kind = K_PLAIN;
       if (prop) {
-        kind = K_ATTR; // Eigenschaft bzw. Media-Feature
+        kind = K_ATTR; // property or media feature
         if (!atRule) decl = true;
       } else if (sel && line.charCodeAt(i - 1) === CH_COLON) {
         kind = K_ATTR; // :hover, ::before
@@ -1586,7 +1586,7 @@ function scanCss(line: string, state: number, scss: boolean): number {
       } else if (nx === CH_EQ || nx === CH_RBRACK || isAttrSelOp(line, k, len)) {
         kind = K_ATTR; // [type="text"]
       } else if (sel) {
-        kind = K_TAG; // Selektor
+        kind = K_TAG; // selector
       }
       push(i, kind);
       i = j;
@@ -1631,13 +1631,13 @@ function scanYaml(line: string, state: number): number {
   while (i < len && line.charCodeAt(i) === CH_SPACE) i++;
   const indent = i < YAML_INDENT_MAX ? i : YAML_INDENT_MAX;
   if (state >= S_YAML_BLOCK && state <= S_YAML_BLOCK + YAML_INDENT_MAX) {
-    // Block-Skalar (`|` / `>`): tiefer eingerückte Zeilen sind reiner Text
+    // block scalar (`|` / `>`): more deeply indented lines are plain text
     if (i >= len || i > state - S_YAML_BLOCK) {
       push(0, K_PLAIN);
       return state;
     }
   }
-  // die Einrückung ist plain, danach geht es normal weiter
+  // the indentation is plain, then it continues normally
   if (i > 0) push(0, K_PLAIN);
   while (i < len) {
     const c = line.charCodeAt(i);
@@ -1681,7 +1681,7 @@ function scanYaml(line: string, state: number): number {
       continue;
     }
     if (c === CH_PIPE || c === CH_GT) {
-      // Block-Skalar: `|`, `>`, optional mit Chomping-/Einrückungs-Indikator, danach nichts oder Kommentar
+      // block scalar: `|`, `>`, optionally with chomping/indentation indicator, then nothing or a comment
       let j = i + 1;
       while (j < len && (line.charCodeAt(j) === CH_MINUS || line.charCodeAt(j) === CH_PLUS || isDigit(line.charCodeAt(j)))) j++;
       let k = j;
@@ -1812,7 +1812,7 @@ function scanToml(line: string, state: number): number {
 }
 
 // ---------------------------------------------------------------------------
-// Markdown (minimal: Überschriften, Code, Links)
+// Markdown (minimal: headings, code, links)
 // ---------------------------------------------------------------------------
 function isFence(line: string, i: number): boolean {
   const len = line.length;
@@ -1937,7 +1937,7 @@ function scanMd(line: string, state: number): number {
 }
 
 // ---------------------------------------------------------------------------
-// Sprach-Auswahl
+// Language selection
 // ---------------------------------------------------------------------------
 const L_NONE = 0;
 const L_JS = 1;
@@ -1990,8 +1990,8 @@ function langId(lang: string): number {
 }
 
 /**
- * Zerlegt eine Zeile in Tokens. `state` ist der Endzustand der vorherigen Zeile
- * (0 = Start). Unbekannte Sprache → ein `plain`-Token.
+ * Splits a line into tokens. `state` is the end state of the previous line
+ * (0 = start). Unknown language → one `plain` token.
  */
 export function highlightLine(lang: string, line: string, state: number): { tokens: Uint32Array; endState: number } {
   n = 0;
@@ -2026,9 +2026,9 @@ export function highlightLine(lang: string, line: string, state: number): { toke
 }
 
 // ---------------------------------------------------------------------------
-// Farben
+// Colours
 // ---------------------------------------------------------------------------
-/** Gedämpfte Töne für dark (alle ≥ 6,8:1 auf codeBg); Akzent nur für Keywords, Kommentare = textFaint. */
+/** Muted tones for dark (all ≥ 6.8:1 on codeBg); accent only for keywords, comments = textFaint. */
 const DARK_TONES = {
   string: 0x8fbfa0,
   number: 0xd9a066,
@@ -2038,7 +2038,7 @@ const DARK_TONES = {
   attr: 0xa596d9,
 } as const;
 
-/** Gedämpfte Töne für light (alle ≥ 4,9:1 auf codeBg). */
+/** Muted tones for light (all ≥ 4.9:1 on codeBg). */
 const LIGHT_TONES = {
   string: 0x2a7247,
   number: 0x9c4a12,
@@ -2050,11 +2050,11 @@ const LIGHT_TONES = {
 
 const colorCache = new WeakMap<Theme, Record<TokKind, Color>>();
 
-/** Farbe je Token-Art; pro Theme zwischengespeichert (keine Allokation im Frame-Pfad). */
+/** Colour per token kind; cached per theme (no allocation in the frame path). */
 export function tokColors(theme: Theme): Record<TokKind, Color> {
   let c = colorCache.get(theme);
   if (c === undefined) {
-    // Töne sind 0xRRGGBB, Theme-Farben 0xRRGGBBAA (vorzeichenlos, wie in theme.ts)
+    // tones are 0xRRGGBB, theme colours 0xRRGGBBAA (unsigned, as in theme.ts)
     const t = theme.name === 'light' ? LIGHT_TONES : DARK_TONES;
     c = {
       plain: theme.text,

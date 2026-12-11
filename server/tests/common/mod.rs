@@ -1,4 +1,4 @@
-//! Gemeinsame Test-Helfer: echter Router gegen temporäre Datenbank, mehrere Benutzer.
+//! Shared test helpers: real router against a temporary database, multiple users.
 
 #![allow(dead_code)]
 
@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
-pub const ADMIN_PW: &str = "korrektes-pferd-batterie";
-pub const USER_PW: &str = "zweites-pferd-batterie";
+pub const ADMIN_PW: &str = "correct-horse-battery";
+pub const USER_PW: &str = "second-horse-battery";
 
 pub struct App {
     pub router: Router,
@@ -42,7 +42,7 @@ impl Res {
     }
 }
 
-/// Startet eine Instanz auf `dir` (ohne Benutzer).
+/// Starts an instance on `dir` (without users).
 pub fn open(dir: Arc<TempDir>, trust_proxy: bool) -> App {
     let cfg = Config {
         addr: "127.0.0.1:0".into(),
@@ -55,7 +55,7 @@ pub fn open(dir: Arc<TempDir>, trust_proxy: bool) -> App {
     App { router: router(state.clone()), state, cookie: None, token: None, dir }
 }
 
-/// Frische Instanz mit Admin-Konto und ohne Seiten.
+/// Fresh instance with an admin account and without pages.
 pub async fn app() -> App {
     let mut a = open(Arc::new(tempfile::tempdir().unwrap()), false);
     let r = a.setup("admin@test.de", "Admin", ADMIN_PW).await;
@@ -65,7 +65,7 @@ pub async fn app() -> App {
 }
 
 impl App {
-    /// Dieselbe Instanz, aber ohne Anmeldung (weiterer Benutzer).
+    /// The same instance, but not logged in (another user).
     pub fn anon(&self) -> App {
         App {
             router: self.router.clone(),
@@ -94,7 +94,7 @@ impl App {
         Res { status, headers, bytes }
     }
 
-    /// Request mit Auth (Cookie oder Bearer) und CSRF-Header.
+    /// Request with auth (cookie or bearer) and CSRF header.
     pub fn req(&self, method: &str, uri: &str) -> axum::http::request::Builder {
         let mut b = Request::builder().method(method).uri(uri).header("X-Requested-With", "knowdock");
         if let Some(c) = &self.cookie {
@@ -116,7 +116,7 @@ impl App {
         self.send(req).await
     }
 
-    /// Request ohne die Standard-Header (für CSRF-Tests).
+    /// Request without the default headers (for CSRF tests).
     pub async fn raw(&self, method: &str, uri: &str, headers: &[(&str, &str)], body: Option<&str>) -> Res {
         let mut b = Request::builder().method(method).uri(uri);
         if let Some(c) = &self.cookie {
@@ -166,7 +166,7 @@ impl App {
         r.json()["pages"].as_array().unwrap().clone()
     }
 
-    /// Titel der Kinder von `parent` in sortKey-Reihenfolge.
+    /// Titles of the children of `parent` in sortKey order.
     pub async fn children(&self, parent: Option<&str>) -> Vec<String> {
         let mut kids: Vec<Value> =
             self.tree().await.into_iter().filter(|p| p["parentId"].as_str() == parent).collect();
@@ -174,7 +174,7 @@ impl App {
         kids.iter().map(|p| p["title"].as_str().unwrap().to_string()).collect()
     }
 
-    /// Admin: Einladung anlegen.
+    /// Admin: create an invite.
     pub async fn invite(&self, email: Option<&str>) -> Value {
         let body = match email {
             Some(e) => json!({ "email": e }),
@@ -185,7 +185,7 @@ impl App {
         r.json()
     }
 
-    /// Einladung einlösen und als neuer Benutzer angemeldet sein.
+    /// Redeem an invite and be logged in as the new user.
     pub async fn register(&mut self, token: &str, email: &str, name: &str, password: &str) -> Res {
         let r = self
             .call(
@@ -200,11 +200,11 @@ impl App {
         r
     }
 
-    /// Zweiten Benutzer anlegen (als Admin) und angemeldet zurückgeben.
+    /// Create a second user (as admin) and return them logged in.
     pub async fn add_user(&self, email: &str) -> App {
         let inv = self.invite(Some(email)).await;
         let mut u = self.anon();
-        let r = u.register(inv["token"].as_str().unwrap(), email, "Zweiter", USER_PW).await;
+        let r = u.register(inv["token"].as_str().unwrap(), email, "Second", USER_PW).await;
         assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
         u
     }
@@ -223,7 +223,7 @@ pub fn multipart(mime: &str, data: &[u8]) -> (String, Vec<u8>) {
     let mut body = Vec::new();
     body.extend_from_slice(
         format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"bild\"\r\nContent-Type: {mime}\r\n\r\n"
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"image\"\r\nContent-Type: {mime}\r\n\r\n"
         )
         .as_bytes(),
     );
@@ -244,7 +244,7 @@ pub async fn up(a: &App, data: &[u8]) -> String {
     r.json()["id"].as_str().unwrap().to_string()
 }
 
-/// JSON-RPC-Request an `/mcp`.
+/// JSON-RPC request to `/mcp`.
 pub async fn mcp(a: &App, body: Value) -> Res {
     let req = a
         .req("POST", "/mcp")
@@ -259,7 +259,7 @@ pub fn rpc(id: u32, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
 
-/// Text-Content eines Tool-Ergebnisses.
+/// Text content of a tool result.
 pub fn tool_text(v: &Value) -> String {
     v["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string()
 }

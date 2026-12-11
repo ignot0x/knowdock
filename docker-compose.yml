@@ -7,9 +7,9 @@ services:
     ports:
       - "8080:8080"
     environment:
-      # Hinter HTTPS-Reverse-Proxy auf 1 setzen:
+      # Set to 1 behind an HTTPS reverse proxy:
       KNOWDOCK_SECURE_COOKIE: ${KNOWDOCK_SECURE_COOKIE:-0}
-      # Nur auf 1, wenn knowdock ausschließlich hinter eigenem Reverse-Proxy läuft:
+      # Only set to 1 if knowdock runs exclusively behind your own reverse proxy:
       KNOWDOCK_TRUST_PROXY: ${KNOWDOCK_TRUST_PROXY:-0}
     volumes:
       - ./data:/data

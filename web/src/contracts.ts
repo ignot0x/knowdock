@@ -1,13 +1,13 @@
 /**
- * Schnittstellen zwischen den Modulen. Änderungen nur in Absprache (Koordinator).
+ * Interfaces between the modules. Changes only in coordination with the coordinator.
  *
- *   gfx/  implementiert  Renderer  (WebGL2 + Canvas2D-Fallback), exportiert createRenderer()
- *   core/ + ui/          nutzen ausschließlich diese Schnittstelle zum Zeichnen.
+ *   gfx/  implements the renderer (WebGL2 + Canvas2D fallback), exports createRenderer()
+ *   core/ + ui/          use this interface exclusively for drawing.
  *
- * Koordinaten: CSS-Pixel, Ursprung oben links. Der Renderer kümmert sich um devicePixelRatio.
+ * Coordinates: CSS pixels, origin top left. The renderer handles devicePixelRatio.
  */
 
-/** Farbe als gepackte 32-bit Zahl 0xRRGGBBAA (z.B. 0xC6FF3DFF). */
+/** Color as a packed 32-bit number 0xRRGGBBAA (e.g. 0xC6FF3DFF). */
 export type Color = number;
 
 export type FontFamily = 'sans' | 'mono';
@@ -15,31 +15,31 @@ export type FontWeight = 400 | 500 | 600 | 700;
 
 export interface FontSpec {
   family: FontFamily;
-  /** Schriftgröße in CSS-px */
+  /** Font size in CSS px */
   size: number;
   weight: FontWeight;
   italic?: boolean;
 }
 
 export interface FontMetrics {
-  /** Abstand Baseline -> Oberkante (positiv) */
+  /** Distance baseline -> top edge (positive) */
   ascent: number;
-  /** Abstand Baseline -> Unterkante (positiv) */
+  /** Distance baseline -> bottom edge (positive) */
   descent: number;
-  /** empfohlene Zeilenhöhe (ascent + descent + gap) */
+  /** recommended line height (ascent + descent + gap) */
   lineHeight: number;
 }
 
-/** Eine umgebrochene Zeile innerhalb eines Strings: [start, end) in UTF-16 Code-Units. */
+/** A wrapped line within a string: [start, end) in UTF-16 code units. */
 export interface WrappedLine {
   start: number;
   end: number;
   width: number;
 }
 
-/** Ein Lauf mit einheitlichem Stil für Rich-Text-Umbruch (z.B. fett, Code). */
+/** A run with a uniform style for rich-text wrapping (e.g. bold, code). */
 export interface TextRun {
-  /** Offset in UTF-16 Code-Units im Gesamtstring */
+  /** Offset in UTF-16 code units within the whole string */
   start: number;
   end: number;
   font: FontSpec;
@@ -47,7 +47,7 @@ export interface TextRun {
 
 export interface ImageHandle {
   readonly id: number;
-  /** true sobald Textur/Bitmap geladen ist */
+  /** true once the texture/bitmap is loaded */
   readonly ready: boolean;
   readonly width: number;
   readonly height: number;
@@ -66,59 +66,59 @@ export interface Renderer {
   readonly kind: 'webgl2' | 'canvas2d';
   readonly canvas: HTMLCanvasElement;
 
-  /** Canvas-Größe setzen (CSS-px) + DPR. Muss vor dem nächsten Frame aufgerufen werden, wenn sich etwas ändert. */
+  /** Set the canvas size (CSS px) + DPR. Must be called before the next frame when something changes. */
   resize(cssWidth: number, cssHeight: number, dpr: number): void;
 
-  /** Frame beginnen; leert mit `clear`. Alle Zeichenbefehle werden gesammelt und in endFrame() gebatcht. */
+  /** Begin a frame; clears with `clear`. All draw commands are collected and batched in endFrame(). */
   beginFrame(clear: Color): void;
   endFrame(): FrameStats;
 
-  /** Rechteckiges Clipping (geschachtelt, Schnittmenge). */
+  /** Rectangular clipping (nested, intersection). */
   pushClip(x: number, y: number, w: number, h: number): void;
   popClip(): void;
 
-  /** Globale Transparenz für nachfolgende Befehle (geschachtelt, multiplikativ), z.B. für Fades. */
+  /** Global transparency for the following commands (nested, multiplicative), e.g. for fades. */
   pushAlpha(alpha: number): void;
   popAlpha(): void;
 
   fillRect(x: number, y: number, w: number, h: number, color: Color): void;
-  /** Rahmen innen liegend, pixel-scharf (Hairline bei width=1). */
+  /** Border drawn inside, pixel-sharp (hairline at width=1). */
   strokeRect(x: number, y: number, w: number, h: number, color: Color, width?: number): void;
   line(x1: number, y1: number, x2: number, y2: number, color: Color, width?: number): void;
-  /** Für Graph-Knoten; antialiased. */
+  /** For graph nodes; antialiased. */
   circle(cx: number, cy: number, r: number, color: Color): void;
 
-  /** Zeichnet einen einzeiligen String; y = Baseline. Gibt die Breite zurück. */
+  /** Draws a single-line string; y = baseline. Returns the width. */
   text(str: string, x: number, y: number, font: FontSpec, color: Color): number;
 
   fontMetrics(font: FontSpec): FontMetrics;
-  /** Breite eines Strings (gecacht). */
+  /** Width of a string (cached). */
   measure(str: string, font: FontSpec): number;
   /**
-   * Caret-Positionen: Array der Länge str.length + 1 mit x-Offset für jeden UTF-16-Index.
-   * Indizes innerhalb eines Graphems erhalten den x-Wert des Graphem-Anfangs.
+   * Caret positions: array of length str.length + 1 with the x offset for every UTF-16 index.
+   * Indices inside a grapheme get the x value of the grapheme start.
    */
   caretPositions(str: string, font: FontSpec): Float32Array;
-  /** Wort-basierter Zeilenumbruch (Intl.Segmenter), bricht überlange Wörter hart um. */
+  /** Word-based line wrapping (Intl.Segmenter), breaks overly long words hard. */
   wrap(str: string, font: FontSpec, maxWidth: number): WrappedLine[];
-  /** Wie wrap(), aber für gemischte Stile. runs decken str lückenlos ab. */
+  /** Like wrap(), but for mixed styles. runs cover str without gaps. */
   wrapRuns(str: string, runs: TextRun[], maxWidth: number): WrappedLine[];
 
   loadImage(url: string): ImageHandle;
   image(handle: ImageHandle, x: number, y: number, w: number, h: number): void;
   releaseImage(handle: ImageHandle): void;
 
-  /** Wird aufgerufen, wenn asynchron etwas fertig wird (Font/Bild geladen) und neu gezeichnet werden sollte. */
+  /** Called when something asynchronous finishes (font/image loaded) and a redraw is needed. */
   onInvalidate: (() => void) | null;
 
   destroy(): void;
 }
 
-/** Von gfx/index.ts exportiert. Lädt Fonts, wählt WebGL2 oder fällt auf Canvas2D zurück. */
+/** Exported by gfx/index.ts. Loads fonts, picks WebGL2 or falls back to Canvas2D. */
 export type CreateRenderer = (canvas: HTMLCanvasElement, opts?: { forceCanvas2d?: boolean }) => Promise<Renderer>;
 
 // ---------------------------------------------------------------------------
-// API-Typen (siehe docs/API.md)
+// API types (see docs/API.md)
 // ---------------------------------------------------------------------------
 
 export interface PageMeta {
@@ -131,11 +131,11 @@ export interface PageMeta {
   updated: number;
   hasChildren: boolean;
   ownerId: string;
-  /** effektive Rolle des aktuellen Benutzers */
+  /** effective role of the current user */
   role: 'owner' | 'edit' | 'read';
-  /** Seite oder Vorfahr ist geteilt (für Owner) */
+  /** page or ancestor is shared (for the owner) */
   shared: boolean;
-  /** Name des letzten Bearbeiters */
+  /** name of the last editor */
   updatedBy: string | null;
 }
 
@@ -182,7 +182,7 @@ export interface Page extends PageMeta {
 export interface SearchResult {
   id: string;
   title: string;
-  /** Treffer markiert mit \u0001 ... \u0002 */
+  /** matches marked with \u0001 ... \u0002 */
   snippet: string;
 }
 

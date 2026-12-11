@@ -1,4 +1,4 @@
-/** Reine Hilfsfunktionen für Editor-Befehle (zeilenbasiert, testbar). */
+/** Pure helper functions for editor commands (line-based, testable). */
 import { startsBlock } from '../md/blocks';
 
 const RE_ITEM = /^([ \t]*)([-*+]|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/;
@@ -6,15 +6,15 @@ const RE_ITEM_EMPTY_TASK = /^([ \t]*)([-*+]|(\d{1,9})([.)]))([ \t]+)\[[ xX]\]$/;
 const RE_QUOTE = /^([ \t]*>[ \t]?)+/;
 
 export type Continuation =
-  /** neue Zeile mit diesem Präfix */
+  /** new line with this prefix */
   | { kind: 'continue'; prefix: string }
-  /** leerer Eintrag: Marker entfernen (bzw. ausrücken, wenn eingerückt) */
+  /** empty item: remove the marker (or outdent if indented) */
   | { kind: 'exit'; replaceWith: string }
   | null;
 
 /**
- * Bestimmt, wie Enter in `line` die Liste fortsetzt. `col` = Caret-Spalte.
- * Leerer Eintrag → Liste verlassen (eingerückt: eine Ebene ausrücken).
+ * Determines how Enter in `line` continues the list. `col` = caret column.
+ * Empty item → leave the list (indented: outdent one level).
  */
 export function listContinuation(line: string, col = line.length): Continuation {
   let m = RE_ITEM.exec(line);
@@ -23,7 +23,7 @@ export function listContinuation(line: string, col = line.length): Continuation 
   if (m || emptyTask) {
     const mm = (m ?? emptyTask)!;
     const prefixLen = m ? m[0].length : line.length;
-    if (col < prefixLen && col <= mm[1].length) return null; // Caret vor dem Marker → normaler Zeilenumbruch
+    if (col < prefixLen && col <= mm[1].length) return null; // caret before the marker → normal line break
     const content = line.slice(prefixLen);
     if (content.trim() === '' && col >= prefixLen - (emptyTask ? 3 : 0)) {
       const ws = mm[1];
@@ -44,12 +44,12 @@ export function listContinuation(line: string, col = line.length): Continuation 
   return null;
 }
 
-/** Fügt eine Einrückungsebene (Tab) hinzu. */
+/** Adds one indentation level (tab). */
 export function indent(line: string): string {
   return '\t' + line;
 }
 
-/** Entfernt eine Einrückungsebene (Tab oder bis zu 4 Leerzeichen). */
+/** Removes one indentation level (tab or up to 4 spaces). */
 export function outdent(line: string): string {
   if (line.startsWith('\t')) return line.slice(1);
   let n = 0;
@@ -57,7 +57,7 @@ export function outdent(line: string): string {
   return line.slice(n);
 }
 
-/** Länge der Einrückungsänderung (für Caret-Korrektur) */
+/** Length of the indentation change (for caret correction) */
 export function outdentLen(line: string): number {
   return line.length - outdent(line).length;
 }
@@ -66,8 +66,8 @@ const RE_TASK = /^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\]/;
 const RE_LIST = /^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)/;
 
 /**
- * Checkbox umschalten. Ist die Zeile keine Aufgabe, wird sie zu einer.
- * Gibt die neue Zeile zurück und die Längenänderung vor dem Inhalt.
+ * Toggle checkbox. If the line is not a task, it becomes one.
+ * Returns the new line and the length change before the content.
  */
 export function toggleTask(line: string): { line: string; delta: number } {
   const t = RE_TASK.exec(line);
@@ -82,7 +82,7 @@ export function toggleTask(line: string): { line: string; delta: number } {
   return { line: ws + '- [ ] ' + line.slice(ws.length), delta: 6 };
 }
 
-/** Setzt/entfernt ein symmetrisches Markup um [a, b) einer Zeile. */
+/** Sets/removes symmetric markup around [a, b) of a line. */
 export function toggleWrap(line: string, a: number, b: number, mark: string): { line: string; a: number; b: number } {
   const n = mark.length;
   if (a >= n && line.slice(a - n, a) === mark && line.slice(b, b + n) === mark) {
@@ -94,16 +94,16 @@ export function toggleWrap(line: string, a: number, b: number, mark: string): { 
   return { line: line.slice(0, a) + mark + line.slice(a, b) + mark + line.slice(b), a: a + n, b: b + n };
 }
 
-/** Block-Präfix einer Zeile (Liste, Überschrift, Zitat), z.B. für Slash-Befehle. */
+/** Block prefix of a line (list, heading, quote), e.g. for slash commands. */
 export function linePrefixLen(line: string): number {
   const m = /^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|#{1,6}[ \t]+|[ \t]*>[ \t]?)/.exec(line);
   return m ? m[0].length : 0;
 }
 
 /**
- * Backspace am Anfang des sichtbaren Inhalts: wandelt Überschrift, Listenpunkt oder Zitat in einen
- * Absatz um (wie Notion). Eingerückte Listenpunkte rücken zuerst eine Ebene aus.
- * `null` = die Zeile hat keinen Block-Präfix → normales Löschen.
+ * Backspace at the start of the visible content: converts heading, list item or quote into a
+ * paragraph (like Notion). Indented list items outdent one level first.
+ * `null` = the line has no block prefix → normal deletion.
  */
 export function backspaceAtStart(line: string, prefix: number, isList: boolean): { line: string; col: number } | null {
   if (prefix <= 0 || prefix > line.length) return null;
@@ -116,11 +116,11 @@ export function backspaceAtStart(line: string, prefix: number, isList: boolean):
 }
 
 /**
- * Block-Inhalt beim Einfügen auf eigene Zeilen legen: beginnt der Text mit einem Block-Marker
- * (Überschrift, Liste, Zitat, Codeblock, Tabelle, HR) oder enthält er eine Leerzeile, bekommt er
- * vor und nach dem umgebenden Zeilentext jeweils eine eigene Zeile.
- * @param before Text der Zeile vor dem Caret
- * @param after Text der Zeile nach dem Caret
+ * Put block content on its own lines when pasting: if the text starts with a block marker
+ * (heading, list, quote, code block, table, HR) or contains an empty line, it gets its own line
+ * before and after the surrounding line text.
+ * @param before text of the line before the caret
+ * @param after text of the line after the caret
  */
 export function adjustPaste(before: string, after: string, text: string): string {
   const lines = text.split('\n');

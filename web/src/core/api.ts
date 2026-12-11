@@ -1,4 +1,4 @@
-/** REST-Client nach docs/API.md (+ gemeinsame Schnittstelle für den In-Memory-Mock). */
+/** REST client per docs/API.md (+ shared interface for the in-memory mock). */
 import type { ApiToken, GraphData, Me, Page, PageMeta, SearchResult, ServerEvent, Share, SharedRoot, User } from '../contracts';
 
 export class ApiError extends Error {
@@ -7,7 +7,7 @@ export class ApiError extends Error {
   }
 }
 
-/** Netzwerk nicht erreichbar (offline / Server down) */
+/** Network unreachable (offline / server down) */
 export class NetworkError extends Error {}
 
 export class ConflictError extends Error {
@@ -46,7 +46,7 @@ export interface TreeData {
   sharedRoots: SharedRoot[];
 }
 
-/** 200 { user } oder 200 { totpRequired: true, ticket } */
+/** 200 { user } or 200 { totpRequired: true, ticket } */
 export interface LoginResult {
   user?: User;
   totpRequired?: boolean;
@@ -61,12 +61,12 @@ export interface InviteInfo {
 export interface TotpSetup {
   secret: string;
   otpauthUrl: string;
-  /** nur im Mock: aktuell gültiger Code (zum Testen ohne Authenticator) */
+  /** mock only: currently valid code (for testing without an authenticator) */
   currentCode?: string;
 }
 
 export interface NewToken extends ApiToken {
-  /** Klartext-Token – wird nur einmal bei der Erzeugung geliefert */
+  /** plaintext token – delivered only once at creation */
   token: string;
 }
 
@@ -81,7 +81,7 @@ export type ConnState = 'connecting' | 'open' | 'closed';
 export interface Api {
   readonly clientId: string;
 
-  // ---- Konto
+  // ---- Account
   me(): Promise<Me>;
   setup(body: { email: string; name: string; password: string }): Promise<User>;
   invite(token: string): Promise<InviteInfo>;
@@ -109,11 +109,11 @@ export interface Api {
   adminReset(id: string): Promise<{ url: string }>;
   adminDeleteUser(id: string): Promise<void>;
 
-  // ---- Baum & Seiten
+  // ---- Tree & pages
   tree(): Promise<TreeData>;
   getPage(id: string): Promise<Page>;
   createPage(body: CreateBody): Promise<Page>;
-  /** wirft ConflictError bei 409 */
+  /** throws ConflictError on 409 */
   updatePage(id: string, body: UpdateBody): Promise<Page>;
   movePage(id: string, body: MoveBody): Promise<PageMeta>;
   deletePage(id: string): Promise<void>;
@@ -121,19 +121,19 @@ export interface Api {
   restore(id: string): Promise<PageMeta>;
   purge(id: string): Promise<void>;
 
-  // ---- Teilen
+  // ---- Sharing
   shares(pageId: string): Promise<Share[]>;
   setShare(pageId: string, body: { email: string; role: ShareRole }): Promise<Share[]>;
   removeShare(pageId: string, userId: string): Promise<void>;
 
-  // ---- Suche, Graph, Assets, Export
+  // ---- Search, graph, assets, export
   search(q: string, limit?: number): Promise<SearchResult[]>;
   backlinks(id: string): Promise<SearchResult[]>;
   graph(): Promise<GraphData>;
   uploadAsset(file: Blob, name: string): Promise<{ id: string; url: string; mime: string }>;
-  /** Startet Export-Download */
+  /** Starts the export download */
   exportAll(): Promise<void>;
-  /** SSE-Abo mit automatischem Reconnect; gibt Abmelde-Funktion zurück */
+  /** SSE subscription with automatic reconnect; returns the unsubscribe function */
   events(onEvent: (e: ServerEvent) => void, onState: (s: ConnState) => void): () => void;
 }
 
@@ -151,37 +151,37 @@ export function makeClientId(): string {
   }
 }
 
-/** Fehlertexte für die Oberfläche (deutsch, ohne technische Codes). */
+/** Error texts for the UI (English, without technical codes). */
 export function apiErrorText(e: unknown): string {
-  if (e instanceof NetworkError) return 'Server nicht erreichbar.';
+  if (e instanceof NetworkError) return 'Server unreachable.';
   if (e instanceof ApiError) {
     switch (e.code) {
-      case 'invalid_credentials': return 'E-Mail oder Passwort ist falsch.';
-      case 'invalid_code': return 'Der Code ist falsch oder abgelaufen.';
-      case 'weak_password': return 'Dieses Passwort ist zu schwach. Mindestens 10 Zeichen, keine häufigen Passwörter.';
-      case 'email_taken': return 'Diese E-Mail-Adresse wird bereits verwendet.';
-      case 'email_mismatch': return 'Die E-Mail-Adresse stimmt nicht mit der Einladung überein.';
-      case 'user_not_found': return 'Kein Konto mit dieser E-Mail-Adresse.';
+      case 'invalid_credentials': return 'Email or password is incorrect.';
+      case 'invalid_code': return 'The code is incorrect or expired.';
+      case 'weak_password': return 'This password is too weak. At least 10 characters, no common passwords.';
+      case 'email_taken': return 'This email address is already in use.';
+      case 'email_mismatch': return 'The email address does not match the invite.';
+      case 'user_not_found': return 'No account with this email address.';
       case 'forbidden':
-      case 'insufficient_scope': return 'Dafür fehlt die Berechtigung.';
-      case 'not_found': return 'Nicht gefunden.';
+      case 'insufficient_scope': return 'You do not have permission for this.';
+      case 'not_found': return 'Not found.';
       default:
-        if (e.status === 429) return 'Zu viele Versuche – bitte kurz warten.';
-        if (e.status === 401) return 'Die Sitzung ist abgelaufen. Bitte erneut anmelden.';
-        if (e.status === 403) return 'Dafür fehlt die Berechtigung.';
-        if (e.status === 404) return 'Nicht gefunden.';
-        return e.message || 'Die Anfrage ist fehlgeschlagen.';
+        if (e.status === 429) return 'Too many attempts – please wait a moment.';
+        if (e.status === 401) return 'Your session has expired. Please log in again.';
+        if (e.status === 403) return 'You do not have permission for this.';
+        if (e.status === 404) return 'Not found.';
+        return e.message || 'The request failed.';
     }
   }
   return e instanceof Error ? e.message : String(e);
 }
 
-/** Endpunkte, bei denen ein 401 „falsche Eingabe“ bedeutet und keine abgelaufene Sitzung ist. */
+/** Endpoints where a 401 means "wrong input" and not an expired session. */
 const AUTH_PATHS = new Set(['/login', '/login/totp', '/setup', '/register', '/reset', '/account/password', '/account/totp/setup', '/account/totp/disable']);
 
 export class HttpApi implements Api {
   readonly clientId = makeClientId();
-  /** wird bei 401 aufgerufen (Sitzung abgelaufen) */
+  /** called on 401 (session expired) */
   onUnauthorized: (() => void) | null = null;
 
   constructor(private base = '/api') {}
@@ -211,14 +211,14 @@ export class HttpApi implements Api {
     if (!res.ok) {
       if (res.status === 409 && data && data.page) throw new ConflictError(data.page as Page);
       if (res.status === 401 && !AUTH_PATHS.has(path)) this.onUnauthorized?.();
-      // Gateway-Fehler (Server weg hinter Proxy) als Netzwerkfehler behandeln
+      // treat gateway errors (server gone behind a proxy) as network errors
       if (res.status === 502 || res.status === 503 || res.status === 504) throw new NetworkError('HTTP ' + res.status);
       throw new ApiError(res.status, data?.error ?? 'http_' + res.status, data?.message ?? res.statusText, data);
     }
     return data;
   }
 
-  // ---- Konto
+  // ---- Account
   me() { return this.req('GET', '/me') as Promise<Me>; }
   setup(body: { email: string; name: string; password: string }) { return this.req('POST', '/setup', body) as Promise<User>; }
   invite(token: string) { return this.req('GET', '/invites/' + encodeURIComponent(token)) as Promise<InviteInfo>; }
@@ -248,7 +248,7 @@ export class HttpApi implements Api {
   adminReset(id: string) { return this.req('POST', '/admin/users/' + encodeURIComponent(id) + '/reset') as Promise<{ url: string }>; }
   async adminDeleteUser(id: string) { await this.req('DELETE', '/admin/users/' + encodeURIComponent(id)); }
 
-  // ---- Baum & Seiten
+  // ---- Tree & pages
   async tree(): Promise<TreeData> {
     const t = (await this.req('GET', '/tree')) as Partial<TreeData>;
     return { pages: t.pages ?? [], sharedRoots: t.sharedRoots ?? [] };
@@ -262,14 +262,14 @@ export class HttpApi implements Api {
   restore(id: string) { return this.req('POST', '/pages/' + encodeURIComponent(id) + '/restore') as Promise<PageMeta>; }
   async purge(id: string) { await this.req('DELETE', '/pages/' + encodeURIComponent(id) + '/purge'); }
 
-  // ---- Teilen
+  // ---- Sharing
   async shares(pageId: string) { return ((await this.req('GET', '/pages/' + encodeURIComponent(pageId) + '/shares')) as { shares: Share[] }).shares; }
   async setShare(pageId: string, body: { email: string; role: ShareRole }) {
     return ((await this.req('PUT', '/pages/' + encodeURIComponent(pageId) + '/shares', body)) as { shares: Share[] }).shares;
   }
   async removeShare(pageId: string, userId: string) { await this.req('DELETE', '/pages/' + encodeURIComponent(pageId) + '/shares/' + encodeURIComponent(userId)); }
 
-  // ---- Suche, Graph, Assets, Export
+  // ---- Search, graph, assets, export
   async search(q: string, limit = 20) {
     return ((await this.req('GET', '/search?q=' + encodeURIComponent(q) + '&limit=' + limit)) as { results: SearchResult[] }).results;
   }
@@ -305,7 +305,7 @@ export class HttpApi implements Api {
         onState('open');
       };
       es.onmessage = (m) => {
-        try { onEvent(JSON.parse(m.data) as ServerEvent); } catch { /* ignorieren */ }
+        try { onEvent(JSON.parse(m.data) as ServerEvent); } catch { /* ignore */ }
       };
       es.onerror = () => {
         es?.close();

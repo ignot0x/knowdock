@@ -1,15 +1,15 @@
 /**
- * Shelf-Packer für den Glyph-Atlas. Regale (shelves) mit fester Höhe werden von
- * oben nach unten geöffnet; ein Rechteck kommt ins am besten passende Regal
- * (kleinste ausreichende Höhe, höchstens ~30 % Verschnitt), sonst in ein neues.
- * `alloc` liefert das Ergebnis über outX/outY (keine Allokation).
+ * Shelf packer for the glyph atlas. Fixed-height shelves are opened from
+ * top to bottom; a rect goes into the best-fitting shelf
+ * (smallest sufficient height, at most ~30 % waste), otherwise into a new one.
+ * `alloc` returns the result via outX/outY (no allocation).
  */
 export class ShelfPacker {
   private shelfY: number[] = [];
   private shelfH: number[] = [];
   private shelfX: number[] = [];
   private nextY = 0;
-  /** Summe der belegten Fläche (inkl. Padding) */
+  /** Sum of the used area (incl. padding) */
   usedArea = 0;
   outX = 0;
   outY = 0;
@@ -47,10 +47,10 @@ export class ShelfPacker {
       }
     }
     if (best < 0) {
-      // neues Regal; Höhe auf 4er-Raster aufrunden, damit ähnliche Glyphen es teilen
+      // new shelf; round height up to the 4px grid so similar glyphs share it
       const sh = Math.min(this.height, (ph + 3) & ~3);
       if (this.nextY + sh > this.height) {
-        // letzter Versuch: exakte Höhe
+        // last attempt: exact height
         if (this.nextY + ph > this.height) return false;
         best = this.openShelf(ph);
       } else best = this.openShelf(sh);
