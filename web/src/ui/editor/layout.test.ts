@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FontSpec, ImageHandle, Renderer, TextRun, WrappedLine } from '../../contracts';
 import { parseBlocks, type Block } from '../../core/md/blocks';
 import { dark, fonts } from '../theme';
-import { K_IMAGE, K_TEXT, layoutBlock, tokensFor, type BlockLayout, type LCtx } from './layout';
+import { K_IMAGE, K_TEXT, layoutBlock, tokensFor, type BlockLayout, type LCtx, type SubpageInfo } from './layout';
 
 /** Minimal renderer: fixed character width, no wrapping */
 const CW = 8;
@@ -20,8 +20,12 @@ const fake = {
 } as unknown as Renderer;
 
 function ctx(lines: string[]): LCtx {
-  return { r: fake, th: dark, themeId: 0, lines, image: (): ImageHandle => ({ id: 0, ready: false, width: 0, height: 0, failed: false }) };
+  return {
+    r: fake, th: dark, themeId: 0, lines, image: (): ImageHandle => ({ id: 0, ready: false, width: 0, height: 0, failed: false }),
+    subpages: () => kids, treeVersion: () => 7,
+  };
 }
+let kids: SubpageInfo[] = [];
 function codeBlock(lines: string[]): Block {
   return parseBlocks(lines)[0];
 }
@@ -152,5 +156,22 @@ describe('image alignment', () => {
     const l = lay(['![a|right|200](/x.png)']);
     expect(l.media).toMatchObject({ x: 400, w: 200, ready: false });
     expect(lay(['![a](/x.png)']).media).toMatchObject({ x: 0, w: 600 });
+  });
+});
+
+describe('subpages block', () => {
+  it('one page hot per subpage, no text box', () => {
+    kids = [{ id: 'a', title: 'Alpha', icon: null }, { id: 'b', title: '', icon: '📄' }];
+    const l = lay(['{{subpages}}']);
+    kids = [];
+    expect(l.boxes.length).toBe(0);
+    expect(l.tree).toBe(7);
+    expect(l.hots.map((h) => [h.kind, h.id, h.href])).toEqual([['page', 'a', 'Alpha'], ['page', 'b', 'Untitled']]);
+    expect(l.hots[1].y).toBeGreaterThan(l.hots[0].y);
+  });
+  it('placeholder without subpages', () => {
+    const l = lay(['{{subpages}}']);
+    expect(l.hots.length).toBe(0);
+    expect(l.fg.some((i) => i.k === K_TEXT && i.s === 'No subpages')).toBe(true);
   });
 });

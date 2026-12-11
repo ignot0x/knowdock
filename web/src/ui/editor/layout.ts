@@ -63,7 +63,7 @@ export interface TBox {
   cell: number;
 }
 
-export type HotKind = 'link' | 'wiki' | 'check';
+export type HotKind = 'link' | 'wiki' | 'check' | 'page';
 
 export interface Hot {
   x: number;
@@ -76,6 +76,8 @@ export interface Hot {
   line: number;
   /** source column of the visible range (for link editing) */
   src: number;
+  /** kind 'page': page id */
+  id?: string;
 }
 
 export interface TableGeom {
@@ -105,6 +107,8 @@ export interface BlockLayout {
   /** image block: drawn rectangle (relative to the block) + alignment */
   media: MediaGeom | null;
   table: TableGeom | null;
+  /** subpages block: page tree version the layout was built with (-1 = other block) */
+  tree: number;
 }
 
 export interface MediaGeom {
@@ -125,6 +129,16 @@ export interface LCtx {
   themeId: number;
   lines: string[];
   image(url: string): ImageHandle;
+  /** subpages of the open page (sorted like the sidebar) */
+  subpages(): readonly SubpageInfo[];
+  /** changes whenever titles/order of pages change */
+  treeVersion(): number;
+}
+
+export interface SubpageInfo {
+  id: string;
+  title: string;
+  icon: string | null;
 }
 
 // ------------------------------------------------------------------ Fonts / metrics
@@ -390,7 +404,7 @@ export function calloutColor(th: Theme, kind: string): Color {
 }
 
 function newLayout(width: number, themeId: number): BlockLayout {
-  return { width, themeId, height: 0, bg: [], fg: [], boxes: [], hots: [], img: null, imgReady: false, media: null, table: null };
+  return { width, themeId, height: 0, bg: [], fg: [], boxes: [], hots: [], img: null, imgReady: false, media: null, table: null, tree: -1 };
 }
 
 /**
@@ -570,8 +584,47 @@ export function layoutBlock(L: LCtx, b: Block, W: number): BlockLayout {
     case 'table':
       layoutTable(L, lay, b, W);
       break;
+    case 'subpages':
+      layoutSubpages(L, lay, W);
+      break;
   }
   return lay;
+}
+
+/** Subpages block: one link per line (pure syntax line like `---`: no text box, no caret). */
+function layoutSubpages(L: LCtx, lay: BlockLayout, W: number): void {
+  const r = L.r;
+  const th = L.th;
+  const kids = L.subpages();
+  lay.tree = L.treeVersion();
+  const f = fonts.body;
+  const bo = baseOff(r, f, BODY_LH);
+  let y = 4;
+  if (!kids.length) {
+    const lbl = 'No subpages';
+    lay.fg.push(item(K_TEXT, 0, y + bo, r.measure(lbl, f), 0, th.textFaint, lbl, f));
+    lay.height = y + BODY_LH + 4;
+    return;
+  }
+  for (const k of kids) {
+    const title = k.title || 'Untitled';
+    let x = 0;
+    if (k.icon) {
+      const iw = Math.ceil(r.measure(k.icon, f));
+      lay.fg.push(item(K_TEXT, 0, y + bo, iw, 0, th.text, k.icon, f));
+      x = Math.max(LIST_INDENT, iw + 6);
+    } else {
+      const cy = y + Math.round(BODY_LH / 2);
+      lay.fg.push(item(K_STROKE, 4, cy - 6, 10, 12, th.textMuted));
+      x = LIST_INDENT;
+    }
+    const tw = Math.min(Math.ceil(r.measure(title, f)), Math.max(0, W - x));
+    lay.fg.push(item(K_TEXT, x, y + bo, tw, 0, th.wikilink, title, f));
+    lay.fg.push(item(K_RECT, x, y + bo + 2, tw, 1, withAlpha(th.wikilink, 0.5)));
+    lay.hots.push({ x: 0, y, w: x + tw, h: BODY_LH, kind: 'page', href: title, line: 0, src: 0, id: k.id });
+    y += BODY_LH + 2;
+  }
+  lay.height = y + 4;
 }
 
 /** x of an image of width w in a column of width W */
@@ -656,5 +709,6 @@ export function estimateHeight(b: Block, lines: string[], W: number): number {
     case 'hr': return 28;
     case 'image': return 240;
     case 'table': return (b.count - 1) * (BODY_LH + 12) + 44;
+    case 'subpages': return BODY_LH * 3 + 8;
   }
 }

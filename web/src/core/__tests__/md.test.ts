@@ -5,6 +5,10 @@ import { parseInline, BOLD, ITALIC, CODE, LINK, WIKI, MARK, STRIKE, stripInline 
 const types = (bs: Block[]) => bs.map((b) => b.type);
 
 describe('block parser', () => {
+  it('subpages block only as a line of its own', () => {
+    const t = (l: string[]) => parseBlocks(l).map((b) => b.type);
+    expect(t(['{{subpages}}', ' {{SubPages}} ', 'see {{subpages}}', '> {{subpages}}'])).toEqual(['subpages', 'subpages', 'para', 'quote']);
+  });
   it('recognizes all block types', () => {
     const src = [
       '# Title',

@@ -3,7 +3,7 @@
  *
  * A block covers a contiguous range of lines. Single-line blocks: paragraph, heading,
  * list item (bullet/numbered/checkbox), image, divider, blank line. Multi-line: code (fence),
- * quote, callout, table.
+ * quote, callout, table. `{{subpages}}` on its own line is a dynamic list of the page's subpages.
  *
  * Incremental: `reparse()` re-parses from the block before the change until a new block boundary
  * coincides with an old (shifted) boundary behind the change. Unchanged block objects are
@@ -12,7 +12,7 @@
 
 export type BlockType =
   | 'blank' | 'para' | 'heading' | 'bullet' | 'ordered' | 'task'
-  | 'quote' | 'callout' | 'code' | 'hr' | 'image' | 'table';
+  | 'quote' | 'callout' | 'code' | 'hr' | 'image' | 'table' | 'subpages';
 
 export interface Block {
   type: BlockType;
@@ -49,6 +49,10 @@ const RE_CALLOUT = /^ {0,3}> ?\[!([A-Za-z]+)\][+-]?[ \t]*/;
 const RE_IMAGE = /^[ \t]*!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)[ \t]*$/;
 const RE_DELIM = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const RE_BLANK = /^[ \t]*$/;
+const RE_SUBPAGES = /^[ \t]*\{\{subpages\}\}[ \t]*$/i;
+
+/** Markdown of the subpages block */
+export const SUBPAGES_MD = '{{subpages}}';
 const RE_BLOCK_START = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])[ \t]+|`{3,}|~{3,}|\||-{3,}[ \t]*$|\*{3,}[ \t]*$|_{3,}[ \t]*$)/;
 
 export function isListType(t: BlockType): boolean {
@@ -169,6 +173,11 @@ function parseOne(lines: string[], i: number, st: number[], out: Block[]): numbe
     const b = mk('image', i, 1);
     b.info = m[2];
     out.push(b);
+    return i + 1;
+  }
+
+  if (RE_SUBPAGES.test(s)) {
+    out.push(mk('subpages', i, 1));
     return i + 1;
   }
 

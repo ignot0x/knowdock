@@ -10,7 +10,7 @@ import { adjustPaste, backspaceAtStart, listContinuation, outdent, toggleTask, l
 import { blockAutoformat } from '../../core/editor/autofmt';
 import { FMT, expandDelete, findLinkAt, formatState, removeLink, setLinkUrl, sliceMarkdown, toggleFormat, wrapLink } from '../../core/editor/format';
 import { colAt, snapCol, stepCol, wordAtCol, wordStepCol } from '../../core/editor/mapping';
-import { findBlock, isListType, parseBlocks, quotePrefixLen, reparse, type Block } from '../../core/md/blocks';
+import { findBlock, isListType, parseBlocks, quotePrefixLen, reparse, SUBPAGES_MD, type Block } from '../../core/md/blocks';
 import { splitRow, parseTable, serializeTable, emptyTable, insertRow, deleteRow, insertCol, deleteCol, escapeCell, type Align } from '../../core/md/table';
 import { fuzzyFilter } from '../../core/fuzzy';
 import { dataUrlToFile, domToMarkdown, htmlHasText, htmlIsSemantic } from '../../core/md/html';
@@ -78,6 +78,7 @@ const SLASH: SlashCmd[] = [
   { id: 'code', label: 'Code block', hint: '```', keys: 'code' },
   { id: 'hr', label: 'Divider', hint: '---', keys: 'hr divider line' },
   { id: 'image', label: 'Image', hint: '', keys: 'image upload photo' },
+  { id: 'subpages', label: 'Subpages', hint: '', keys: 'subpages children child pages list overview' },
   { id: 'link', label: 'Link page', hint: '[[', keys: 'link wikilink page' },
 ];
 
@@ -171,7 +172,10 @@ export class EditorView implements TextTarget, Handler, Animator {
 
   constructor(private host: EditorHost) {
     const r = host.r;
-    this.ctx = { r, th: host.theme(), themeId: host.themeId(), lines: this.doc.lines, image: (u) => host.image(u) };
+    this.ctx = { r, th: host.theme(), themeId: host.themeId(), lines: this.doc.lines, image: (u) => host.image(u),
+      subpages: () => (this.pageId ? host.store.children(this.pageId) : []),
+      treeVersion: () => host.store.treeVersion,
+    };
     this.title = new TextField(r, host.input, {
       font: fonts.title,
       placeholder: 'Untitled',
@@ -805,7 +809,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     }
     // previous line is pure syntax (divider, image): remove the block; fences stay untouched
     const pb = this.blocks[findBlock(this.blocks, h.line - 1)];
-    if (pb && (pb.type === 'hr' || pb.type === 'image')) this.deleteRange(pos(h.line - 1, 0), pos(h.line, 0));
+    if (pb && (pb.type === 'hr' || pb.type === 'image' || pb.type === 'subpages')) this.deleteRange(pos(h.line - 1, 0), pos(h.line, 0));
   }
 
   private del(word: boolean): void {
@@ -826,7 +830,7 @@ export class EditorView implements TextTarget, Handler, Animator {
       return;
     }
     const nb = this.blocks[findBlock(this.blocks, h.line + 1)];
-    if (nb && (nb.type === 'hr' || nb.type === 'image')) this.deleteRange(h, pos(h.line + 1, 0));
+    if (nb && (nb.type === 'hr' || nb.type === 'image' || nb.type === 'subpages')) this.deleteRange(h, pos(h.line + 1, 0));
   }
 
   private enter(shift: boolean): void {
@@ -1437,6 +1441,9 @@ export class EditorView implements TextTarget, Handler, Animator {
       case 'hr':
         this.insertBlock(['---', ''], 1, 0);
         break;
+      case 'subpages':
+        this.insertBlock([SUBPAGES_MD, ''], 1, 0);
+        break;
       case 'image':
         void this.host.pickImages().then((files) => this.insertImages(files));
         break;
@@ -1674,7 +1681,7 @@ export class EditorView implements TextTarget, Handler, Animator {
   layoutOf(i: number): BlockLayout {
     const b = this.blocks[i];
     let lay = b.lay as BlockLayout | null;
-    if (!lay || lay.width !== this.W || lay.themeId !== this.ctx.themeId || (lay.img && !lay.imgReady && (lay.img.ready || lay.img.failed))) {
+    if (!lay || lay.width !== this.W || lay.themeId !== this.ctx.themeId || (lay.tree >= 0 && lay.tree !== this.host.store.treeVersion) || (lay.img && !lay.imgReady && (lay.img.ready || lay.img.failed))) {
       const t0 = performance.now();
       lay = layoutBlock(this.ctx, b, this.W);
       this.layoutMs += performance.now() - t0;
@@ -1987,7 +1994,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     let info: LinkInfo | null = null;
     if (ui.pointerInside && !ui.touch && !this.popup) {
       const hit = this.hotAt(ui.px - this.cx, ui.py - this.vy - this.blocksY + this.scroll.y);
-      if (hit && hit.hot.kind !== 'check') {
+      if (hit && hit.hot.kind !== 'check' && hit.hot.kind !== 'page') {
         const b = this.blocks[hit.bi];
         info = {
           line: b.start + hit.hot.line,
@@ -2443,6 +2450,7 @@ export class EditorView implements TextTarget, Handler, Animator {
     const h = this.hotAt(cx, cy);
     if (h) {
       if (h.hot.kind === 'check') return this.readOnly ? 'default' : 'pointer';
+      if (h.hot.kind === 'page') return 'pointer';
       if (this.readOnly) return 'pointer';
     }
     return 'text';
@@ -2496,6 +2504,12 @@ export class EditorView implements TextTarget, Handler, Animator {
         const hit = this.hotAt(cx, cy);
         this.pendingHot = null;
         if (hit) {
+          if (hit.hot.kind === 'page') {
+            // subpages block has no caret position: a plain click opens the page
+            this.pendingHot = hit.hot;
+            this.pendingHotLine = this.blocks[hit.bi].start;
+            return true;
+          }
           if (hit.hot.kind === 'check') {
             if (!this.readOnly) {
               this.pendingHot = hit.hot;
@@ -2551,6 +2565,7 @@ export class EditorView implements TextTarget, Handler, Animator {
         if (ph) {
           if (ph.kind === 'check') { this.toggleTaskAtCaret(this.pendingHotLine); return true; }
           if (ph.kind === 'wiki') { this.host.openByTitle(ph.href); return true; }
+          if (ph.kind === 'page') { if (ph.id) this.host.openPage(ph.id); return true; }
           if (ph.kind === 'link') {
             const href = ph.href;
             if (/^https?:|^mailto:|^\//.test(href)) window.open(href, '_blank', 'noopener');
