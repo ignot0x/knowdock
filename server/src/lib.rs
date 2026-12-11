@@ -91,7 +91,16 @@ impl AppState {
     pub fn init(cfg: Config) -> Result<Self, String> {
         let assets_dir = cfg.data_dir.join("assets");
         std::fs::create_dir_all(&assets_dir)
-            .map_err(|e| format!("Cannot create data directory {}: {e}", cfg.data_dir.display()))?;
+            .map_err(|e| {
+                let mut msg = format!("Cannot create data directory {}: {e}", cfg.data_dir.display());
+                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    msg.push_str(
+                        " – the folder must be writable by the container user (UID 65532). \
+                         For a host folder mounted as /data run: sudo chown -R 65532:65532 <folder>",
+                    );
+                }
+                msg
+            })?;
         let db = Db::open(&cfg.data_dir.join("knowdock.db")).map_err(|e| format!("Database: {e}"))?;
         let key = auth::totp::load_or_create_key(&cfg.data_dir, cfg.secret.as_deref())?;
         Ok(Self {

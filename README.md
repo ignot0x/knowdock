@@ -29,7 +29,11 @@ docker compose up -d --build
 Open **http://localhost:8080**. On first visit you create the admin account (email + password). You invite more users under *Settings → Admin* with an invite link.
 
 > [!TIP]
-> Data lives in `./data` (SQLite DB + uploaded images). The container runs as UID 65532, so on Linux you may need `sudo chown -R 65532:65532 data`.
+> Data (SQLite DB, uploaded images, `secret.key`) lives in the Docker volume `knowdock-data`, which Docker creates with the right owner automatically.
+> Prefer a folder on the host? The container runs as UID 65532, so create the folder **before** the first start and change the volume in `docker-compose.yml` to `./data:/data`:
+> ```bash
+> mkdir data && sudo chown 65532:65532 data
+> ```
 
 ## ✨ Features
 
@@ -71,7 +75,15 @@ Open **http://localhost:8080**. On first visit you create the admin account (ema
 | `KNOWDOCK_ADDR` | `0.0.0.0:8080` | Listen address |
 | `KNOWDOCK_DATA` | `/data` | Data folder |
 
-**Backup:** Back up `./data`, or in the app use Ctrl+P → "Export" to download a ZIP with every page as a `.md` file (folder structure = page tree).
+**Backup:** Copy the data folder while the container is stopped (SQLite runs in WAL mode, a copy taken while it runs can be inconsistent):
+
+```bash
+docker compose stop
+docker compose cp knowdock:/data ./backup-$(date +%F)
+docker compose start
+```
+
+Include `secret.key` (unless you set `KNOWDOCK_SECRET`), otherwise 2FA stops working after a restore. In the app, Ctrl+P → "Export" also downloads a ZIP with every page as a `.md` file (folder structure = page tree), but without accounts and shares.
 
 ## 🤖 MCP – knowdock for AI agents
 

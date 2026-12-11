@@ -12,4 +12,10 @@ services:
       # Only set to 1 if knowdock runs exclusively behind your own reverse proxy:
       KNOWDOCK_TRUST_PROXY: ${KNOWDOCK_TRUST_PROXY:-0}
     volumes:
-      - ./data:/data
+      # Named volume: Docker creates it with the right owner (UID 65532) on first start.
+      # Prefer a host folder? Create it first: mkdir data && sudo chown 65532:65532 data
+      # and use "- ./data:/data" instead.
+      - knowdock-data:/data
+
+volumes:
+  knowdock-data:
